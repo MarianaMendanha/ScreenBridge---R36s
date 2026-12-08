@@ -55,3 +55,10 @@ nice = 10
 cpu_affinity =
 discovery = true
 discovery_port = 47800
+
+[ui]
+# Colour theme of the console menu; also the default of the PC/iPad page
+# (each browser can still pick its own). theme: grafite | rubi | ametista |
+# safira | esmeralda    appearance: dark | light
+theme = ametista
+appearance = dark

@@ -35,7 +35,11 @@ STYLUS = {
            "input": {"gamepad_merge": "true", "stick_axes": "ABS_X,ABS_Y", "stylus_button": "BTN_THUMBL"}},
 }
 
-# Sections whose changes need a server restart (stream settings apply live).
+# Colour themes (console menu + default of the web page). Names are the UI labels.
+THEMES = {"grafite": "Grafite", "rubi": "Rubi", "ametista": "Ametista", "safira": "Safira", "esmeralda": "Esmeralda"}
+APPEARANCES = {"dark": "Escuro", "light": "Claro"}
+
+# Sections whose changes need a server restart (stream settings apply live, ui is cosmetic).
 RESTART_SECTIONS = {"server", "capture", "input", "system"}
 
 
@@ -120,6 +124,9 @@ def apply_changes(changes: dict) -> bool:
                 raise ValueError(f"chave inválida: {section}.{k}")
             if any(c in str(values[k]) for c in "\n\r["):
                 raise ValueError(f"valor inválido para {section}.{k}")
+            allowed = {("ui", "theme"): THEMES, ("ui", "appearance"): APPEARANCES}.get((section, k))
+            if allowed and str(values[k]) not in allowed:
+                raise ValueError(f"valor inválido para {section}.{k}: {values[k]}")
         clean[section] = values
     write_raw(update_text(read_raw(), clean))
     return any(s in RESTART_SECTIONS for s in clean)
@@ -131,6 +138,12 @@ def preset_changes(name: str) -> dict:
     if name in STYLUS:
         return {k: v for k, v in STYLUS[name].items() if k != "label"}
     raise ValueError(f"preset desconhecido: {name}")
+
+
+def current_ui(cfg) -> dict:
+    theme, appearance = cfg.get("ui", "theme"), cfg.get("ui", "appearance")
+    return {"theme": theme if theme in THEMES else "ametista",
+            "appearance": appearance if appearance in APPEARANCES else "dark"}
 
 
 def current_profile(cfg) -> dict:

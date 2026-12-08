@@ -6,6 +6,7 @@ CLI (advanced users, via SSH):
   python3 -m screenbridge.ctl preset equilibrado|latencia|economia|qualidade
   python3 -m screenbridge.ctl stylus off|r3|l3
   python3 -m screenbridge.ctl autostart on|off
+  python3 -m screenbridge.ctl theme grafite|rubi|ametista|safira|esmeralda [dark|light]
   python3 -m screenbridge.ctl set stream.fps 25        (any key of screenbridge.conf)
   python3 -m screenbridge.ctl config                   (print the config file path)
 """
@@ -46,6 +47,7 @@ class Controller:
             "urls": [f"http://{ip}:{self.port}/{q}" for ip in ips],
             "hostname": socket.gethostname(),
             "profile": settings_store.current_profile(cfg),
+            "ui": settings_store.current_ui(cfg),
             "autostart": self.platform.autostart_enabled(),
             "platform": self.platform.name,
         }
@@ -116,6 +118,11 @@ def main(argv=None) -> int:
             ok, msg = c.apply(preset=args[0])
         elif cmd == "stylus" and args:
             ok, msg = c.apply(stylus=args[0])
+        elif cmd == "theme" and args:
+            ui = {"theme": args[0]}
+            if len(args) > 1:
+                ui["appearance"] = args[1]
+            ok, msg = c.apply(changes={"ui": ui})
         elif cmd == "autostart" and args:
             ok, msg = c.set_autostart(args[0] in ("on", "1", "true", "sim"))
         elif cmd == "set" and len(args) == 2 and "." in args[0]:

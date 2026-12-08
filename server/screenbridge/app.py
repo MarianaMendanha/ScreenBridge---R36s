@@ -292,6 +292,7 @@ class App:
             "settings": self.settings.as_dict(), "capture": cap, "capture_error": self.pump.error,
             "input": self.input.capabilities(), "clients": len(self.clients),
             "token_required": bool(self.token), "last_frame": lf.seq if lf else None,
+            "ui": settings_store.current_ui(config_mod.load()),
         }
 
     def handle_message(self, c: Client, msg: dict):
@@ -447,6 +448,8 @@ class App:
                         self.settings.update(changes["stream"])
                         self.force_frame = True
                         self.broadcast_json({"t": "settings", **self.settings.as_dict()})
+                    if "ui" in changes:  # theme: PC/iPad pages follow it live
+                        self.broadcast_json({"t": "ui", **settings_store.current_ui(config_mod.load())})
                 if restart:
                     self.schedule_restart()
                 return reply({"ok": True, "restart": restart})
@@ -469,7 +472,8 @@ class App:
             "ok": True, "raw": settings_store.read_raw(), "path": str(settings_store.conf_path()),
             "presets": {k: v["label"] for k, v in settings_store.PRESETS.items()},
             "stylus_modes": {k: v["label"] for k, v in settings_store.STYLUS.items()},
-            "profile": settings_store.current_profile(cfg),
+            "profile": settings_store.current_profile(cfg), "ui": settings_store.current_ui(cfg),
+            "themes": settings_store.THEMES, "appearances": settings_store.APPEARANCES,
             "platform": plat.describe(), "autostart": plat.autostart_enabled(),
         }
 

@@ -76,6 +76,12 @@ DEFAULTS: dict[str, dict[str, str]] = {
         "discovery": "true",
         "discovery_port": "47800",
     },
+    "ui": {
+        # Theme of the console menu and default theme of the PC/iPad page.
+        # theme: grafite | rubi | ametista | safira | esmeralda   appearance: dark | light
+        "theme": "ametista",
+        "appearance": "dark",
+    },
 }
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
