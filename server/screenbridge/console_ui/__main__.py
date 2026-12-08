@@ -201,9 +201,7 @@ class MenuApp:
             c.text(x0 + 14, y + 8, label, 20, fg, bg, max_w=200)
             if value:
                 vcol = DARK if selected else (OK if value in ("LIGADA", "Sim") else ACCENT if key != "power" else MUTED)
-                arrows = key in ("preset", "stylus")
-                v = (("◂ " if False else "") + value) if not arrows else value
-                c.text(x0 + wmenu - 14, y + 10, v, 16, vcol, bg, max_w=170, align="right")
+                c.text(x0 + wmenu - 14, y + 10, value, 16, vcol, bg, max_w=170, align="right")
         # right panel
         px0, pw = 402, 222
         c.round_rect(px0, 72, pw, 300, PANEL, 12)
@@ -231,7 +229,7 @@ class MenuApp:
         c.qr(W // 2 - 150, 66, 300, QrCode(url).modules)
         c.text(W // 2, 376, url, 20, ACCENT, BG, align="center")
         extra = "" if st["running"] else "  (ligue a transmissão no menu)"
-        c.text(W // 2, 404, "iPad: câmera › QR · PC: app ScreenBridge" + extra, 16, MUTED, BG, max_w=W - 40,
+        c.text(W // 2, 404, "iPad: aponte a câmera · PC: abra no navegador" + extra, 16, MUTED, BG, max_w=W - 40,
                align="center")
 
     def _draw_diag(self, c: Canvas):
