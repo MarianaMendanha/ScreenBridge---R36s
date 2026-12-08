@@ -14,7 +14,7 @@ flowchart LR
     H --> I[input/manager.py]
     I -->|uinput| VT[Touchscreen virtual]
     I -->|uinput| VM[Mouse abs/rel virtual]
-    I -->|grab + clone| GM[Gamepad merge<br/>stick + R3]
+    I -->|grab + clone| GM[Gamepad merge<br/>analógico + botão]
     PAD[Gamepad físico] --> GM
     VT & VM & GM --> G
   end
@@ -114,7 +114,7 @@ O RTT vem de `ping`/`pong` a cada segundo. Não inclui o atraso de varredura do 
 | `touch` | `ScreenBridge Touchscreen` (uinput, ST + MT slot 0, `INPUT_PROP_DIRECT`, faixa 0–639 × 0–479) | udev classifica como touchscreen; RetroArch (driver udev) e apps SDL2 com suporte a toque |
 | `absmouse` | `ScreenBridge Pointer` (ABS_X/Y + botões) | udev o classifica como mouse absoluto; RetroArch/SDL como mouse |
 | `mouse` | `ScreenBridge Mouse` (REL_X/Y) | qualquer app que leia mouse |
-| `stick` | **clone do gamepad físico** (gamepad merge, experimental) | emuladores que movem a stylus pelo analógico — DraStic no Arch-R usa **analógico direito + R3** |
+| `stick` | **clone do gamepad físico** (gamepad merge, experimental) | emuladores que movem a stylus pelo analógico (DraStic): analógico e botão **detectados** ou automáticos |
 
 Coordenadas são normalizadas (0–1) em relação ao framebuffer capturado; o cliente desfaz a rotação da visualização antes de enviar. Toques/botões pendentes de um cliente são soltos quando ele desconecta.
 
@@ -124,7 +124,7 @@ O DraStic move o cursor com o analógico do **jogador 1**. Um segundo gamepad vi
 
 ```
 gamepad físico ──EVIOCGRAB──► ScreenBridge ──► clone (mesmo nome/VID/PID/eixos) ──► emulador
-mouse/toque remoto ───────────────┘   (eixos do stick + botão R3 injetados)
+mouse/toque remoto ───────────────┘   (eixos do stick + botão da stylus injetados)
 ```
 
 - Eventos físicos são repassados imediatamente (sem fila). Enquanto o remoto se move, os eixos configurados vêm do remoto; parando por 60 ms, voltam ao valor físico.
@@ -144,6 +144,21 @@ Sem systemd ativo para o serviço, `start_server` tenta uma unit transitória (`
 - `settings_store.update_text` altera só a linha da chave e preserva comentários e layout. `write_raw` valida o INI e guarda `.bak`.
 - Com o servidor no ar, as mudanças passam por `POST /api/config`. `[stream]` e `[ui]` valem ao vivo (são transmitidas aos clientes como `settings` / `ui`). `[server]`, `[capture]`, `[input]` e `[system]` reiniciam o servidor com `os.execv` (mesmo PID, ≈0,4 s + inicialização). Os clientes recebem `restarting` e reconectam sozinhos.
 - Perfis (`PRESETS`), modos de stylus (`STYLUS`) e temas (`THEMES`) são atalhos para conjuntos de chaves.
+
+#### Detectar stylus (`input/learn.py`)
+
+Ler a configuração do emulador seria frágil: o formato do `drastic.cfg` não é documentado e muda entre versões. Por isso o mapeamento vem do próprio controle:
+
+- **Automático** (`stick_axes = auto`, `stylus_button = auto`): o merge escolhe o primeiro gamepad com um analógico centrado. Usa o analógico direito (`ABS_RX/RY`, senão `ABS_Z/RZ`, senão o esquerdo) e `BTN_TR2`, senão `BTN_THUMBR`.
+- **Detectar** (`StylusLearner`, uma máquina de estados pura, testada por unidade):
+  - `stick`: o eixo que passa de 70% do curso define o par de eixos, e o passo termina quando o par volta a menos de 30%;
+  - `button`: o primeiro `EV_KEY` com valor 1 define o botão;
+  - gatilhos analógicos (eixo em repouso numa ponta) são recusados com uma mensagem.
+- A detecção não faz grab. Com o merge ativo, o físico está "grabado" e os eventos são lidos do clone, que tem o mesmo nome. O jogo continua recebendo tudo.
+- Onde roda:
+  - `LearnSession` (thread, 30 s) é usada pelo servidor (`POST/GET /api/stylus/learn`): ao terminar, ele salva com `learned_changes` e reinicia após 1,5 s;
+  - pelo menu do console, no próprio processo;
+  - por `ctl stylus detect`.
 
 ### 8. Menu no console sem dependências
 
@@ -166,7 +181,7 @@ Uma página só para PC, iPad e o app do PC: JS sem framework nem build.
 - **Vista da imagem** (cliente): encaixe, zoom, deslocamento e rotação por orientação da janela (`portrait`/`landscape`). O canvas é posicionado em absoluto no palco e o toque é mapeado pelo retângulo real do canvas, então zoom e deslocamento não exigem nada no servidor. Ao girar sem quadro novo (pausado), o canvas atual é girado no lugar.
 - **Gestos**: `html`/`body` fixos com `touch-action: none` e `overscroll-behavior: none`. `touchmove` é cancelado fora da lista de configurações. No navegador, uma entrada extra no histórico absorve o "voltar".
 - **Interação depende do emulador**: o ScreenBridge entrega eventos de entrada padrão do Linux; se o emulador não ler touchscreen/mouse, o toque não chega. Matriz atual (tudo **a validar**):
-  - DraStic (padrão para NDS nos R36S): stylus via analógico direito + R3 → modo `stick` (gamepad merge, ligado pelo item **Stylus (DS)** do menu). Suporte do DraStic a mouse/touch via SDL: desconhecido.
+  - DraStic (padrão para NDS nos R36S): stylus via analógico + botão (direito + R2 ou R3, conforme o sistema) → modo `stick` (gamepad merge, ligado pelo item **Stylus (DS)** do menu). Suporte do DraStic a mouse/touch via SDL: desconhecido.
   - RetroArch + melonDS / DeSmuME: núcleos aceitam ponteiro/mouse; requer `input_driver = udev` e opção do núcleo de ponteiro/mouse/touch.
   - Nintendo 3DS: o RK3326 é fraco para isso; fica no roadmap.
 - **Menu do console não validado no hardware**: SDL2 KMSDRM e leitura do controle foram testados em macOS (janela) e com evdev real em contêiner, não num R36S.

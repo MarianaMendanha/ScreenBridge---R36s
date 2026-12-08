@@ -30,8 +30,8 @@ python3 -m unittest discover -s tests -v
 |---|---|
 | `test_units.py` | ABI do kernel (structs DRM/uinput e ioctls conferidos com os headers UAPI), protocolo, WebSocket (RFC 6455), encoder, escala, rotação, analógico, validação de entrada, configuração |
 | `test_server_e2e.py` | servidor real em TCP: página, `/api/info`, *path traversal*, stream com ack, clamp de configurações, toque, soltura ao desconectar, token, ociosidade |
-| `test_console.py` | `settings_store` (comentários preservados, perfis, stylus, `[ui]`, validação, `.bak`), detecção de cada sistema, `ctl` offline, menu do console (navegação, liga/desliga, perfis, stylus, tema, desenho de todas as telas), paletas (contraste) e logo |
-| `linux_uinput_check.py` | Linux + root: touchscreen/mouse uinput lidos de volta pelo evdev, gamepad merge com um controle simulado, leitura do controle pelo menu (D‑pad, A/B, Select, analógico, auto‑repetição) |
+| `test_console.py` | `settings_store` (comentários preservados, perfis, stylus, `[ui]`, validação, `.bak`), detecção de cada sistema, `ctl` offline, menu do console (navegação, liga/desliga, perfis, stylus, Detectar stylus, tema, desenho de todas as telas), detecção da stylus (analógico + botão, gatilho recusado, escolha automática), paletas (contraste) e logo |
+| `linux_uinput_check.py` | Linux + root: touchscreen/mouse uinput lidos de volta pelo evdev, gamepad merge com um controle simulado, leitura do controle pelo menu (D‑pad, A/B, Select, analógico, auto‑repetição), Detectar stylus (direto e pelo clone do merge) e escolha automática |
 
 Linux aarch64 (o mesmo do RK3326) em Docker num Mac Apple Silicon:
 

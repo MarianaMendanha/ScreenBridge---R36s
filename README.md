@@ -29,7 +29,7 @@ O console continua rodando o jogo, e os controles físicos continuam funcionando
 - **Um código para vários sistemas**: Arch‑R, ROCKNIX, AmberELEC, dArkOS e ArkOS ([compatibilidade](docs/COMPATIBILITY.md)).
 - **Leve**: Python puro (sem pip), JPEG via libjpeg‑turbo NEON (cópia aarch64 inclusa), `nice 10`. Não captura nada quando ninguém está assistindo.
 - **Baixa latência**: captura direta do framebuffer exibido (DRM/KMS), sem filas, controle de fluxo por ack. Sempre o quadro mais novo.
-- **Interação**: toque, mouse absoluto/relativo ou **stylus do DS pelo analógico** (DraStic: analógico direito + R3).
+- **Interação**: toque, mouse absoluto/relativo ou **stylus do DS pelo analógico** (analógico e botão **detectados** no console, ou automático: direito + R2/R3).
 - **Fácil e configurável**: menu no próprio console (perfis, stylus, tema, autostart, diagnóstico), seção *No console* na página e, para quem quer mexer, `screenbridge.conf` comentado, CLI `ctl` e API HTTP.
 - **Bonito**: visual "liquid glass", 10 temas (Grafite, Rubi, Ametista, Safira, Esmeralda × escuro/claro) sincronizados entre console e página, tela cheia e app no iPad (PWA).
 
@@ -65,7 +65,8 @@ Detalhes: [docs/INSTALLATION.md](docs/INSTALLATION.md).
 cd /storage/screenbridge/server        # /opt/screenbridge/server no ArkOS/dArkOS
 python3 -m screenbridge.ctl status
 python3 -m screenbridge.ctl preset economia       # equilibrado | latencia | economia | qualidade
-python3 -m screenbridge.ctl stylus r3             # off | r3 | l3
+python3 -m screenbridge.ctl stylus auto           # off | auto | r2 | r3 | l3
+python3 -m screenbridge.ctl stylus detect         # aprende o analógico + botão no console
 python3 -m screenbridge.ctl theme safira light    # tema do menu e padrão da página
 python3 -m screenbridge.ctl set stream.fps 25     # qualquer chave do screenbridge.conf
 python3 -m screenbridge --diagnose

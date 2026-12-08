@@ -10,7 +10,8 @@
 |---|---|
 | Transmissão | liga/desliga o servidor |
 | Qualidade | perfil: Equilibrado, Latência mínima, Economia, Qualidade máx. (←/→) |
-| Stylus (DS) | Desligado, Analógico direito + R3, Analógico esquerdo + L3 (←/→) |
+| Stylus (DS) | Desligado, Automático, Analógico direito + R2 / + R3, Analógico esquerdo + L3 (←/→). Detectado aparece como, por ex., "An. direito + R2" |
+| Detectar stylus | **A**: mexa no console o analógico da stylus e solte, depois aperte o botão de clique. Salva e liga sozinho |
 | Iniciar com o console | autostart (systemd) |
 | Tema | 10 temas: Grafite, Rubi, Ametista, Safira, Esmeralda × Escuro/Claro (←/→) |
 | QR code e endereço | QR em tela cheia para o iPad |
@@ -28,7 +29,8 @@ cd /storage/screenbridge/server          # ou /opt/screenbridge/server
 python3 -m screenbridge.ctl status       # JSON: ligado, clientes, endereço, perfil, tema, autostart
 python3 -m screenbridge.ctl start | stop | restart
 python3 -m screenbridge.ctl preset equilibrado|latencia|economia|qualidade
-python3 -m screenbridge.ctl stylus off|r3|l3
+python3 -m screenbridge.ctl stylus off|auto|r2|r3|l3
+python3 -m screenbridge.ctl stylus detect
 python3 -m screenbridge.ctl theme grafite|rubi|ametista|safira|esmeralda [dark|light]
 python3 -m screenbridge.ctl autostart on|off
 python3 -m screenbridge.ctl set stream.fps 25      # qualquer chave: seção.chave valor
@@ -90,20 +92,20 @@ Preferências de aparência, imagem e controle ficam no navegador (`localStorage
 | **Toque (touchscreen)** | clicar/arrastar | tocar/arrastar | touchscreen virtual (ST + MT) |
 | **Mouse absoluto** | o ponteiro segue o mouse | tocar = clicar no ponto | mouse absoluto virtual |
 | **Mouse relativo** | clique para capturar o mouse (Esc solta) | arrastar move; toque rápido = clique | mouse relativo virtual |
-| **Stylus do DS (analógico)** | mover o mouse move a stylus; botão = R3 | arrastar move; toque rápido = R3 | analógico + botão do clone do gamepad |
+| **Stylus do DS (analógico)** | mover o mouse move a stylus; botão = botão da stylus (R2/R3…) | arrastar move; toque rápido = botão da stylus | analógico + botão do clone do gamepad |
 | **Somente visualizar** | — | — | nada é enviado |
 
 Os controles físicos continuam funcionando o tempo todo.
 
 ### DraStic (Nintendo DS)
 
-Nos R36S, o DraStic move a stylus com o **analógico direito** e toca com **R3**. Para controlar pelo PC/iPad:
+O DraStic move a stylus com um analógico e toca com um botão. Nos R36S costuma ser o **analógico direito** com **R2** ou **R3**, conforme o sistema e a versão. Para controlar pelo PC/iPad:
 
-1. Menu do console › **Stylus (DS)** › *Analógico direito + R3* (ou `ctl stylus r3`, ou ⚙ › No console).
+1. Menu do console › **Detectar stylus** (ou ⚙ › No console › *Detectar no console*, ou `ctl stylus detect`): mexa o analógico da stylus até o fim, solte, e aperte o botão de clique. Alternativa: **Stylus (DS)** › *Automático* (direito + R2, ou R3 se não houver R2), ou escolha direto.
 2. **Depois** abra o jogo. O clone do controle precisa existir antes do emulador abrir.
 3. No PC/iPad, escolha o modo **Stylus do DS (analógico)**. Velocidade: `[input] stick_gain` (console) e Sensibilidade (aparelho).
 
-Se o seu sistema usa o analógico esquerdo + L3, escolha essa opção. Detalhes em [ARCHITECTURE.md](ARCHITECTURE.md#gamepad-merge-cursor-da-stylus-por-analógico).
+Gatilhos analógicos não servem como botão de clique (a detecção avisa). Detalhes em [ARCHITECTURE.md](ARCHITECTURE.md#gamepad-merge-cursor-da-stylus-por-analógico).
 
 ### RetroArch (melonDS / DeSmuME)
 
@@ -129,8 +131,10 @@ Servidor em primeiro plano: `python3 -m screenbridge --port 8090 --capture drm -
 | Método e caminho | Corpo / resposta |
 |---|---|
 | `GET /api/info` | mesmo conteúdo do `hello` do WebSocket (versão, display, settings, input, tema…) |
-| `GET /api/config` | `raw`, `presets`, `stylus_modes`, `profile`, `ui`, `themes`, `platform`, `autostart` |
+| `GET /api/config` | `raw`, `presets`, `stylus_modes`, `profile` (com `stylus_label`), `ui`, `themes`, `platform`, `autostart` |
 | `POST /api/config` | `{"raw": "..."}` · `{"preset": "economia"}` · `{"stylus": "r3"}` · `{"set": {"stream": {"fps": 25}}}`. Resposta: `{"ok": true, "restart": bool}` |
+| `POST /api/stylus/learn` | `{}` começa a detectar a stylus (30 s) · `{"cancel": true}` cancela |
+| `GET /api/stylus/learn` | `state` (`idle`/`stick`/`button`/`done`/`timeout`/`cancelled`/`error`), `message`, `result` (`stick_axes`, `stylus_button`, `label`), `remaining`, `applied`. Em `done`, salva e reinicia sozinho |
 | `POST /api/autostart` | `{"enabled": true}` |
 | `POST /api/restart` | reinicia o servidor |
 | `GET /ws` | WebSocket: quadros JPEG (cabeçalho de 28 bytes) + mensagens JSON |

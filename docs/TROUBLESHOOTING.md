@@ -66,7 +66,9 @@ sh ../scripts/diagnostics.sh       # sistema, dispositivos, rede (somente leitur
 
 ## Stylus do DS (gamepad merge)
 
-- `gamepad merge unavailable: no gamepad with the configured stick axes` → confira os eixos no diagnóstico (`abs=0x0,0x1,0x3,0x4` = X, Y, RX, RY) e ajuste `stick_axes` / `gamepad_device`.
+- Mexe mas não clica, ou mexe o lado errado → menu › **Detectar stylus** (ou `ctl stylus detect`) e faça o movimento e o clique que o emulador usa.
+- Detectar diz "Esse botão é analógico (gatilho)": o clique do emulador está num gatilho analógico, que o ScreenBridge ainda não imita. Configure outro botão no emulador.
+- `gamepad merge unavailable: no gamepad with an analog stick found` (Automático) ou `no gamepad with the configured stick axes` → confira os eixos no diagnóstico (`abs=0x0,0x1,0x3,0x4` = X, Y, RX, RY) e ajuste `stick_axes` / `gamepad_device`.
 - Controles físicos pararam com o jogo aberto → o jogo abriu antes do merge. Feche e abra o jogo de novo.
 - Algo deu errado? Menu › Stylus › *Desligado*, ou pare o ScreenBridge: o kernel devolve o controle físico na hora.
 - Stylus lenta ou rápida demais → `stick_gain` (console) e Sensibilidade (aparelho).

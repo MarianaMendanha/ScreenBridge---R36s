@@ -17,7 +17,7 @@ Legenda: ✅ feito e testado fora do console · 🔶 feito, falta validar no R36
 
 - ✅ Touchscreen, mouse absoluto e relativo virtuais (uinput, kernel real)
 - ✅ Toque no iPad, mouse no PC, soltura automática ao desconectar
-- 🔶 Stylus do DS por analógico (gamepad merge, R3 padrão) — testado com controle simulado
+- 🔶 Stylus do DS por analógico (gamepad merge) com **Automático** e **Detectar stylus** — testado com controle simulado (evdev real)
 - ⬜ Validar com DraStic e RetroArch (melonDS/DeSmuME); preencher a matriz de compatibilidade
 - ⬜ Calibração automática do ganho do analógico (medindo o cursor na imagem capturada)
 - ⬜ Modo "região de toque": mapear só a tela de baixo do DS em layouts lado a lado
