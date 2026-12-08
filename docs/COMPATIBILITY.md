@@ -19,6 +19,8 @@ O Arch‑R é construído com o sistema de build do ROCKNIX, por isso é testado
 - Python ≥ 3.7, só biblioteca padrão. O ArkOS (Ubuntu 19.10) tem Python 3.7, e a suíte de testes roda em 3.7.
 - JPEG: `libturbojpeg` do sistema, ou a cópia que vem em `server/vendor/linux-aarch64/` (glibc ≥ 2.17), ou Pillow.
 - `uinput` para toque, mouse e stylus. Sem ele, só a visualização funciona.
+- Cabo de rede (opcional): driver do adaptador USB‑Ethernet no kernel (Realtek `r8152`, ASIX `asix`/`ax88179_178a`) e `ip` (iproute2 ou busybox). A tela Conexão avisa quando o adaptador não tem driver.
+- Cabo USB (experimental, opcional): UDC em `/sys/class/udc`, porta OTG que não esteja como `dr_mode = host` e `g_ether` ou `libcomposite` + `usb_f_ecm`. A tela Conexão mostra INDISPONÍVEL com o motivo quando falta algo.
 - Menu do console: SDL2 (`libSDL2-2.0.so.0`, que todos esses sistemas têm por causa dos ports). Sem SDL2, o launcher liga só a transmissão.
 
 ## O que foi verificado
@@ -29,5 +31,7 @@ O Arch‑R é construído com o sistema de build do ROCKNIX, por isso é testado
 | Instalação a partir do pacote em `ports` | contêiner Linux aarch64 fingindo ser Arch‑R: instala, apaga a pasta do pacote, liga, segunda execução |
 | Python 3.7 e 3.12, aarch64 | suíte completa em contêineres `python:3.7-slim` e `python:3.12-slim` |
 | uinput, gamepad merge, leitura do controle pelo menu | kernel Linux real (contêiner privilegiado) |
+| Cabo de rede direto (endereço, DHCP, ping/HTTP, retirada do cabo) | kernel Linux real com par veth e `udhcpc` (contêiner privilegiado) |
+| Opções de conexão, cabo USB (comandos, configfs, tempo limite) | testes unitários com sysfs falso |
 
-**Ainda não validado em hardware**: captura DRM durante os jogos, o menu em KMSDRM no console, e o instalador em cada um dos sistemas reais. Veja o [ROADMAP](ROADMAP.md).
+**Ainda não validado em hardware**: captura DRM durante os jogos, o menu em KMSDRM no console, o instalador em cada um dos sistemas reais e os modos com cabo (adaptador USB‑Ethernet e cabo USB). Veja o [ROADMAP](ROADMAP.md).

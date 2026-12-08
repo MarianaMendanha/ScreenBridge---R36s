@@ -42,6 +42,7 @@ server/screenbridge/
   streaming/        websocket.py (RFC 6455) · encoder.py · protocol.py
   input/            uinput.py · devices.py · merge.py · stick.py · simulated.py · manager.py
   system/           metrics.py · priority.py · discovery.py
+  net/              conexão por cabo: links.py (sysfs) · dhcp.py (servidor DHCP mínimo) · gadget.py (modo USB) · manager.py
   console_ui/       menu no console: display.py (SDL2/ctypes) · gamepad.py (evdev) · render.py · theme.py · qr.py · font_data.py
 server/vendor/linux-aarch64/   libturbojpeg.so.0 (libjpeg-turbo 2.0.2, glibc ≥ 2.17)
 client/web/         index.html, app.js, style.css, logo.svg, manifest.json, sw.js, icons/ (iPad e PC, PWA)
@@ -160,11 +161,23 @@ Ler a configuração do emulador seria frágil: o formato do `drastic.cfg` não 
   - pelo menu do console, no próprio processo;
   - por `ctl stylus detect`.
 
-### 8. Menu no console sem dependências
+### 8. Conexão: Wi‑Fi padrão, cabo opcional (`net/`)
+
+O transporte não muda: é sempre HTTP/WebSocket sobre IP. O que muda é o caminho do IP. Por isso não existe protocolo USB próprio, que exigiria driver no PC e não roda no Safari (sem WebUSB/Web Serial).
+
+- `links.py` classifica as interfaces pelo caminho real no sysfs: `wireless/` ou `DEVTYPE=wlan` → Wi‑Fi; `/gadget` → cabo USB; `/usb…` com `type` 1 → USB‑Ethernet. Também lista adaptadores USB de rede conhecidos que ficaram sem driver, para explicar o selo INDISPONÍVEL. O IPv4 é lido por `SIOCGIFADDR`.
+- `dhcp.py`: DISCOVER/OFFER/REQUEST/ACK/NAK/RELEASE num socket preso à interface (`SO_BINDTODEVICE`), respondendo por broadcast. Não envia rota padrão nem DNS, então o PC/iPad continua usando o Wi‑Fi/4G para a internet. Os "clientes" só contam depois do ACK.
+- `gadget.py`: `support()` só lê (`/sys/class/udc`, `dr_mode` do `usb@ff300000` no device tree, módulos `g_ether` ou `libcomposite`+`usb_f_ecm`). `UsbGadget` liga e desliga por `modprobe g_ether` ou pelo configfs (c.1 RNDIS com `os_desc` para o Windows, c.2 CDC‑ECM para macOS/Linux/iPad).
+- `manager.py`: estado das opções (active/chosen/ready/possible/unavailable, com o motivo), cabo direto depois de 8 s sem endereço, tempo limite de 60 s do modo USB, e `close()` desfaz tudo o que foi adicionado. A thread só trabalha fora do modo Wi‑Fi.
+- O `hello` diz a cada cliente por qual tipo de link ele chegou (endereço local do socket → interface).
+
+Testes: sysfs falso, DHCP byte a byte e o gerenciador com relógio falso (`tests/test_net.py`). Em kernel real, um par veth faz o papel do cabo e um `udhcpc` de verdade faz o papel do PC (`tests/linux_net_check.py`).
+
+### 9. Menu no console sem dependências
 
 `console_ui` desenha em um buffer BGRA próprio (fonte bitmap embutida com acentos compostos, QR code próprio, logo antisserrilhado por supersampling 4×4 e guardado em cache). Exibe por SDL2 via `ctypes` (KMSDRM, a mesma biblioteca que os ports usam) e lê o controle direto do evdev. Assim não depende de pygame nem de toolkit. Gira sozinho em painéis retrato. O frontend libera a tela ao abrir o port. O menu abre, liga a transmissão e pode ser fechado: o servidor continua em segundo plano.
 
-### 9. Interface web
+### 10. Interface web
 
 Uma página só para PC, iPad e o app do PC: JS sem framework nem build.
 
@@ -188,3 +201,4 @@ Uma página só para PC, iPad e o app do PC: JS sem framework nem build.
 - **iPad**: o Safari exige que a página seja aberta pela rede local (http). Tela cheia real via "Adicionar à Tela de Início".
 - **Segurança**: sem token, qualquer um na mesma rede pode ver a tela e enviar toques. Configure `token` em redes compartilhadas.
 - **Áudio**: fora do escopo (o som continua saindo do console).
+- **Cabo**: nenhum dos modos com cabo foi testado no R36S. O cabo de rede depende de o sistema ter o driver do adaptador (r8152, asix/ax88179). O modo USB depende do `dr_mode` da porta OTG, de o kernel ter gadget e de a placa ligar os fios de dados dessa porta (há relatos de clones em que funciona e de modelos em que não). No Windows, o `g_ether` pode pedir para escolher o driver RNDIS à mão.

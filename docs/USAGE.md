@@ -12,6 +12,7 @@
 | Qualidade | perfil: Equilibrado, Latência mínima, Economia, Qualidade máx. (←/→) |
 | Stylus (DS) | Desligado, Automático, Analógico direito + R2 / + R3, Analógico esquerdo + L3 (←/→). Detectado aparece como, por ex., "An. direito + R2" |
 | Detectar stylus | **A**: mexa no console o analógico da stylus e solte, depois aperte o botão de clique. Salva e liga sozinho |
+| Conexão | Wi‑Fi (padrão), Cabo de rede, Cabo USB (experimental), com selo EM USO/ESCOLHIDO/PRONTO/POSSÍVEL/INDISPONÍVEL e o motivo. **A** ativa. Veja [Conexão por cabo](#conexão-por-cabo) |
 | Iniciar com o console | autostart (systemd) |
 | Tema | 10 temas: Grafite, Rubi, Ametista, Safira, Esmeralda × Escuro/Claro (←/→) |
 | QR code e endereço | QR em tela cheia para o iPad |
@@ -33,6 +34,8 @@ python3 -m screenbridge.ctl stylus off|auto|r2|r3|l3
 python3 -m screenbridge.ctl stylus detect
 python3 -m screenbridge.ctl theme grafite|rubi|ametista|safira|esmeralda [dark|light]
 python3 -m screenbridge.ctl autostart on|off
+python3 -m screenbridge.ctl connection             # opções de conexão e o estado de cada uma (JSON)
+python3 -m screenbridge.ctl connection wifi|ethernet|usb
 python3 -m screenbridge.ctl set stream.fps 25      # qualquer chave: seção.chave valor
 python3 -m screenbridge.ctl config                 # caminho do screenbridge.conf
 ```
@@ -40,6 +43,16 @@ python3 -m screenbridge.ctl config                 # caminho do screenbridge.con
 Com o servidor ligado, `ctl` aplica as mudanças por `POST /api/config` (o servidor valida, grava e reinicia se preciso). Desligado, edita o arquivo direto. `scripts/start.sh` e `scripts/stop.sh` são atalhos para `ctl` (`start.sh -f` roda em primeiro plano com log).
 
 Ligado e sem ninguém assistindo, o servidor fica dormindo: não captura nem codifica nada.
+
+### Conexão por cabo
+
+| Modo | O que o console faz | Fica salvo |
+|---|---|---|
+| `wifi` (padrão) | nada: o servidor responde em todas as interfaces, então um adaptador USB‑Ethernet ligado a um roteador também funciona | sim (`[network] mode`) |
+| `ethernet` | igual ao `wifi` com roteador. Num **cabo direto** (link ativo e nenhum endereço em 8 s), o console assume `10.44.0.1/24` no adaptador e responde DHCP ali (`10.44.0.10`–`50`, sem rota padrão e sem DNS, para o PC/iPad manter a internet). Tirou o cabo: endereço e DHCP saem | sim |
+| `usb` (experimental) | o console vira placa de rede USB (`g_ether`, ou configfs com RNDIS + CDC‑ECM), com `10.55.0.1/24` + DHCP e `169.254.55.1/16` para quem só usa link-local. Desliga sozinho se nenhum PC/iPad conectar em 60 s | **nunca**: ao reiniciar, volta ao Wi‑Fi |
+
+Nada disso altera arquivos do sistema. São só endereços, módulos e configfs em tempo de execução, desfeitos ao sair. `ctl connection usb` precisa do servidor ligado. Pela página, só dá para trocar entre `wifi` e `ethernet`, porque o modo USB derruba o adaptador Wi‑Fi da porta OTG.
 
 ## No PC e no iPad
 
@@ -122,6 +135,7 @@ Use `input_driver = udev` e, nas opções do núcleo, ponteiro do tipo *touch* o
 | `[stream]` | `fps`, `quality`, `scale`, `subsampling`, `max_inflight`, `idle_release_s`, `encoder` |
 | `[input]` | `enabled`, `backend`, `devices`, `display_size`, `gamepad_merge`, `gamepad_device`, `stick_axes`, `stylus_button`, `stick_gain`, `input_rotation` |
 | `[system]` | `nice`, `cpu_affinity`, `discovery`, `discovery_port` |
+| `[network]` | `mode` (`wifi`/`ethernet`; o modo USB nunca é salvo) |
 | `[ui]` | `theme` (`grafite`/`rubi`/`ametista`/`safira`/`esmeralda`), `appearance` (`dark`/`light`) |
 
 Servidor em primeiro plano: `python3 -m screenbridge --port 8090 --capture drm --fps 30 --quality 70 --scale 0.5 --input uinput -v`.
@@ -135,6 +149,8 @@ Servidor em primeiro plano: `python3 -m screenbridge --port 8090 --capture drm -
 | `POST /api/config` | `{"raw": "..."}` · `{"preset": "economia"}` · `{"stylus": "r3"}` · `{"set": {"stream": {"fps": 25}}}`. Resposta: `{"ok": true, "restart": bool}` |
 | `POST /api/stylus/learn` | `{}` começa a detectar a stylus (30 s) · `{"cancel": true}` cancela |
 | `GET /api/stylus/learn` | `state` (`idle`/`stick`/`button`/`done`/`timeout`/`cancelled`/`error`), `message`, `result` (`stick_axes`, `stylus_button`, `label`), `remaining`, `applied`. Em `done`, salva e reinicia sozinho |
+| `GET /api/connection` | `mode` (em uso), `saved_mode`, `message`, `links` (`name`, `kind` wifi/ethernet/usb/other, `carrier`, `ipv4`), `peers` (endereços dados por DHCP), `options` (`id`, `label`, `state` active/chosen/ready/possible/unavailable, `detail`) |
+| `POST /api/connection` | `{"mode": "wifi"\|"ethernet"\|"usb"}`. Resposta: o mesmo estado, mais `message` (resultado) e `status_message`. Status 400 com o motivo se não der |
 | `POST /api/autostart` | `{"enabled": true}` |
 | `POST /api/restart` | reinicia o servidor |
 | `GET /ws` | WebSocket: quadros JPEG (cabeçalho de 28 bytes) + mensagens JSON |

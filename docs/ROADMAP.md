@@ -34,6 +34,7 @@ Legenda: ✅ feito e testado fora do console · 🔶 feito, falta validar no R36
 - ✅ Novo logo, visual "liquid glass", 10 temas sincronizados entre console e página, tela inicial com papel de parede
 - ✅ Executável do PC (PyInstaller) e CI de release — o `.exe` é gerado na CI, não foi rodado em Windows real
 - ✅ Guia ilustrado (`GUIA.md` / `GUIA.pdf`)
+- 🔶 Conexão por cabo: USB‑Ethernet (roteador ou direto, com DHCP próprio) e cabo USB experimental (gadget RNDIS/ECM), tela Conexão no menu e na página, Wi‑Fi continua padrão
 - ⬜ Composição de 2 planes (overlay)
 - ⬜ Encoder JPEG por hardware (V4L2 `hantro`), se o kernel expuser
 - ⬜ Rotação do painel automática pela propriedade DRM `rotation`
@@ -50,4 +51,5 @@ Legenda: ✅ feito e testado fora do console · 🔶 feito, falta validar no R36
 ## Fora do escopo por enquanto
 
 - Áudio (continua saindo do console)
+- Protocolo USB próprio e modo webcam (UVC): o primeiro exigiria driver no PC e não funciona no Safari do iPad; o segundo exige kernel com `usb_f_uvc` e, no iPad, um app
 - Emulação de 3DS (RK3326 limitado). A arquitetura de entrada já suporta toque, quando houver alvo.

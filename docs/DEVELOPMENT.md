@@ -30,7 +30,9 @@ python3 -m unittest discover -s tests -v
 |---|---|
 | `test_units.py` | ABI do kernel (structs DRM/uinput e ioctls conferidos com os headers UAPI), protocolo, WebSocket (RFC 6455), encoder, escala, rotação, analógico, validação de entrada, configuração |
 | `test_server_e2e.py` | servidor real em TCP: página, `/api/info`, *path traversal*, stream com ack, clamp de configurações, toque, soltura ao desconectar, token, ociosidade |
-| `test_console.py` | `settings_store` (comentários preservados, perfis, stylus, `[ui]`, validação, `.bak`), detecção de cada sistema, `ctl` offline, menu do console (navegação, liga/desliga, perfis, stylus, Detectar stylus, tema, desenho de todas as telas), detecção da stylus (analógico + botão, gatilho recusado, escolha automática), paletas (contraste) e logo |
+| `test_console.py` | `settings_store` (comentários preservados, perfis, stylus, `[ui]`, validação, `.bak`), detecção de cada sistema, `ctl` offline, menu do console (navegação, liga/desliga, perfis, stylus, Detectar stylus, Conexão, tema, desenho de todas as telas), detecção da stylus (analógico + botão, gatilho recusado, escolha automática), paletas (contraste) e logo |
+| `test_net.py` | conexão por cabo: classificação das interfaces (sysfs falso), DHCP byte a byte (sem rota/DNS, NAK, pool), suporte a gadget (UDC, `dr_mode`, módulos), comandos do g_ether/configfs, gerenciador (cabo direto após 8 s, retirada do cabo, endereço do roteador intocado, modo USB com tempo limite e link-local) |
+| `linux_net_check.py` | Linux + root: cabo de rede direto com par veth, DHCP do console respondido a um `udhcpc` real, ping/HTTP pelo cabo, retirada do cabo |
 | `linux_uinput_check.py` | Linux + root: touchscreen/mouse uinput lidos de volta pelo evdev, gamepad merge com um controle simulado, leitura do controle pelo menu (D‑pad, A/B, Select, analógico, auto‑repetição), Detectar stylus (direto e pelo clone do merge) e escolha automática |
 
 Linux aarch64 (o mesmo do RK3326) em Docker num Mac Apple Silicon:
@@ -42,6 +44,9 @@ for v in 3.7 3.12; do docker run --rm --platform linux/arm64 -v "$PWD":/sb:ro py
 # uinput com kernel real
 docker run --rm --privileged --platform linux/arm64 -v "$PWD":/sb:ro python:3.12-slim \
   sh -c "cd /sb && python3 tests/linux_uinput_check.py"
+# cabo de rede direto com rede real (veth + udhcpc)
+docker run --rm --privileged --platform linux/arm64 -v "$PWD":/sb:ro python:3.12-slim \
+  sh -c "apt-get update -qq && apt-get install -y -qq iproute2 busybox iputils-ping >/dev/null && cd /sb && python3 tests/linux_net_check.py"
 ```
 
 A CI (`.github/workflows/release.yml`) roda a suíte em Python 3.9 e 3.12 antes de gerar os pacotes.

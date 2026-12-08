@@ -31,6 +31,14 @@ sh ../scripts/diagnostics.sh       # sistema, dispositivos, rede (somente leitur
 - O servidor está ligado? Menu do console (LIGADO no canto) ou `ctl status`.
 - Firewall do Windows: permita o ScreenBridge/Python em redes privadas.
 
+## Cabo de rede / cabo USB
+
+- Menu → **Conexão** mostra cada opção com o motivo. `ctl connection` mostra o mesmo em JSON, com as interfaces (`links`) e os endereços entregues (`peers`).
+- Cabo de rede INDISPONÍVEL: o adaptador foi visto no USB, mas nenhum driver o assumiu (`dmesg | grep -i r815`). Use um com chip Realtek RTL8152/8153.
+- Cabo direto sem endereço no PC: confira se o modo é **Cabo de rede** (no Wi‑Fi o console não mexe no cabo) e espere 10 s. `ip -4 addr` deve mostrar `10.44.0.1` no adaptador.
+- Cabo USB: o PC precisa mostrar uma rede nova. No console, `cat /sys/class/udc/*/state` mostra `configured` quando o PC aceita. Se ficar em `not attached`, o cabo só carrega ou a porta não tem dados ligados nessa placa. No Windows, se aparecer "RNDIS" sem driver, escolha *Adaptadores de rede › Microsoft › Dispositivo compatível com NDIS remoto*.
+- Para voltar ao normal: escolha **Wi‑Fi** ou reinicie o console. O modo USB se desfaz sozinho.
+
 ## Tela preta / imagem congelada
 
 - `--diagnose` com um jogo aberto: veja `non-black=` e abra o JPEG salvo em `/tmp`.

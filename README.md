@@ -30,6 +30,7 @@ O console continua rodando o jogo, e os controles físicos continuam funcionando
 - **Leve**: Python puro (sem pip), JPEG via libjpeg‑turbo NEON (cópia aarch64 inclusa), `nice 10`. Não captura nada quando ninguém está assistindo.
 - **Baixa latência**: captura direta do framebuffer exibido (DRM/KMS), sem filas, controle de fluxo por ack. Sempre o quadro mais novo.
 - **Interação**: toque, mouse absoluto/relativo ou **stylus do DS pelo analógico** (analógico e botão **detectados** no console, ou automático: direito + R2/R3).
+- **Wi‑Fi ou cabo**: Wi‑Fi por padrão; com um adaptador USB‑Ethernet, cabo de rede no roteador ou direto no PC/iPad (o console dá o endereço sozinho); cabo USB direto como opção experimental. A tela **Conexão** mostra o que funciona no seu console e por quê.
 - **Fácil e configurável**: menu no próprio console (perfis, stylus, tema, autostart, diagnóstico), seção *No console* na página e, para quem quer mexer, `screenbridge.conf` comentado, CLI `ctl` e API HTTP.
 - **Bonito**: visual "liquid glass", 10 temas (Grafite, Rubi, Ametista, Safira, Esmeralda × escuro/claro) sincronizados entre console e página, tela cheia e app no iPad (PWA).
 
@@ -95,6 +96,7 @@ python3 tools/make_screenshots.py --themes && python3 tools/build_guide_pdf.py  
 | Touchscreen / mouse virtuais (uinput) | ✅ | ✅ kernel Linux aarch64 real (contêiner) | testar com RetroArch/DraStic |
 | Stylus do DS por analógico (gamepad merge) | ✅ | ✅ kernel real, controle simulado | **testar com DraStic** |
 | Menu no console (SDL2, controle por evdev, temas) | ✅ | ✅ janela no macOS, evdev real em contêiner, telas renderizadas | testar em KMSDRM |
+| Conexão por cabo (USB‑Ethernet direto/roteador, cabo USB experimental) | ✅ | ✅ cabo direto com veth + DHCP real em kernel Linux; demais por testes com sysfs falso | **testar com adaptador e cabo** |
 | Instalação multi‑sistema e pacote para `ports` | ✅ | ✅ detecção (testes) e fluxo completo em contêiner "Arch‑R" | testar em cada sistema |
 
 Nada marcado como pendente deve ser considerado funcionando. Limitações em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#limitações-conhecidas).
