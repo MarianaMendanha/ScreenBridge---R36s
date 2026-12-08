@@ -189,11 +189,13 @@ body.idle #bar { display: none; }
 
 /* ---------- settings sheet ---------- */
 .panel { position: absolute; z-index: 10; top: calc(72px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right)); bottom: 10px;
-  width: min(380px, calc(100% - 20px)); border-radius: 24px; overflow-y: auto; padding: 0 14px 18px;
+  width: min(380px, calc(100% - 20px)); border-radius: 24px; overflow: hidden; padding: 0;
+  display: flex; flex-direction: column;
   background: var(--glass-strong); -webkit-user-select: text; user-select: text; animation: slidein .25s ease; }
 @keyframes slidein { from { opacity: 0; transform: translateX(16px); } }
-.panel-head { display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 1;
-  padding: 14px 2px 8px; background: linear-gradient(var(--glass-strong) 70%, transparent); }
+.panel-head { display: flex; align-items: center; justify-content: space-between; flex: none;
+  padding: 14px 16px 10px; border-bottom: 1px solid var(--line); }
+.panel-body { flex: 1; overflow-y: auto; padding: 0 14px 18px; overscroll-behavior: contain; }
 .panel h2 { font-size: 19px; margin: 0; font-weight: 700; letter-spacing: -.015em; }
 .panel h3 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin: 18px 6px 7px; }
 .group { background: var(--field); border: 1px solid var(--line); border-radius: 18px; padding: 4px 14px; }

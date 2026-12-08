@@ -94,6 +94,7 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
 
 <aside id="panel" class="panel glass hidden" aria-label="Configurações">
   <div class="panel-head"><h2>Configurações</h2><button id="btn-close" class="btn icon ghost" aria-label="Fechar"><svg><use href="#i-close"/></svg></button></div>
+  <div id="panel-body" class="panel-body">
 
   <section id="sec-devices">
     <h3>Console</h3>
@@ -188,6 +189,7 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
     </div>
   </section>
   <p class="muted small center" id="version"></p>
+  </div>
 </aside>
 
 <script src="app.js"></script>
