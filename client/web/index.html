@@ -45,6 +45,9 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
   <symbol id="i-gear" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M10.3 3.6h3.4l.5 2.3 1.6.9 2.2-.8 1.7 2.9-1.7 1.6v1.9l1.7 1.6-1.7 2.9-2.2-.8-1.6.9-.5 2.3h-3.4l-.5-2.3-1.6-.9-2.2.8-1.7-2.9 1.7-1.6v-1.9L4.3 8.9 6 6l2.2.8 1.6-.9z"/><circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
   <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4.5 9V5.8c0-.7.6-1.3 1.3-1.3H9M15 4.5h3.2c.7 0 1.3.6 1.3 1.3V9M19.5 15v3.2c0 .7-.6 1.3-1.3 1.3H15M9 19.5H5.8c-.7 0-1.3-.6-1.3-1.3V15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
   <symbol id="i-close" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-adjust" viewBox="0 0 24 24"><path d="M7 3.5v11.2c0 1.2 1 2.2 2.2 2.2h11.3M3.5 7h11.3c1.2 0 2.2 1 2.2 2.2v11.3" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+  <symbol id="i-rotl" viewBox="0 0 24 24"><path d="M5 9.5A7.5 7.5 0 1 1 6.6 17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M4.4 4.6v5.2h5.2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-rotr" viewBox="0 0 24 24"><path d="M19 9.5A7.5 7.5 0 1 0 17.4 17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M19.6 4.6v5.2h-5.2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M15.5 15.5l4 4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
 </svg>
 
@@ -62,6 +65,7 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
   <select id="mode-quick" title="Modo de interação" aria-label="Modo de interação"></select>
   <button id="btn-play" class="btn primary" title="Iniciar/parar transmissão"><svg><use href="#i-play"/></svg><span>Iniciar</span></button>
   <button id="btn-settings" class="btn icon" title="Configurações (S)" aria-label="Configurações"><svg><use href="#i-gear"/></svg></button>
+  <button id="btn-adjust" class="btn icon" title="Ajustar imagem: tamanho, posição e rotação" aria-label="Ajustar imagem"><svg><use href="#i-adjust"/></svg></button>
   <button id="btn-full" class="btn icon" title="Tela cheia (F)" aria-label="Tela cheia"><svg><use href="#i-expand"/></svg></button>
 </header>
 
@@ -74,8 +78,32 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
   <div id="hud" class="hud hidden"></div>
   <div id="mini" class="mini glass" aria-label="Controles em tela cheia">
     <button id="mini-play" class="btn icon ghost" title="Iniciar/parar"><svg><use href="#i-stop"/></svg></button>
+    <button id="mini-adjust" class="btn icon ghost" title="Ajustar imagem"><svg><use href="#i-adjust"/></svg></button>
     <button id="mini-settings" class="btn icon ghost" title="Configurações"><svg><use href="#i-gear"/></svg></button>
     <button id="mini-exit" class="btn icon ghost" title="Sair da tela cheia"><svg><use href="#i-close"/></svg></button>
+  </div>
+
+  <!-- "Ajustar imagem": move / resize / rotate the picture on this screen -->
+  <div id="adjust-hint" class="adjust-hint glass">Arraste para mover · pinça ou roda do mouse para o tamanho · dois toques centralizam</div>
+  <div id="adjust" class="adjust glass" role="dialog" aria-label="Ajustar imagem">
+    <div class="adjust-head"><b>Ajustar imagem</b><span id="adj-orient" class="muted small"></span></div>
+    <div class="segmented four" id="seg-fit" role="radiogroup" aria-label="Encaixe">
+      <button data-v="contain" title="Imagem inteira, com bordas">Inteira</button>
+      <button data-v="cover" title="Preenche a tela, corta as sobras">Preencher</button>
+      <button data-v="stretch" title="Preenche esticando a imagem">Esticar</button>
+      <button data-v="integer" title="Escala inteira, pixels perfeitos">Pixel</button>
+    </div>
+    <div class="adjust-row">
+      <button id="adj-rot-l" class="btn icon" title="Girar para a esquerda" aria-label="Girar para a esquerda"><svg><use href="#i-rotl"/></svg></button>
+      <span id="adj-rot" class="adj-val">0°</span>
+      <button id="adj-rot-r" class="btn icon" title="Girar para a direita" aria-label="Girar para a direita"><svg><use href="#i-rotr"/></svg></button>
+      <input id="adj-zoom" type="range" min="30" max="400" step="1" value="100" aria-label="Tamanho">
+      <output id="out-zoom" class="adj-val">100%</output>
+    </div>
+    <div class="adjust-row end">
+      <button id="adj-reset" class="btn">Redefinir</button>
+      <button id="adj-done" class="btn primary">Pronto</button>
+    </div>
   </div>
 
   <!-- shown when no image is on screen: big logo over the themed wallpaper -->
@@ -128,8 +156,8 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
   <section>
     <h3>Imagem</h3>
     <div class="group">
-      <label class="field"><span>Preenchimento da tela</span>
-        <select id="in-fit"><option value="contain">Ajustar (mantém proporção)</option><option value="stretch">Esticar (preenche tudo)</option><option value="cover">Zoom (preenche, corta bordas)</option><option value="integer">Pixel perfeito (escala inteira)</option></select></label>
+      <button id="panel-adjust" class="btn wide"><svg><use href="#i-adjust"/></svg><span>Ajustar imagem (tamanho, posição, rotação)</span></button>
+      <p class="muted small">Cada jeito de segurar a tela, em pé ou deitada, guarda o seu próprio ajuste.</p>
       <label class="check"><span>Entrar em tela cheia ao iniciar</span><input id="in-autofs" type="checkbox" class="switch"></label>
       <label class="field"><span>Qualidade <output id="out-quality">70</output></span>
         <input id="in-quality" type="range" min="20" max="95" step="5" value="70"></label>
@@ -139,8 +167,6 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
         <select id="in-scale"><option value="1">Nativa (640×480)</option><option value="0.75">75%</option><option value="0.5">50% (mais leve)</option></select></label>
       <label class="field"><span>Prioridade</span>
         <select id="in-inflight"><option value="1">Latência mínima</option><option value="2" selected>Equilíbrio (Wi-Fi)</option><option value="3">Fluidez</option></select></label>
-      <label class="field"><span>Rotação da visualização</span>
-        <select id="in-rotation"><option value="auto">Automática</option><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label>
       <label class="check"><span>Pixels nítidos (sem suavização)</span><input id="in-pixel" type="checkbox" class="switch"></label>
     </div>
   </section>

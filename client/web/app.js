@@ -29,9 +29,9 @@
     set(k, v) { try { localStorage.setItem("sb." + k, JSON.stringify(v)); } catch { /* private mode */ } },
   };
   const prefs = {
-    mode: store.get("mode", "touch"), sens: store.get("sens", 1), rotation: store.get("rotation", "auto"),
+    mode: store.get("mode", "touch"), sens: store.get("sens", 1),
     pixel: store.get("pixel", false), hud: store.get("hud", false), input: store.get("input", true),
-    autoplay: store.get("autoplay", true), fit: store.get("fit", "contain"), autofs: store.get("autofs", false),
+    autoplay: store.get("autoplay", true), autofs: store.get("autofs", false),
     appearance: store.get("appearance", "dark"), accent: store.get("accent", "ametista"), keep: store.get("keep", false),
     // false = follow the theme chosen on the console (until a theme is picked here)
     ownTheme: store.get("appearance", null) !== null || store.get("accent", null) !== null,
@@ -67,6 +67,7 @@
   function updateView() {
     const showImage = hasFrame && (playing || prefs.keep);
     document.body.classList.toggle("idle", !showImage);
+    if (!showImage) document.body.classList.remove("adjusting"); // nothing to adjust
     if (!showImage) {
       $("idle-title").textContent = msg ? msg[0] : (playing ? "Aguardando imagem…" : "Pronto");
       $("idle-sub").textContent = msg ? msg[1] : "";
@@ -76,6 +77,7 @@
       : playing ? ["i-stop", "Parar"] : ["i-play", "Iniciar"];
     $("idle-main").innerHTML = `<svg><use href="#${icon}"/></svg><span>${label}</span>`;
   }
+  const adjusting = () => document.body.classList.contains("adjusting");
   function setPlaying(p) {
     playing = p;
     $("mini-play").innerHTML = `<svg><use href="#${p ? "i-stop" : "i-play"}"/></svg>`;
@@ -178,27 +180,75 @@
     canvas.classList.toggle("nocursor", prefs.mode === "mouse" || prefs.mode === "stick");
   }
 
-  // ---- layout: fit the canvas to the stage ------------------------------------
-  //  contain = keep aspect (black bars) · stretch = fill everything
-  //  cover = keep aspect, fill, crop edges · integer = sharpest integer scale
+  // ---- image view: fit, size, position and rotation ----------------------------
+  // Kept separately for a tall screen (iPad standing, "portrait") and a wide one
+  // ("landscape"), so each way of holding the iPad remembers its own layout.
+  //  fit: contain = whole image · cover = fill, crop edges · stretch = fill,
+  //       distort · integer = sharpest integer scale
+  //  zoom: size on top of the fit (1 = 100%) · x, y: offset (fraction of the stage)
+  //  rot: "auto" (console's panel rotation) or 0/90/180/270
+  const FITS = ["contain", "cover", "stretch", "integer"];
+  const viewDefault = () => ({ fit: store.get("fit", "contain"), rot: store.get("rotation", "auto"), zoom: 1, x: 0, y: 0 });
+  const views = {};
+  for (const k of ["portrait", "landscape"]) {
+    const v = Object.assign(viewDefault(), store.get("view." + k, {}));
+    if (!FITS.includes(v.fit)) v.fit = "contain";
+    views[k] = v;
+  }
+  const orient = () => (window.innerHeight > window.innerWidth ? "portrait" : "landscape");
+  const view = () => views[orient()];
+  const saveView = () => store.set("view." + orient(), view());
+
+  function fitSize(st, v) {
+    const cw = canvas.width, ch = canvas.height;
+    if (v.fit === "stretch") return [st.width, st.height];
+    let s = v.fit === "cover" ? Math.max(st.width / cw, st.height / ch) : Math.min(st.width / cw, st.height / ch);
+    if (v.fit === "integer" && s >= 1) s = Math.floor(s);
+    return [cw * s, ch * s];
+  }
   function layout() {
     const st = $("stage").getBoundingClientRect();
-    const cw = canvas.width, ch = canvas.height;
-    let w, h;
-    if (prefs.fit === "stretch") { w = st.width; h = st.height; }
-    else {
-      let s = prefs.fit === "cover" ? Math.max(st.width / cw, st.height / ch) : Math.min(st.width / cw, st.height / ch);
-      if (prefs.fit === "integer" && s >= 1) s = Math.floor(s);
-      w = cw * s; h = ch * s;
-    }
-    canvas.style.width = Math.floor(w) + "px";
-    canvas.style.height = Math.floor(h) + "px";
+    if (!st.width || !st.height) return;
+    const v = view();
+    let [w, h] = fitSize(st, v);
+    w *= v.zoom; h *= v.zoom;
+    // keep at least a quarter of the image (or of the screen) visible
+    const lx = Math.max(0, (st.width + w) / 2 - Math.min(w, st.width) / 4) / st.width;
+    const ly = Math.max(0, (st.height + h) / 2 - Math.min(h, st.height) / 4) / st.height;
+    v.x = Math.max(-lx, Math.min(lx, v.x)); v.y = Math.max(-ly, Math.min(ly, v.y));
+    canvas.style.width = Math.round(w) + "px";
+    canvas.style.height = Math.round(h) + "px";
+    canvas.style.left = Math.round((st.width - w) / 2 + v.x * st.width) + "px";
+    canvas.style.top = Math.round((st.height - h) / 2 + v.y * st.height) + "px";
   }
-  window.addEventListener("resize", layout);
 
   function effectiveRotation() {
-    if (prefs.rotation !== "auto") return parseInt(prefs.rotation, 10);
+    const r = view().rot;
+    if (r !== "auto") return parseInt(r, 10) || 0;
     return info && info.display ? info.display.rotation || 0 : 0;
+  }
+  // canvas transform that draws an image rotated by `rot` into a cw×ch canvas
+  function rotTransform(rot, cw, ch) {
+    if (rot === 90) ctx.setTransform(0, 1, -1, 0, cw, 0);
+    else if (rot === 180) ctx.setTransform(-1, 0, 0, -1, cw, ch);
+    else if (rot === 270) ctx.setTransform(0, -1, 1, 0, 0, ch);
+    else ctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+  // Re-rotate what is already on screen (paused stream / kept image), so a
+  // rotation change shows at once instead of on the next frame.
+  function applyRotation() {
+    const rot = effectiveRotation();
+    if (rot !== rotation) {
+      const d = (rot - rotation + 360) % 360;
+      const tmp = document.createElement("canvas");
+      tmp.width = canvas.width; tmp.height = canvas.height;
+      tmp.getContext("2d").drawImage(canvas, 0, 0);
+      canvas.width = d % 180 ? tmp.height : tmp.width; canvas.height = d % 180 ? tmp.width : tmp.height;
+      rotTransform(d, canvas.width, canvas.height);
+      ctx.drawImage(tmp, 0, 0);
+      rotation = rot;
+    }
+    layout();
   }
 
   // ---- connection ----------------------------------------------------------------
@@ -257,7 +307,7 @@
       fillModes(m.input && m.input.modes);
       applySettingsToUI(m.settings);
       if (m.capture_error) overlay("Erro de captura", m.capture_error);
-      rotation = effectiveRotation();
+      applyRotation();
       $("ipad-hint").textContent = m.urls && m.urls.length ? `No iPad, abra no Safari: ${m.urls[0]}` : "";
       loadConfig();
       onConsoleUi(m.ui);
@@ -307,10 +357,7 @@
       canvas.width = cw; canvas.height = ch; rotation = rot; layout();
     }
     fbW = w; fbH = h;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    if (rot === 90) ctx.setTransform(0, 1, -1, 0, cw, 0);
-    else if (rot === 180) ctx.setTransform(-1, 0, 0, -1, cw, ch);
-    else if (rot === 270) ctx.setTransform(0, -1, 1, 0, 0, ch);
+    rotTransform(rot, cw, ch);
     ctx.imageSmoothingEnabled = !prefs.pixel;
     ctx.drawImage(img, 0, 0, w, h);
     drawn++;
@@ -378,8 +425,6 @@
   }
   $("in-quality").addEventListener("input", () => { $("out-quality").textContent = $("in-quality").value; });
   for (const id of ["in-quality", "in-fps", "in-scale", "in-inflight"]) $(id).addEventListener("change", pushSettings);
-  $("in-rotation").value = prefs.rotation;
-  $("in-rotation").addEventListener("change", () => { prefs.rotation = $("in-rotation").value; store.set("rotation", prefs.rotation); });
   $("in-pixel").checked = prefs.pixel;
   canvas.classList.toggle("pixel", prefs.pixel);
   $("in-pixel").addEventListener("change", () => { prefs.pixel = $("in-pixel").checked; store.set("pixel", prefs.pixel); canvas.classList.toggle("pixel", prefs.pixel); });
@@ -397,8 +442,6 @@
   $("in-mode").addEventListener("change", () => setMode($("in-mode").value));
   $("mode-quick").addEventListener("change", () => setMode($("mode-quick").value));
 
-  $("in-fit").value = prefs.fit;
-  $("in-fit").addEventListener("change", () => { prefs.fit = $("in-fit").value; store.set("fit", prefs.fit); layout(); });
   $("in-autofs").checked = prefs.autofs;
   $("in-autofs").addEventListener("change", () => { prefs.autofs = $("in-autofs").checked; store.set("autofs", prefs.autofs); });
   $("btn-play").addEventListener("click", () => {
@@ -435,7 +478,6 @@
       try {
         const r = req.call(el, { navigationUI: "hide" });
         if (r && r.catch) r.catch(() => setImmersive(!document.body.classList.contains("immersive")));
-        if (screen.orientation && screen.orientation.lock) screen.orientation.lock("landscape").catch(() => {});
       } catch { setImmersive(!document.body.classList.contains("immersive")); }
     } else setImmersive(!document.body.classList.contains("immersive"));
   }
@@ -451,7 +493,7 @@
   }
   document.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse") pokeMini(); });
   document.addEventListener("pointerdown", pokeMini);
-  window.addEventListener("resize", () => setTimeout(layout, 50));
+  window.addEventListener("resize", () => setTimeout(() => { applyRotation(); syncAdjust(); }, 50));
   document.addEventListener("keydown", (e) => {
     if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
     if (e.key === "f" || e.key === "F" || e.key === "F11") { e.preventDefault(); toggleFullscreen(); }
@@ -518,6 +560,7 @@
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());
   canvas.addEventListener("pointerdown", (e) => {
     e.preventDefault();
+    if (adjusting()) return; // handled by the stage (move/resize the image)
     if (active && active.id !== e.pointerId) return; // single touch point
     canvas.setPointerCapture(e.pointerId);
     const m = prefs.mode;
@@ -533,6 +576,7 @@
     } else if (m === "stick" && e.pointerType === "mouse") sendInput({ kind: "stick", action: "down" });
   });
   canvas.addEventListener("pointermove", (e) => {
+    if (adjusting()) return;
     const m = prefs.mode;
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
     const last = evs.length ? evs[evs.length - 1] : e;
@@ -575,9 +619,103 @@
   canvas.addEventListener("pointerup", pointerEnd);
   canvas.addEventListener("pointercancel", pointerEnd);
   canvas.addEventListener("wheel", (e) => e.preventDefault(), { passive: false });
-  // Block iOS page gestures (double-tap zoom, pinch, rubber-band) over the game.
+  // Block page gestures everywhere outside the settings list: no scrolling,
+  // rubber-band, pinch-zoom or double-tap zoom while playing on the iPad.
+  const scrollable = (t) => t.closest && t.closest(".panel-body, input[type=range], select");
   document.addEventListener("gesturestart", (e) => e.preventDefault());
-  document.addEventListener("touchmove", (e) => { if (e.target === canvas) e.preventDefault(); }, { passive: false });
+  document.addEventListener("touchmove", (e) => { if (!scrollable(e.target) || e.touches.length > 1) e.preventDefault(); }, { passive: false });
+  document.addEventListener("dblclick", (e) => e.preventDefault());
+  // A back swipe in the browser (iPad edge gesture) must not leave the app
+  // mid-game: keep one history entry of our own and swallow the "back".
+  if (!standalone && history.pushState) {
+    history.replaceState({ sb: 0 }, "");
+    history.pushState({ sb: 1 }, "");
+    window.addEventListener("popstate", () => {
+      history.pushState({ sb: 1 }, "");
+      if (adjusting()) setAdjust(false);
+      else if (!$("panel").classList.contains("hidden")) $("panel").classList.add("hidden");
+      else pokeMini();
+    });
+  }
+
+  // ---- "Ajustar imagem": drag to move, pinch / wheel to resize, rotate --------
+  function syncAdjust() {
+    if (!adjusting()) return;
+    const v = view(), z = Math.round(v.zoom * 100);
+    for (const b of document.querySelectorAll("#seg-fit button")) b.classList.toggle("on", b.dataset.v === v.fit);
+    $("adj-rot").textContent = (v.rot === "auto" ? "Auto · " : "") + effectiveRotation() + "°";
+    $("adj-zoom").value = String(z);
+    $("out-zoom").textContent = z + "%";
+    $("adj-orient").textContent = orient() === "portrait" ? "Salvo para a tela em pé" : "Salvo para a tela deitada";
+  }
+  function setAdjust(on) {
+    if (on && document.body.classList.contains("idle")) return;
+    document.body.classList.toggle("adjusting", on);
+    $("panel").classList.add("hidden");
+    if (on) { releaseAll(); syncAdjust(); }
+  }
+  function changeView(patch) {
+    Object.assign(view(), patch);
+    applyRotation(); saveView(); syncAdjust();
+  }
+  for (const b of document.querySelectorAll("#seg-fit button")) b.addEventListener("click", () => changeView({ fit: b.dataset.v, zoom: 1, x: 0, y: 0 }));
+  $("adj-rot-l").addEventListener("click", () => changeView({ rot: (effectiveRotation() + 270) % 360 }));
+  $("adj-rot-r").addEventListener("click", () => changeView({ rot: (effectiveRotation() + 90) % 360 }));
+  $("adj-zoom").addEventListener("input", () => changeView({ zoom: +$("adj-zoom").value / 100 }));
+  $("adj-reset").addEventListener("click", () => changeView({ fit: "contain", rot: "auto", zoom: 1, x: 0, y: 0 }));
+  $("adj-done").addEventListener("click", () => setAdjust(false));
+  for (const id of ["btn-adjust", "mini-adjust", "panel-adjust"]) $(id).addEventListener("click", () => setAdjust(!adjusting()));
+
+  const clampZoom = (z) => Math.max(0.3, Math.min(4, z));
+  const pts = new Map(); // pointerId -> {x, y}
+  let gesture = null, lastTap = 0;
+  const stage = $("stage");
+  const onSheet = (e) => e.target.closest && e.target.closest("#adjust");
+  function gestureStart() {
+    const v = view(), p = [...pts.values()];
+    gesture = {
+      st: stage.getBoundingClientRect(), zoom: v.zoom, x: v.x, y: v.y,
+      mid: p.length > 1 ? [(p[0].x + p[1].x) / 2, (p[0].y + p[1].y) / 2] : [p[0].x, p[0].y],
+      dist: p.length > 1 ? Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) : 0,
+    };
+  }
+  stage.addEventListener("pointerdown", (e) => {
+    if (!adjusting() || onSheet(e)) return;
+    e.preventDefault();
+    if (stage.setPointerCapture) try { stage.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 1) { // double tap = back to the centre at 100%
+      const now = performance.now();
+      if (now - lastTap < 300) { lastTap = 0; pts.clear(); gesture = null; changeView({ zoom: 1, x: 0, y: 0 }); return; }
+      lastTap = now;
+    }
+    gestureStart();
+  });
+  stage.addEventListener("pointermove", (e) => {
+    if (!adjusting() || !gesture || !pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const p = [...pts.values()], g = gesture, v = view();
+    const mid = p.length > 1 ? [(p[0].x + p[1].x) / 2, (p[0].y + p[1].y) / 2] : [p[0].x, p[0].y];
+    if (Math.hypot(mid[0] - g.mid[0], mid[1] - g.mid[1]) > 8) lastTap = 0;
+    if (p.length > 1 && g.dist > 0) v.zoom = clampZoom(g.zoom * Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) / g.dist);
+    v.x = g.x + (mid[0] - g.mid[0]) / g.st.width;
+    v.y = g.y + (mid[1] - g.mid[1]) / g.st.height;
+    layout(); syncAdjust();
+  });
+  function gestureEnd(e) {
+    if (!pts.delete(e.pointerId)) return;
+    saveView();
+    if (pts.size) gestureStart(); else gesture = null;
+  }
+  stage.addEventListener("pointerup", gestureEnd);
+  stage.addEventListener("pointercancel", gestureEnd);
+  stage.addEventListener("wheel", (e) => {
+    if (!adjusting() || onSheet(e)) return;
+    e.preventDefault();
+    const v = view();
+    v.zoom = clampZoom(v.zoom * Math.exp(-e.deltaY * 0.0015));
+    layout(); saveView(); syncAdjust();
+  }, { passive: false });
 
   // ---- console configuration (server /api/config) ------------------------------------------
   function apiUrl(path) { return `${location.protocol === "https:" ? "https:" : "http:"}//${host}${path}`; }
