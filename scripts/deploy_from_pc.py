@@ -20,8 +20,8 @@ import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-INCLUDE = ["server", "client", "config", "scripts", "docs", "tests", "README.md", "LICENSE"]
-STAGING = "/storage/.screenbridge-upload"
+INCLUDE = ["server", "client", "config", "scripts", "docs", "tests", "README.md", "GUIA.md", "LICENSE", "VERSION"]
+STAGING = "/tmp/screenbridge-upload"
 
 
 def build_tar() -> bytes:
@@ -50,11 +50,11 @@ def main() -> int:
     if up.returncode:
         print("upload failed")
         return up.returncode
-    flags = "--deps --ports " + ("--service" if args.service else "--no-service")
+    flags = "--deps --menu " + ("--service" if args.service else "--no-service")
     print("Installing ...")
-    inst = subprocess.run(["ssh", "-t", target, f"sh {STAGING}/scripts/install.sh --yes {flags} && rm -rf {STAGING}"])
+    inst = subprocess.run(["ssh", "-t", target, f"bash {STAGING}/scripts/install.sh --yes {flags}; rm -rf {STAGING}"])
     if inst.returncode == 0:
-        print(f"\nDone. Start it from Ports > ScreenBridge, or: ssh {target} sh /storage/screenbridge/scripts/start.sh")
+        print("\nDone. On the console open Ports (or Tools) > ScreenBridge.")
         print(f"Then open http://{args.host}:8090/ (iPad) or run client/desktop/ScreenBridge.bat (PC).")
     return inst.returncode
 
