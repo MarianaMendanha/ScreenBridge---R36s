@@ -121,6 +121,24 @@ def prefs_js(**kv) -> str:
     return f"localStorage.clear();{sets}true"
 
 
+CONSOLE_SHOTS = [  # (file, screen, selected row, theme)
+    ("console-menu", "main", 0, "ametista:dark"),
+    ("console-menu-stylus", "main", 2, "ametista:dark"),
+    ("console-menu-tema", "main", 4, "safira:light"),
+    ("console-qr", "qr", 0, "ametista:dark"),
+    ("console-diag", "diag", 0, "ametista:dark"),
+]
+
+
+def console_shots(env) -> None:
+    """The on-console menu, rendered by its own drawing code (demo status)."""
+    for name, screen, sel, theme in CONSOLE_SHOTS:
+        subprocess.run([sys.executable, "-m", "screenbridge.console_ui", "--demo", "--theme", theme,
+                        "--screen", screen, "--select", str(sel), "--screenshot", str(OUT / f"{name}.png")],
+                       cwd=ROOT / "server", env=env, check=True)
+        print("saved", f"{name}.png")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--themes", action="store_true", help="also build the 10-theme gallery")
@@ -129,6 +147,8 @@ def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     sport, dport = free_port(), free_port()
     env = dict(os.environ, PYTHONPATH=str(ROOT / "server"))
+    if not args.only_themes:
+        console_shots(env)
     conf = tempfile.NamedTemporaryFile("w", suffix=".conf", delete=False)
     conf.write("[server]\nname = R36S\n")
     conf.close()
@@ -180,12 +200,12 @@ def main() -> int:
         c.shot(OUT / "pc-browser.png")
         c.js("document.getElementById('panel').classList.remove('hidden')"); time.sleep(0.5)
         c.shot(OUT / "pc-settings-aparencia.png")
-        c.js("document.getElementById('in-fit').scrollIntoView({block:'start'}); document.getElementById('panel').scrollTop -= 70"); time.sleep(0.3)
+        c.js("document.getElementById('in-fit').scrollIntoView({block:'start'}); document.getElementById('panel-body').scrollTop -= 70"); time.sleep(0.3)
         c.shot(OUT / "pc-settings-tela.png")
-        c.js("document.getElementById('sec-console').scrollIntoView({block:'start'}); document.getElementById('panel').scrollTop -= 60"); time.sleep(0.3)
+        c.js("document.getElementById('sec-console').scrollIntoView({block:'start'}); document.getElementById('panel-body').scrollTop -= 60"); time.sleep(0.3)
         c.shot(OUT / "pc-settings-console.png")
         c.js("document.getElementById('cfg-advanced').click()"); time.sleep(0.3)
-        c.js("document.getElementById('cfg-raw-box').scrollIntoView({block:'start'}); document.getElementById('panel').scrollTop -= 90"); time.sleep(0.3)
+        c.js("document.getElementById('cfg-raw-box').scrollIntoView({block:'start'}); document.getElementById('panel-body').scrollTop -= 90"); time.sleep(0.3)
         c.shot(OUT / "pc-settings-avancado.png")
         # PC: fullscreen (immersive) with the control strip
         c.go(S); c.js(play); time.sleep(1.5)
@@ -194,7 +214,7 @@ def main() -> int:
         c.shot(OUT / "pc-tela-cheia.png")
         # PC app (launcher) finding the console
         c.go(D, 0.5); c.js(prefs_js()); c.go(D, 4.0)
-        c.js("document.getElementById('panel').classList.remove('hidden'); document.getElementById('panel').scrollTop = 0"); time.sleep(0.5)
+        c.js("document.getElementById('panel').classList.remove('hidden'); document.getElementById('panel-body').scrollTop = 0"); time.sleep(0.5)
         c.shot(OUT / "pc-app.png")
         # iPad landscape: wallpaper (light theme), fullscreen game, controls
         c.view(1180, 820, mobile=True)
