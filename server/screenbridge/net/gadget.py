@@ -28,6 +28,11 @@ GADGET_DIR = "sys/kernel/config/usb_gadget/screenbridge"
 HOST_MAC, DEV_MAC = "02:5b:42:00:00:02", "02:5b:42:00:00:01"
 
 
+def _write(path: str, value: str) -> None:
+    with open(path, "w") as f:
+        f.write(value)
+
+
 def _read(path: str) -> str:
     try:
         with open(path) as f:
@@ -134,7 +139,7 @@ class UsbGadget:
             for d in ("strings/0x409", "configs/c.1/strings/0x409", "configs/c.2/strings/0x409",
                       "functions/rndis.usb0", "functions/ecm.usb0"):
                 os.makedirs(os.path.join(g, d), exist_ok=True)
-            w = lambda rel, v: open(os.path.join(g, rel), "w").write(v)  # noqa: E731
+            w = lambda rel, v: _write(os.path.join(g, rel), v)  # noqa: E731
             w("idVendor", "0x1d6b")   # Linux Foundation
             w("idProduct", "0x0104")  # Multifunction Composite Gadget
             w("bcdDevice", "0x0100")
@@ -170,7 +175,7 @@ class UsbGadget:
         if not os.path.isdir(g):
             return
         try:
-            open(os.path.join(g, "UDC"), "w").write("")
+            _write(os.path.join(g, "UDC"), "")
         except OSError:
             pass
         for p in (glob.glob(os.path.join(g, "configs/*/*.usb0")) + [os.path.join(g, "os_desc/c.1")]):

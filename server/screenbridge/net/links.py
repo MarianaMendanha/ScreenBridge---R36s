@@ -67,7 +67,8 @@ def interfaces(root: str = "/", ipv4=ipv4_of) -> list[dict]:
 
 def addresses(root: str = "/", ipv4=ipv4_of, prefer: str = "wifi") -> list[tuple[str, str]]:
     """[(ip, kind)] with addresses of the preferred kind first."""
-    order = {prefer: 0, "wifi": 1, "ethernet": 2, "usb": 3, "other": 4}
+    order = {"wifi": 1, "ethernet": 2, "usb": 3, "other": 4}
+    order[prefer] = 0
     found = [(i["ipv4"], i["kind"]) for i in interfaces(root, ipv4) if i["ipv4"] and not i["ipv4"].startswith("127.")]
     return sorted(found, key=lambda a: order.get(a[1], 9))
 
