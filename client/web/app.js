@@ -165,6 +165,7 @@
       if (m.capture_error) overlay("Erro de captura", m.capture_error);
       rotation = effectiveRotation();
       $("ipad-hint").textContent = m.urls && m.urls.length ? `No iPad, abra no Safari: ${m.urls[0]}` : "";
+      loadConfig();
     } else if (m.t === "settings") {
       applySettingsToUI(m);
     } else if (m.t === "stats") {
@@ -173,6 +174,8 @@
     } else if (m.t === "pong") {
       const t0 = pings[m.id]; delete pings[m.id];
       if (t0 !== undefined) { const r = performance.now() - t0; rtt = rtt === null ? r : rtt * 0.7 + r * 0.3; }
+    } else if (m.t === "restarting") {
+      overlay("Aplicando configurações…", "O console está reiniciando o ScreenBridge.");
     } else if (m.t === "error") {
       overlay("Erro no console", m.msg);
     }
@@ -471,6 +474,63 @@
   // Block iOS page gestures (double-tap zoom, pinch, rubber-band) over the game.
   document.addEventListener("gesturestart", (e) => e.preventDefault());
   document.addEventListener("touchmove", (e) => { if (e.target === canvas) e.preventDefault(); }, { passive: false });
+
+  // ---- console configuration (server /api/config) ------------------------------------------
+  function apiUrl(path) { return `${location.protocol === "https:" ? "https:" : "http:"}//${host}${path}`; }
+  async function api(path, body) {
+    const r = await fetch(apiUrl(path), {
+      method: body ? "POST" : "GET", cache: "no-store",
+      headers: { "Content-Type": "application/json", "X-ScreenBridge-Token": token || "" },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || j.message || r.status);
+    return j;
+  }
+  function cfgStatus(msg) { $("cfg-status").textContent = msg || ""; }
+  function fillSelect(sel, options, value) {
+    sel.innerHTML = "";
+    for (const [k, label] of Object.entries(options)) {
+      const o = document.createElement("option"); o.value = k; o.textContent = label; sel.appendChild(o);
+    }
+    if (!(value in options)) { const o = document.createElement("option"); o.value = value; o.textContent = "Personalizado"; sel.appendChild(o); }
+    sel.value = value;
+  }
+  async function loadConfig(doneMsg) {
+    try {
+      const c = await api("/api/config");
+      fillSelect($("cfg-preset"), c.presets, c.profile.preset);
+      fillSelect($("cfg-stylus"), c.stylus_modes, c.profile.stylus);
+      $("cfg-autostart").checked = !!c.autostart;
+      $("cfg-autostart").disabled = !(c.platform && c.platform.systemd);
+      $("cfg-raw").value = c.raw;
+      $("cfg-path").textContent = `${c.path} · ${c.platform ? c.platform.name : ""}`;
+      $("sec-console").classList.remove("hidden");
+      if (doneMsg) cfgStatus(doneMsg);
+    } catch (e) { $("sec-console").classList.add("hidden"); }
+  }
+  async function cfgApply(body, okMsg) {
+    cfgStatus("Aplicando…");
+    try {
+      const r = await api("/api/config", body);
+      cfgStatus(r.restart ? "Reiniciando o servidor…" : okMsg || "Aplicado.");
+      setTimeout(() => loadConfig(r.restart ? "Pronto. Configuração aplicada." : ""), r.restart ? 2500 : 200);
+    } catch (e) { cfgStatus("Erro: " + e.message); }
+  }
+  $("cfg-preset").addEventListener("change", () => cfgApply({ preset: $("cfg-preset").value }, "Perfil aplicado."));
+  $("cfg-stylus").addEventListener("change", () => cfgApply({ stylus: $("cfg-stylus").value }));
+  $("cfg-autostart").addEventListener("change", async () => {
+    cfgStatus("…");
+    try { const r = await api("/api/autostart", { enabled: $("cfg-autostart").checked }); cfgStatus(r.message); }
+    catch (e) { cfgStatus("Erro: " + e.message); loadConfig(); }
+  });
+  $("cfg-restart").addEventListener("click", async () => { try { await api("/api/restart", {}); cfgStatus("Reiniciando…"); } catch (e) { cfgStatus("Erro: " + e.message); } });
+  $("cfg-advanced").addEventListener("click", () => $("cfg-raw-box").classList.toggle("hidden"));
+  $("cfg-save").addEventListener("click", async () => {
+    $("cfg-raw-status").textContent = "Salvando…";
+    try { await api("/api/config", { raw: $("cfg-raw").value }); $("cfg-raw-status").textContent = "Salvo. Reiniciando…"; }
+    catch (e) { $("cfg-raw-status").textContent = "Erro: " + e.message; }
+  });
 
   // ---- device discovery (desktop launcher only) ---------------------------------------------
   let devices = [];

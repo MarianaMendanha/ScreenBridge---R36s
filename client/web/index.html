@@ -89,6 +89,26 @@
     <label class="check"><input id="in-input" type="checkbox" checked> Enviar toques/cliques ao console</label>
   </section>
 
+  <section id="sec-console">
+    <h3>Console</h3>
+    <label class="field">Perfil de transmissão
+      <select id="cfg-preset"></select></label>
+    <label class="field">Stylus do DS pelo analógico (modo Cursor L3)
+      <select id="cfg-stylus"></select></label>
+    <p class="hint">Ligue o stylus antes de abrir o jogo. No R36S o DraStic usa o analógico direito + R3.</p>
+    <label class="check"><input id="cfg-autostart" type="checkbox"> Iniciar o ScreenBridge junto com o console</label>
+    <div class="row">
+      <button id="cfg-restart" class="btn">Reiniciar servidor</button>
+      <button id="cfg-advanced" class="btn">Configuração avançada</button>
+    </div>
+    <div id="cfg-raw-box" class="hidden">
+      <p class="hint" id="cfg-path"></p>
+      <textarea id="cfg-raw" spellcheck="false" rows="16"></textarea>
+      <div class="row"><button id="cfg-save" class="btn primary">Salvar e reiniciar</button><span id="cfg-raw-status" class="muted"></span></div>
+    </div>
+    <p class="hint" id="cfg-status"></p>
+  </section>
+
   <section>
     <h3>Desempenho</h3>
     <label class="check"><input id="in-hud" type="checkbox"> Mostrar métricas sobre a imagem</label>

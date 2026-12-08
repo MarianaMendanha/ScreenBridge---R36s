@@ -90,3 +90,5 @@ body.immersive .panel { top: 0; }
 body.immersive .mini { display: flex; opacity: 0; pointer-events: none; }
 body.immersive.show-mini .mini { opacity: .9; pointer-events: auto; }
 .mini .btn { background: rgba(21,25,34,.85); backdrop-filter: blur(6px); }
+#cfg-raw { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+  font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; padding: 8px; resize: vertical; }
