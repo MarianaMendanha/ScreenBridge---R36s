@@ -23,8 +23,16 @@ APP="$(find_app)"
 BUNDLE="$HERE/ScreenBridge"
 if [ -f "$BUNDLE/VERSION" ] && { [ -z "$APP" ] || [ "$(cat "$BUNDLE/VERSION")" != "$(cat "$APP/VERSION" 2>/dev/null)" ]; }; then
   say "ScreenBridge: instalando versão $(cat "$BUNDLE/VERSION")..."
-  bash "$BUNDLE/scripts/install.sh" --yes --no-service --menu >/tmp/screenbridge-install.log 2>&1
-  APP="$(find_app)"
+  if bash "$BUNDLE/scripts/install.sh" --yes --no-service --menu >/tmp/screenbridge-install.log 2>&1; then
+    APP="$(find_app)"
+    # The package was copied into $APP; remove it so the frontend does not list
+    # its scripts as games. Only our own package folder (has VERSION + install.sh).
+    if [ -n "$APP" ] && [ "$BUNDLE" != "$APP" ] && [ -f "$BUNDLE/scripts/install.sh" ]; then
+      rm -rf "$BUNDLE"
+    fi
+  else
+    APP="$(find_app)"
+  fi
 fi
 
 if [ -z "$APP" ]; then
