@@ -60,10 +60,10 @@ DEFAULTS: dict[str, dict[str, str]] = {
         # the analog stick (L3 cursor mode). Off by default.
         "gamepad_merge": "false",
         "gamepad_device": "auto",
-        # Arch-R docs: in DraStic the RIGHT stick moves the stylus and R3 taps.
-        # Use ABS_X,ABS_Y / BTN_THUMBL if your setup uses the left stick (L3).
-        "stick_axes": "ABS_RX,ABS_RY",
-        "stylus_button": "BTN_THUMBR",
+        # "auto" = from the pad's hardware (right stick + R2, else R3); exact
+        # values come from "Detectar stylus" (input/learn.py).
+        "stick_axes": "auto",
+        "stylus_button": "auto",
         "stick_gain": "40",
         # Extra rotation applied to touch coordinates (0/90/180/270).
         "input_rotation": "0",
