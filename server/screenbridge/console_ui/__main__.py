@@ -17,7 +17,7 @@ from ..ctl import Controller
 from ..settings_store import APPEARANCES, PRESETS, STYLUS, THEMES
 from . import theme as themes
 from .qr import QrCode
-from .render import Canvas
+from .render import Canvas, font
 
 W, H = 640, 480
 # Palette globals, replaced by use_theme() (see theme.py).
@@ -39,6 +39,32 @@ SHORT = {"equilibrado": "Equilibrado", "latencia": "Latência mínima", "economi
          "off": "Desligado", "auto": "Automático", "r2": "Analógico dir. + R2",
          "r3": "Analógico dir. + R3", "l3": "Analógico esq. + L3"}
 LEARN_DEMO = {"state": "button", "message": "", "result": None, "remaining": 24}
+CONN_LABELS = {"wifi": "Wi-Fi", "ethernet": "Cabo de rede", "usb": "Cabo USB"}
+BADGES = {"active": "EM USO", "ready": "PRONTO", "possible": "POSSÍVEL", "unavailable": "INDISPONÍVEL"}
+CONN_DEMO = {"mode": "wifi", "message": "", "peers": [], "options": [
+    {"id": "wifi", "label": "Wi-Fi", "state": "active", "detail": "Conectado · 192.168.1.50"},
+    {"id": "ethernet", "label": "Cabo de rede", "state": "possible",
+     "detail": "Ligue um adaptador USB-Ethernet (Realtek RTL8152/8153 ou ASIX) na porta OTG."},
+    {"id": "usb", "label": "Cabo USB", "state": "possible",
+     "detail": "Experimental: o sistema permite, mas depende da placa e de um cabo de dados."}]}
+
+
+def wrap(text: str, size: int, max_w: int, lines: int = 2) -> list:
+    """Break text into at most `lines` lines that fit max_w pixels."""
+    f, out, cur = font(size), [], ""
+    for word in text.split():
+        trial = (cur + " " + word).strip()
+        if f.width(trial) <= max_w or not cur:
+            cur = trial
+        else:
+            out.append(cur)
+            cur = word
+    if cur:
+        out.append(cur)
+    if len(out) > lines:
+        out = out[:lines]
+        out[-1] = f.fit(out[-1] + " …", max_w)
+    return out
 
 
 class MenuApp:
@@ -54,6 +80,9 @@ class MenuApp:
         self.diag_lines: list[str] = []
         self.dirty = True
         self.learn = None  # LearnSession while the "Detectar stylus" screen is open
+        self.conn = CONN_DEMO if demo else None  # /api/connection while the "Conexão" screen is open
+        self.conn_sel = 0
+        self.conn_polling = False
         self.learn_st = dict(LEARN_DEMO)
 
     @staticmethod
@@ -61,7 +90,7 @@ class MenuApp:
         return {"version": __version__, "running": True, "clients": 1, "capture": "drm",
                 "urls": ["http://192.168.1.50:8090/"], "hostname": "r36s", "autostart": False,
                 "profile": {"preset": "equilibrado", "stylus": "r3"}, "platform": "Arch R", "capture_error": None,
-                "ui": {"theme": "ametista", "appearance": "dark"}}
+                "ui": {"theme": "ametista", "appearance": "dark"}, "connection": {"mode": "wifi"}}
 
     # -- items -------------------------------------------------------------------
     def items(self):
@@ -71,6 +100,7 @@ class MenuApp:
             ("preset", "Qualidade", SHORT.get(st["profile"]["preset"], st["profile"]["preset"])),
             ("stylus", "Stylus (DS)", self.stylus_value()),
             ("detect", "Detectar stylus", "A: começar"),
+            ("conn", "Conexão", CONN_LABELS.get((st.get("connection") or {}).get("mode", "wifi"), "Wi-Fi")),
             ("auto", "Iniciar com o console", "Sim" if st["autostart"] else "Não"),
             ("theme", "Tema", self.theme_label()),
             ("qr", "QR code e endereço", ""),
@@ -110,6 +140,42 @@ class MenuApp:
                             "Stylus: " + label + " — abra o jogo depois")
             elif st["state"] not in ("stick", "button"):
                 self.learn = None
+
+    # -- "Conexão": Wi-Fi (default), cable, USB cable --------------------------------
+    def poll_conn(self, force=False):
+        """Refresh the connection status in the background while the screen is open (~1/s)."""
+        if self.demo or self.screen != "conn" or (self.conn_polling and not force):
+            return
+        self.conn_polling = True
+
+        def work():
+            try:
+                st = self.ctl.connection()
+                self.conn = st or {"mode": "", "options": [], "peers": [],
+                                   "message": "Ligue a transmissão para ver e trocar a conexão."}
+                self.dirty = True
+            finally:
+                time.sleep(1.0)
+                self.conn_polling = False
+        threading.Thread(target=work, daemon=True).start()
+
+    def choose_conn(self):
+        opts = (self.conn or {}).get("options") or []
+        if not opts:
+            return
+        opt = opts[self.conn_sel % len(opts)]
+        if opt["state"] == "unavailable":
+            self.notify(opt["detail"], BAD)
+            return
+        if opt["state"] == "active":
+            return
+        mode = opt["id"]
+
+        def work():
+            r = self.ctl.set_connection(mode)
+            self.poll_conn(force=True)
+            return r
+        self.run_bg(work)
 
     def theme_label(self) -> str:
         ui = self.st.get("ui") or {}
@@ -154,6 +220,18 @@ class MenuApp:
                 self.screen = "main"
                 self.dirty = True
             return True
+        if self.screen == "conn":
+            n = len((self.conn or {}).get("options") or []) or 1
+            if action == "up":
+                self.conn_sel = (self.conn_sel - 1) % n
+            elif action == "down":
+                self.conn_sel = (self.conn_sel + 1) % n
+            elif action == "ok":
+                self.choose_conn()
+            elif action == "back":
+                self.screen = "main"
+            self.dirty = True
+            return True
         if self.screen != "main":
             if action in ("ok", "back"):
                 self.screen = "main"
@@ -196,6 +274,10 @@ class MenuApp:
                 if not self.demo:
                     self.run_bg(lambda: self.ctl.apply(changes={"ui": {"theme": name, "appearance": appearance}}),
                                 "Tema: " + self.theme_label())
+            elif key == "conn" and action == "ok":
+                self.screen = "conn"
+                self.conn_sel = 0
+                self.poll_conn(force=True)
             elif key == "auto" and action == "ok":
                 self.run_bg(lambda: self.ctl.set_autostart(not self.st["autostart"]))
             elif key == "detect" and action == "ok":
@@ -252,11 +334,15 @@ class MenuApp:
             self._draw_diag(c)
         elif self.screen == "learn":
             self._draw_learn(c)
+        elif self.screen == "conn":
+            self._draw_conn(c)
         else:
             self._draw_main(c)
         # footer
         c.rect(0, H - 36, W, 36, PANEL)
         hint = "↑↓ escolher   ←→ mudar   A selecionar   SELECT sair" if self.screen == "main" else "A ou SELECT: voltar"
+        if self.screen == "conn":
+            hint = "Cima/Baixo escolher   A usar   SELECT voltar"
         if self.screen == "learn" and self.learn_st["state"] in ("stick", "button"):
             hint = "SELECT: cancelar" if self.learn_st["state"] == "stick" else "Aguardando o botão…"
         c.text(W // 2, H - 29, hint.replace("↑↓", "Cima/Baixo").replace("←→", "Esq/Dir"), 16, MUTED, PANEL,
@@ -269,18 +355,18 @@ class MenuApp:
             c.text(W // 2, H - 75, msg, 16, col, TOAST, max_w=W - 100, align="center")
 
     def _draw_main(self, c: Canvas):
-        y0, rowh, x0, wmenu = 68, 40, 16, 370
+        y0, rowh, x0, wmenu = 64, 37, 16, 370
         for i, (key, label, value) in enumerate(self.items()):
             y = y0 + i * rowh
             selected = i == self.sel
             bg = ACCENT if selected else BG
             fg = DARK if selected else TEXT
             if selected:
-                c.round_rect(x0, y, wmenu, rowh - 6, ACCENT, 8)
-            c.text(x0 + 14, y + 8, label, 20, fg, bg, max_w=200)
+                c.round_rect(x0, y, wmenu, rowh - 3, ACCENT, 8)
+            c.text(x0 + 14, y + 6, label, 20, fg, bg, max_w=200)
             if value:
                 vcol = DARK if selected else (OK if value in ("LIGADA", "Sim") else ACCENT if key != "power" else MUTED)
-                c.text(x0 + wmenu - 14, y + 10, value, 16, vcol, bg, max_w=170, align="right")
+                c.text(x0 + wmenu - 14, y + 9, value, 16, vcol, bg, max_w=170, align="right")
         # right panel
         px0, pw = 402, 222
         c.round_rect(px0, 70, pw, 330, PANEL, 12)
@@ -342,6 +428,32 @@ class MenuApp:
             c.text(W // 2, y, st["message"] or "Não deu certo.", 16, BAD, BG, max_w=W - 40, align="center")
             c.text(W // 2, y + 28, "A: voltar ao menu e tentar de novo", 16, MUTED, BG, align="center")
 
+    def _draw_conn(self, c: Canvas):
+        st = self.conn
+        c.text(24, 66, "Conexão com o PC/iPad", 20, TEXT, BG)
+        if st is None:
+            c.text(W // 2, 200, "Verificando…", 16, MUTED, BG, align="center")
+            return
+        opts = st.get("options") or []
+        if not opts:
+            c.text(W // 2, 200, st.get("message", ""), 16, BAD, BG, max_w=W - 40, align="center")
+            return
+        y = 96
+        for i, o in enumerate(opts):
+            sel = i == self.conn_sel % len(opts)
+            bg = PANEL if sel else BG
+            c.round_rect(16, y, W - 32, 84, bg, 10)
+            if sel:
+                c.round_rect(16, y, 5, 84, ACCENT, 2)
+            c.text(32, y + 8, o["label"], 20, TEXT, bg)
+            col = {"active": OK, "ready": ACCENT, "possible": TEXT, "unavailable": BAD}.get(o["state"], MUTED)
+            c.text(W - 32, y + 10, BADGES.get(o["state"], o["state"]), 16, col, bg, align="right")
+            for j, line in enumerate(wrap(o["detail"], 16, W - 72)):
+                c.text(32, y + 38 + j * 20, line, 16, MUTED, bg)
+            y += 90
+        if st.get("message") and not self.toast[0]:
+            c.text(W // 2, H - 64, st["message"], 16, ACCENT, BG, max_w=W - 40, align="center")
+
     def _draw_diag(self, c: Canvas):
         c.text(24, 72, "Diagnóstico", 20, TEXT, BG)
         for i, line in enumerate(self.diag_lines[:11]):
@@ -353,7 +465,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="screenbridge.console_ui")
     ap.add_argument("--window", action="store_true", help="windowed (development)")
     ap.add_argument("--screenshot", help="render one screen to PNG and exit (docs)")
-    ap.add_argument("--screen", default="main", choices=["main", "qr", "diag", "learn"])
+    ap.add_argument("--screen", default="main", choices=["main", "qr", "diag", "learn", "conn"])
     ap.add_argument("--select", type=int, default=0)
     ap.add_argument("--demo", action="store_true", help="fake status (docs)")
     ap.add_argument("--start", action="store_true", help="start streaming when the menu opens (plug and play)")
@@ -390,6 +502,7 @@ def main(argv=None) -> int:
         while running:
             actions = disp.poll() + pads.poll(0.03)
             app.poll_learn()
+            app.poll_conn()
             for a in actions:
                 if a == "quit" or not app.act(a):
                     running = False
