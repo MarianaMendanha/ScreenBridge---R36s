@@ -64,6 +64,7 @@ class Leases:
         self.net = server_ip.rsplit(".", 1)[0]
         self.pool = [f"{self.net}.{n}" for n in range(first, last + 1)]
         self.by_mac: dict[str, str] = {}
+        self.acked: dict[str, str] = {}  # MAC -> address the client confirmed (REQUEST/ACK)
 
     def for_mac(self, mac: str) -> str | None:
         if mac in self.by_mac:
@@ -89,10 +90,12 @@ class Leases:
             wanted = socket.inet_ntoa(wanted) if wanted else socket.inet_ntoa(req["ciaddr"])
             ip = self.for_mac(req["mac"])
             if ip and wanted in (ip, "0.0.0.0"):
+                self.acked[req["mac"]] = ip
                 return build(req, ACK, ip, self.server_ip, lease)
             return build(req, NAK, "0.0.0.0", self.server_ip, lease)
         if t == RELEASE:
             self.by_mac.pop(req["mac"], None)
+            self.acked.pop(req["mac"], None)
         return None
 
 
@@ -106,7 +109,7 @@ class DhcpServer:
 
     @property
     def clients(self) -> list[str]:
-        return list(self.leases.by_mac.values())
+        return list(self.leases.acked.values())
 
     def start(self) -> "DhcpServer":
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

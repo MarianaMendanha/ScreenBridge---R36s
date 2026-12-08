@@ -7,7 +7,8 @@
               console takes 10.44.0.1/24 on it and answers DHCP there, so the
               PC/iPad gets an address by itself. Saved in [network] mode.
 * usb       — the console becomes a USB network card (net/gadget.py) with
-              10.55.x.1 and DHCP. Never saved: it turns itself off if no
+              10.55.x.1 and DHCP, plus 169.254.55.1 for a PC/iPad that only
+              uses a link-local address on that kind of link. Never saved: it turns itself off if no
               PC/iPad connects within USB_WAIT seconds, on exit and on reboot.
 
 Everything this module changes is runtime only (addresses it added, modules
@@ -30,6 +31,7 @@ log = logging.getLogger("screenbridge.net")
 MODES = {"wifi": "Wi-Fi", "ethernet": "Cabo de rede", "usb": "Cabo USB"}
 ETH_IP = "10.44.0.1"
 USB_IPS = ("10.55.0.1", "10.55.1.1")
+USB_LINK_LOCAL = "169.254.55.1"  # reachable from a PC/iPad that skips DHCP on the USB link
 DIRECT_AFTER = 8.0   # seconds of link-up without an address before acting
 USB_WAIT = 60.0      # seconds for a PC/iPad to accept the USB cable mode
 
@@ -43,7 +45,7 @@ class ConnectionManager:
         self.on_saved = on_saved          # callback(mode) to persist wifi/ethernet
         self.gadget: gadget_mod.UsbGadget | None = None
         self.usb_deadline = 0.0
-        self.owned: dict[str, tuple[str, object]] = {}  # iface -> (ip, dhcp server)
+        self.owned: dict[str, tuple] = {}  # iface -> (ip, dhcp server, [extra "ip/prefix"])
         self.no_ip_since: dict[str, float] = {}
         self.message = ""
         self.lock = threading.RLock()
@@ -82,23 +84,26 @@ class ConnectionManager:
             log.warning("%s: %s", " ".join(cmd), (r.stderr or r.stdout).strip())
         return r.returncode == 0
 
-    def _own(self, iface: str, ip: str) -> None:
+    def _own(self, iface: str, ip: str, extra: tuple = ()) -> None:
         self._sh("ip", "link", "set", "dev", iface, "up")
         if not self._sh("ip", "addr", "add", f"{ip}/24", "dev", iface):
             self.message = f"Não foi possível dar o endereço {ip} a {iface}."
             return
+        added = [a for a in extra if self._sh("ip", "addr", "add", a, "dev", iface)]
         try:
             srv = self.dhcp_factory(iface, ip).start()
         except OSError as e:
             srv = None
             log.warning("DHCP on %s: %s", iface, e)
-        self.owned[iface] = (ip, srv)
+        self.owned[iface] = (ip, srv, added)
         log.info("cable %s: console at %s", iface, ip)
 
     def _release(self, iface: str) -> None:
-        ip, srv = self.owned.pop(iface)
+        ip, srv, extra = self.owned.pop(iface)
         if srv:
             srv.stop()
+        for a in extra:
+            self._sh("ip", "addr", "del", a, "dev", iface)
         self._sh("ip", "addr", "del", f"{ip}/24", "dev", iface)
 
     def _stop_usb(self) -> None:
@@ -161,7 +166,7 @@ class ConnectionManager:
                 self.gadget.ifaces = self.gadget._find_ifaces()
                 for n, iface in enumerate(self.gadget.ifaces[:len(USB_IPS)]):
                     if iface not in self.owned:
-                        self._own(iface, USB_IPS[n])
+                        self._own(iface, USB_IPS[n], (f"{USB_LINK_LOCAL}/16",) if n == 0 else ())
                 connected = self.gadget.state() == "configured" or any(
                     self.owned[i][1] and self.owned[i][1].clients for i in self.gadget.ifaces if i in self.owned)
                 if connected:
@@ -174,7 +179,7 @@ class ConnectionManager:
     # -- status ------------------------------------------------------------------
     def peers(self) -> list[str]:
         out = []
-        for ip, srv in self.owned.values():
+        for _ip, srv, _extra in self.owned.values():
             out += getattr(srv, "clients", []) if srv else []
         return out
 
@@ -185,6 +190,11 @@ class ConnectionManager:
         if self.mode == "ethernet":
             return "ethernet"
         return "wifi"
+
+    def extra_ips(self) -> list[str]:
+        """Addresses ipv4_of() cannot see (second address on an owned link): the USB link-local one."""
+        with self.lock:
+            return [a.split("/")[0] for _ip, _srv, extra in self.owned.values() for a in extra]
 
     def status(self) -> dict:
         with self.lock:
@@ -198,8 +208,11 @@ class ConnectionManager:
 
     @staticmethod
     def _opt(id_, state, detail, active):
-        return {"id": id_, "label": MODES[id_], "state": "active" if active == id_ and state != "unavailable"
-                else state, "detail": detail}
+        """state: ready (works now) | possible (needs something) | unavailable.
+        The chosen mode shows as active when ready, else as chosen (waiting)."""
+        if active == id_ and state != "unavailable":
+            state = "active" if state == "ready" else "chosen"
+        return {"id": id_, "label": MODES[id_], "state": state, "detail": detail}
 
     def _opt_wifi(self, ifs, active):
         w = [i for i in ifs if i["kind"] == "wifi"]
@@ -216,7 +229,7 @@ class ConnectionManager:
         if e:
             i = next((x for x in e if x["carrier"]), e[0])
             if not i["carrier"]:
-                return self._opt("ethernet", "ready", "Adaptador encontrado: ligue o cabo de rede.", active)
+                return self._opt("ethernet", "possible", "Adaptador encontrado: ligue o cabo de rede.", active)
             if i["name"] in self.owned:
                 peers = self.peers()
                 who = f" · PC/iPad em {peers[0]}" if peers else " · aguardando o PC/iPad"
@@ -224,9 +237,10 @@ class ConnectionManager:
                                  active)
             if i["ipv4"]:
                 return self._opt("ethernet", "ready", f"Cabo ligado · {i['ipv4']}", active)
-            hint = "aguardando endereço…" if self.mode == "ethernet" else \
-                "sem endereço: escolha este modo para o cabo direto"
-            return self._opt("ethernet", "ready", f"Cabo ligado · {hint}", active)
+            if self.mode == "ethernet":
+                return self._opt("ethernet", "possible", "Cabo ligado · aguardando endereço…", active)
+            return self._opt("ethernet", "ready", "Cabo ligado · sem endereço: escolha este modo para o cabo direto",
+                             active)
         missing = links.usb_nics_without_driver(self.root)
         if missing:
             return self._opt("ethernet", "unavailable",
@@ -240,6 +254,6 @@ class ConnectionManager:
                 peers = self.peers()
                 return self._opt("usb", "ready", "Conectado" + (f" · PC/iPad em {peers[0]}" if peers else ""), active)
             left = max(0, int(self.usb_deadline - now))
-            return self._opt("usb", "ready", f"Aguardando o PC/iPad pelo cabo… {left} s", active)
+            return self._opt("usb", "possible", f"Aguardando o PC/iPad pelo cabo… {left} s", active)
         info = gadget_mod.support(self.root)
         return self._opt("usb", info["state"], "Experimental. " + info["reason"], active)
