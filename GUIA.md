@@ -2,7 +2,7 @@
 
 # Guia do ScreenBridge
 
-Veja e controle a tela do seu console portátil (R36S e parecidos) no **PC** ou no **iPad**, pela rede Wi‑Fi de casa.
+Veja e controle a tela do seu console portátil (R36S e parecidos) no **PC** ou no **iPad**, pela rede Wi‑Fi de casa (padrão) ou, se preferir, por cabo.
 
 ![Visão geral: console, Wi‑Fi, PC e iPad](docs/img/visao-geral.png)
 
@@ -26,12 +26,12 @@ Este guia tem duas partes:
 | **PC ou iPad** | Na **mesma rede Wi‑Fi** do console |
 | **Arquivos** | `ScreenBridge-0.2.0-console.zip` (console) e, se quiser o app do PC, `ScreenBridge.exe` |
 
-> **Importante: Wi‑Fi ligado e na mesma rede.** O ScreenBridge funciona **só pelo Wi‑Fi** (não usa cabo nem Bluetooth). Antes de usar, sempre:
+> **Importante: Wi‑Fi ligado e na mesma rede.** O jeito padrão do ScreenBridge é pelo **Wi‑Fi** (Bluetooth não é usado). Também dá para usar cabo, com um adaptador: veja o [Passo 8](#passo-8--usar-com-cabo-opcional). Para o Wi‑Fi, antes de usar, sempre:
 >
 > 1. **No console:** com o adaptador Wi‑Fi USB conectado, **ligue o Wi‑Fi e conecte na rede da sua casa** (nas configurações de rede do sistema, normalmente em *Start → Network Settings* ou *Configurações → Rede*).
 > 2. **No PC ou iPad:** conecte no **mesmo Wi‑Fi** (o mesmo roteador e o mesmo nome de rede). Não use os dados móveis do iPad nem uma rede de "convidados".
 >
-> O PC/iPad **não se conecta direto no R36S**. Os dois se encontram **pelo roteador**. Se o console estiver sem Wi‑Fi, o menu do ScreenBridge mostra **"Sem rede Wi‑Fi"** no lugar do QR code.
+> Pelo Wi‑Fi, o PC/iPad **não se conecta direto no R36S**: os dois se encontram **pelo roteador**. Se o console estiver sem Wi‑Fi, o menu do ScreenBridge mostra **"Sem rede Wi‑Fi"** no lugar do QR code.
 
 ### Passo 1 — Copiar para o cartão SD
 
@@ -199,6 +199,51 @@ São 10 temas: **Escuro** ou **Claro**, cada um em **Grafite**, **Rubi**, **Amet
 
 **Quando a transmissão para** (botão pausar, ou o console desligou), a tela volta para o papel de parede com o logo. Prefere continuar vendo a última imagem? Ligue **Manter a última imagem quando parar ou desconectar** em **Aparência**.
 
+### Passo 8 — Usar com cabo (opcional)
+
+O Wi‑Fi continua sendo o padrão e não precisa mudar nada para usá-lo. O cabo serve para quem não tem Wi‑Fi bom ou quer menos atraso. No console, abra o menu → **Conexão**. Ali aparecem todas as opções, cada uma com um selo dizendo se dá para usar **neste** console agora, e o motivo:
+
+![Tela Conexão no console](docs/img/console-conexao.png)
+
+| Selo | Quer dizer |
+|---|---|
+| **EM USO** | é o jeito que está valendo agora |
+| **ESCOLHIDO** | você escolheu, e ele está esperando o cabo ou o PC/iPad |
+| **PRONTO** | dá para usar agora: aperte **A** |
+| **POSSÍVEL** | falta algo (o texto diz o quê, por exemplo "ligue um adaptador") |
+| **INDISPONÍVEL** | este console ou sistema não permite (o texto diz por quê) |
+
+O R36S tem **duas** portas USB‑C: uma só carrega (DC) e a outra é a **OTG**, a de dados. Tudo abaixo usa a **OTG**. Ela tem lugar para uma coisa só: o adaptador Wi‑Fi **ou** o adaptador de rede (com um hub USB dá para ligar os dois).
+
+| Opção | O que precisa | PC (Windows, Mac, Linux) | iPad |
+|---|---|---|---|
+| **Wi‑Fi** (padrão) | adaptador Wi‑Fi USB na OTG, console e PC/iPad na mesma rede | funciona | funciona |
+| **Cabo de rede pelo roteador** | adaptador **USB‑Ethernet** na OTG (chip Realtek RTL8152/8153 ou ASIX; o sistema precisa ter o driver, e a tela Conexão avisa se não tiver) + cabo de rede até o roteador | funciona; o PC pode estar no Wi‑Fi ou no cabo do mesmo roteador | funciona, com o iPad no Wi‑Fi do mesmo roteador |
+| **Cabo de rede direto** | o mesmo adaptador no console + cabo de rede direto até o PC (porta de rede ou adaptador USB‑Ethernet no PC) | funciona: o console dá o endereço ao PC sozinho | precisa de um adaptador USB‑C → Ethernet no iPad |
+| **Cabo USB direto** (experimental) | cabo USB **de dados** da OTG até o PC/iPad; depende da placa do console e do sistema | Mac e Linux reconhecem sozinhos; no Windows pode ser preciso escolher o driver "RNDIS" | iPad com USB‑C: possível, ainda não testado |
+
+**Cabo de rede pelo roteador:** não precisa mudar nada no menu. Ligue o adaptador e o cabo, e o endereço novo aparece no menu e no QR code.
+
+**Cabo de rede direto (sem roteador):**
+
+1. Ligue o adaptador USB‑Ethernet na OTG do console e o cabo de rede dele até o PC (ou até o adaptador do iPad).
+2. Menu → **Conexão** → **Cabo de rede** → **A**. A escolha fica salva.
+3. Em uns 10 segundos o console percebe que não há roteador e passa a usar o endereço **10.44.0.1**. Ele também dá ao PC/iPad um endereço próprio (10.44.0.10). Abra **http://10.44.0.1:8090** (o QR code do menu já mostra esse endereço).
+4. O PC/iPad continua com a internet do Wi‑Fi dele, porque o console não se anuncia como saída para a internet.
+
+**Cabo USB direto (experimental):**
+
+1. Menu → **Conexão** → **Cabo USB** → **A**. Só aparece como **POSSÍVEL** se o sistema do console permitir. Se aparecer **INDISPONÍVEL**, o texto diz o motivo (por exemplo, o sistema deixa a porta OTG só para receber aparelhos).
+2. Em até **60 segundos**, ligue um cabo de **dados** da OTG do console até o PC/iPad. Muitos cabos USB‑C baratos só carregam.
+3. Abra **http://10.55.0.1:8090**. Se não abrir no iPad, tente **http://169.254.55.1:8090**.
+4. Se nenhum PC/iPad conectar em 60 segundos, o modo USB **se desliga sozinho** e a porta OTG volta ao normal. Ele nunca fica salvo: ao reiniciar o console, tudo volta ao Wi‑Fi. Nenhum arquivo do sistema é alterado.
+
+> **Por que o Cabo USB só se ativa pelo console?** Enquanto ele está ligado, a porta OTG vira "aparelho" e deixa de aceitar o adaptador Wi‑Fi. Se fosse ativado pelo PC/iPad via Wi‑Fi, a própria conexão cairia.
+
+No PC/iPad, ⚙ → **No console** → **Conexão** mostra as mesmas opções e por qual caminho aquela tela está ligada. Por ali dá para trocar entre Wi‑Fi e Cabo de rede.
+
+> **Ainda não testado no R36S físico:** os três jeitos com cabo. O cabo de rede direto foi testado em Linux ARM com um cabo virtual e um cliente DHCP de verdade. O cabo USB depende de como cada placa liga a porta OTG, e só o teste com cabo mostra se funciona.
+
 ---
 
 ## Parte 2 — Para quem quer mexer
@@ -317,6 +362,8 @@ O menu do console também roda no computador para testes: `python3 -m screenbrid
 | Tela preta, mas conectado | No console: menu → **Diagnóstico** (imagem abaixo). Se a captura falhar, anote a mensagem e veja `docs/TROUBLESHOOTING.md`. |
 | A stylus não mexe no DraStic | Ligue **Stylus (DS)** **antes** de abrir o jogo e use o modo **Stylus do DS** no PC/iPad. |
 | A stylus mexe mas não clica (ou mexe errado) | Use **Detectar stylus** no menu do console e mostre o analógico e o botão que o seu emulador usa. |
+| Cabo de rede: o PC/iPad não abre o endereço | Na tela **Conexão**, o selo de Cabo de rede está **INDISPONÍVEL**? O sistema não tem o driver do adaptador; use um com chip Realtek RTL8152/8153. Cabo direto: escolha **Cabo de rede** no menu e espere uns 10 s. |
+| Cabo USB: nada acontece no PC/iPad | Use um cabo de **dados** e a porta **OTG**. Se o PC não mostrar uma rede nova em 60 s, o modo se desliga sozinho. Pode ser que a placa do seu console não ligue os fios de dados nessa porta. |
 | Os controles do console pararam | Escolha **Stylus (DS) → Desligado** ou saia e entre no ScreenBridge de novo. Reiniciar o console sempre resolve. |
 | Não aparece em Ports | Reinicie o console ou atualize a lista de jogos. Confira se os dois itens estão dentro de `ports`. |
 
