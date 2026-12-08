@@ -4,6 +4,8 @@ name: release
 #   ScreenBridge-<ver>-console.zip  -> copy to the console's ports folder
 #   ScreenBridge-<ver>-pc.zip       -> launcher that needs Python
 #   ScreenBridge.exe                -> Windows launcher, no Python needed
+#   GUIA.pdf                        -> illustrated guide
+# Release notes come from docs/releases/<tag>.md (write it before tagging).
 on:
   push:
     tags: ["v*"]
@@ -67,10 +69,14 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: out
           merge-multiple: true
+      - run: cp GUIA.pdf out/
       - uses: softprops/action-gh-release@v2
         with:
+          name: ScreenBridge ${{ github.ref_name }}
+          body_path: docs/releases/${{ github.ref_name }}.md
           files: out/*
