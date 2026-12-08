@@ -190,7 +190,18 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
         <select id="cfg-preset"></select></label>
       <label class="field"><span>Stylus do DS pelo analógico</span>
         <select id="cfg-stylus"></select></label>
-      <p class="hint">Ligue a stylus antes de abrir o jogo. No R36S o DraStic usa o analógico direito + R3.</p>
+      <div class="learn">
+        <button id="cfg-learn" class="btn wide"><svg><use href="#i-search"/></svg><span>Detectar no console</span></button>
+        <div id="learn-box" class="learn-box hidden" aria-live="polite">
+          <ol>
+            <li id="learn-1">Mexa até o fim o analógico que move a stylus e solte</li>
+            <li id="learn-2">Aperte o botão que clica com a stylus</li>
+          </ol>
+          <div id="learn-msg" class="small"></div>
+          <button id="learn-cancel" class="btn">Cancelar</button>
+        </div>
+      </div>
+      <p class="hint">Automático escolhe pelo controle do console (analógico direito + R2, ou R3). Para acertar exatamente o que o seu emulador usa, toque em <b>Detectar no console</b> e faça no console o movimento e o clique da stylus. Ligue a stylus antes de abrir o jogo.</p>
       <label class="field"><span>Tema do console</span>
         <select id="cfg-theme"></select></label>
       <label class="check"><span>Iniciar o ScreenBridge junto com o console</span><input id="cfg-autostart" type="checkbox" class="switch"></label>

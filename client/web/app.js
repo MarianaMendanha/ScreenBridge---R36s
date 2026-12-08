@@ -730,19 +730,19 @@
     return j;
   }
   function cfgStatus(msg) { $("cfg-status").textContent = msg || ""; }
-  function fillSelect(sel, options, value) {
+  function fillSelect(sel, options, value, customLabel) {
     sel.innerHTML = "";
     for (const [k, label] of Object.entries(options)) {
       const o = document.createElement("option"); o.value = k; o.textContent = label; sel.appendChild(o);
     }
-    if (!(value in options)) { const o = document.createElement("option"); o.value = value; o.textContent = "Personalizado"; sel.appendChild(o); }
+    if (!(value in options)) { const o = document.createElement("option"); o.value = value; o.textContent = customLabel || "Personalizado"; sel.appendChild(o); }
     sel.value = value;
   }
   async function loadConfig(doneMsg) {
     try {
       const c = await api("/api/config");
       fillSelect($("cfg-preset"), c.presets, c.profile.preset);
-      fillSelect($("cfg-stylus"), c.stylus_modes, c.profile.stylus);
+      fillSelect($("cfg-stylus"), c.stylus_modes, c.profile.stylus, c.profile.stylus_label && "Detectado: " + c.profile.stylus_label);
       if (c.themes && c.ui) {
         const opts = {};
         for (const [ap, apLabel] of Object.entries(c.appearances)) for (const [t, tLabel] of Object.entries(c.themes)) opts[`${t}:${ap}`] = `${tLabel} · ${apLabel}`;
@@ -766,6 +766,33 @@
   }
   $("cfg-preset").addEventListener("change", () => cfgApply({ preset: $("cfg-preset").value }, "Perfil aplicado."));
   $("cfg-stylus").addEventListener("change", () => cfgApply({ stylus: $("cfg-stylus").value }));
+  // "Detectar no console": the server watches the console's pad while the
+  // player moves the stylus stick and presses its button there.
+  let learnTimer = null;
+  function showLearn(st) {
+    const box = $("learn-box"), s = st.state;
+    const running = s === "stick" || s === "button";
+    box.classList.toggle("hidden", s === "idle");
+    $("learn-1").className = s === "stick" ? "now" : (s === "button" || s === "done") ? "ok" : "";
+    $("learn-2").className = s === "button" ? "now" : s === "done" ? "ok" : "";
+    $("learn-cancel").textContent = running ? "Cancelar" : "Fechar";
+    $("cfg-learn").disabled = running;
+    $("learn-msg").textContent = s === "done" ? `Detectado: ${st.result.label}. Salvo — o servidor vai reiniciar; abra o jogo depois.`
+      : running ? `${st.remaining} s` : st.message || "";
+    $("learn-msg").className = "small " + (s === "done" ? "ok" : running ? "muted" : "bad");
+    clearTimeout(learnTimer);
+    if (running) learnTimer = setTimeout(pollLearn, 300);
+    else if (s === "done") setTimeout(() => loadConfig("Stylus detectada e aplicada."), 3500);
+  }
+  async function pollLearn() { try { showLearn(await api("/api/stylus/learn")); } catch (e) { showLearn({ state: "error", message: "Erro: " + e.message }); } }
+  $("cfg-learn").addEventListener("click", async () => {
+    try { showLearn(await api("/api/stylus/learn", { start: true })); } catch (e) { showLearn({ state: "error", message: "Erro: " + e.message }); }
+  });
+  $("learn-cancel").addEventListener("click", async () => {
+    clearTimeout(learnTimer);
+    if ($("learn-cancel").textContent === "Cancelar") { try { await api("/api/stylus/learn", { cancel: true }); } catch { /* offline */ } }
+    showLearn({ state: "idle" });
+  });
   $("cfg-theme").addEventListener("change", () => {
     const [theme, appearance] = $("cfg-theme").value.split(":");
     cfgApply({ set: { ui: { theme, appearance } } }, "Tema do console aplicado.");

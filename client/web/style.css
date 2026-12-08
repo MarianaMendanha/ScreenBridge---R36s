@@ -286,3 +286,14 @@ body.adjusting .mini, body.adjusting .hud, body.adjusting .overlay { display: no
 .adjust-row input[type=range] { flex: 1; min-width: 60px; }
 .adj-val { min-width: 54px; text-align: center; font-variant-numeric: tabular-nums; font-size: 13px; }
 #adj-rot { min-width: 66px; }
+
+/* ---------- "Detectar no console" (stylus) ---------- */
+.learn-box { background: var(--field); border-radius: 12px; padding: 10px 12px; margin: 6px 0 4px; }
+.learn-box ol { margin: 0 0 8px; padding-left: 20px; color: var(--muted); }
+.learn-box li { margin: 4px 0; }
+.learn-box li.now { color: var(--text); font-weight: 600; }
+.learn-box li.ok { color: var(--ok); }
+.learn-box li.ok::marker { content: "✓  "; }
+.learn-box .ok { color: var(--ok); }
+.learn-box .bad { color: var(--bad); }
+.learn-box #learn-msg { margin-bottom: 8px; }
