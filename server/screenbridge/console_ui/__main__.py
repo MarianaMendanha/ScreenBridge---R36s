@@ -40,7 +40,7 @@ SHORT = {"equilibrado": "Equilibrado", "latencia": "Latência mínima", "economi
          "r3": "Analógico dir. + R3", "l3": "Analógico esq. + L3"}
 LEARN_DEMO = {"state": "button", "message": "", "result": None, "remaining": 24}
 CONN_LABELS = {"wifi": "Wi-Fi", "ethernet": "Cabo de rede", "usb": "Cabo USB"}
-BADGES = {"active": "EM USO", "ready": "PRONTO", "possible": "POSSÍVEL", "unavailable": "INDISPONÍVEL"}
+BADGES = {"active": "EM USO", "chosen": "ESCOLHIDO", "ready": "PRONTO", "possible": "POSSÍVEL", "unavailable": "INDISPONÍVEL"}
 CONN_DEMO = {"mode": "wifi", "message": "", "peers": [], "options": [
     {"id": "wifi", "label": "Wi-Fi", "state": "active", "detail": "Conectado · 192.168.1.50"},
     {"id": "ethernet", "label": "Cabo de rede", "state": "possible",
@@ -167,7 +167,7 @@ class MenuApp:
         if opt["state"] == "unavailable":
             self.notify(opt["detail"], BAD)
             return
-        if opt["state"] == "active":
+        if opt["state"] in ("active", "chosen"):
             return
         mode = opt["id"]
 
@@ -446,7 +446,7 @@ class MenuApp:
             if sel:
                 c.round_rect(16, y, 5, 84, ACCENT, 2)
             c.text(32, y + 8, o["label"], 20, TEXT, bg)
-            col = {"active": OK, "ready": ACCENT, "possible": TEXT, "unavailable": BAD}.get(o["state"], MUTED)
+            col = {"active": OK, "chosen": ACCENT, "ready": ACCENT, "possible": TEXT, "unavailable": BAD}.get(o["state"], MUTED)
             c.text(W - 32, y + 10, BADGES.get(o["state"], o["state"]), 16, col, bg, align="right")
             for j, line in enumerate(wrap(o["detail"], 16, W - 72)):
                 c.text(32, y + 38 + j * 20, line, 16, MUTED, bg)

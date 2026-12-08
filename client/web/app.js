@@ -767,7 +767,7 @@
     } catch (e) { cfgStatus("Erro: " + e.message); }
   }
   // ---- connection: Wi-Fi (default), network cable, USB cable (console menu only) ----------
-  const BADGES = { active: "Em uso", ready: "Pronto", possible: "Possível", unavailable: "Indisponível" };
+  const BADGES = { active: "Em uso", chosen: "Escolhido", ready: "Pronto", possible: "Possível", unavailable: "Indisponível" };
   function renderConnection(c) {
     const list = $("conn-list");
     list.innerHTML = "";
@@ -780,7 +780,7 @@
       top.append(name, badge);
       const detail = document.createElement("div"); detail.className = "muted small"; detail.textContent = o.detail;
       row.append(top, detail);
-      if (o.state !== "active" && o.state !== "unavailable") {
+      if (!["active", "chosen", "unavailable"].includes(o.state)) {
         if (o.id === "usb") {
           const n = document.createElement("div"); n.className = "small"; n.textContent = "Ative no console: menu do ScreenBridge → Conexão → Cabo USB.";
           row.append(n);
