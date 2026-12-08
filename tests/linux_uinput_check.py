@@ -81,7 +81,46 @@ def main():
     mgr.close()
     print("PASS: uinput touchscreen + mouse events verified through evdev")
     check_merge()
+    check_menu_gamepad()
     return 0
+
+
+def check_menu_gamepad():
+    """The on-console menu must understand a typical RK3326 pad (D-pad buttons + stick)."""
+    from screenbridge.console_ui import gamepad as gp
+    axes = {c: (-1800, 1800, 16, 128) for c in (ui.ABS_X, ui.ABS_Y)}
+    pad = ui.UInputDevice("Fake Menu Pad", keys=(gp.BTN_DPAD_UP, gp.BTN_DPAD_DOWN, gp.BTN_DPAD_LEFT,
+                                                 gp.BTN_DPAD_RIGHT, ui.BTN_SOUTH, ui.BTN_EAST, ui.BTN_SELECT,
+                                                 ui.BTN_START), abs_axes=axes)
+    time.sleep(0.3)
+    ensure_nodes()
+    pads = gp.Gamepads()
+    names = [d["name"] for d in pads.fds.values()]
+    assert "Fake Menu Pad" in names, names
+
+    def press(code, hold=0.0):
+        pad.emit([(ui.EV_KEY, code, 1)])
+        got = pads.poll(0.2)
+        if hold:
+            end = time.monotonic() + hold
+            while time.monotonic() < end:
+                got += pads.poll(0.02)
+        pad.emit([(ui.EV_KEY, code, 0)])
+        got += pads.poll(0.05)
+        return got
+
+    assert press(gp.BTN_DPAD_DOWN) == ["down"]
+    assert press(ui.BTN_SOUTH) == ["ok"]
+    assert press(ui.BTN_SELECT) == ["back"]
+    held = press(gp.BTN_DPAD_UP, hold=0.8)  # auto-repeat after 0.4 s
+    assert held[0] == "up" and 3 <= len(held) <= 6 and set(held) == {"up"}, held
+    pad.emit([(ui.EV_ABS, ui.ABS_X, 1700)])
+    assert pads.poll(0.2) == ["right"]
+    pad.emit([(ui.EV_ABS, ui.ABS_X, 0)])
+    assert pads.poll(0.1) == []
+    pads.close()
+    pad.close()
+    print("PASS: console menu reads D-pad, A/B, Select, stick and auto-repeat via evdev")
 
 
 def check_merge():
