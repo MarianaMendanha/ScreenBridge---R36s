@@ -153,18 +153,33 @@ Os controles do console continuam funcionando normalmente. O PC e o iPad são um
 | **Mouse absoluto** / **Mouse relativo** | ponteiro de mouse no console |
 | **Stylus do DS (analógico)** | **DraStic** (emulador de DS): move a stylus pelo analógico, como no console |
 
-**Stylus no DraStic (R36S):** no R36S, o DraStic move a stylus com o **analógico direito** e "toca" a tela com o **R3** (apertar o analógico). O ScreenBridge imita isso:
+**Stylus pelo analógico (DraStic e parecidos):** no console, o emulador de DS move a stylus com um **analógico** e "toca" a tela com um **botão**. Isso muda de console para console: no R36S costuma ser o **analógico direito** com **R2** ou **R3**. O ScreenBridge imita o mesmo analógico e o mesmo botão, então ele precisa saber quais são. Há duas formas:
 
-1. No menu do console, em **Stylus (DS)**, escolha **Analógico direito + R3** (com Esquerda/Direita).
+**Detectar (recomendado, acerta sempre):**
 
-   ![Stylus (DS) no menu do console](docs/img/console-menu-stylus.png)
+1. No menu do console, escolha **Detectar stylus** e aperte **A**. Ou, no PC/iPad: ⚙ › **No console** › **Detectar no console**.
+2. **No console**, mexa até o fim o analógico que move a stylus e solte.
+3. Depois aperte o botão que clica com a stylus.
+4. Aparece, por exemplo, **"Detectado: Analógico direito + R2"**. Ele salva sozinho e liga a stylus.
 
-2. **Depois** abra o jogo de DS (a ordem importa: ligue antes de abrir o jogo).
-3. No PC ou iPad, escolha o modo **Stylus do DS (analógico)**. Arrastar move a stylus. Um toque rápido ou um clique = tocar a tela.
+   ![Detectar stylus no console](docs/img/console-stylus-detectar.png)
+
+Você tem 30 segundos. Durante a detecção, os botões não mexem no menu. Antes de mexer o analógico, **SELECT** cancela.
+
+**Automático:** em **Stylus (DS)**, escolha **Automático** (com Esquerda/Direita). Ele olha o controle do console e usa o analógico direito + **R2** (ou R3, se não houver R2). É um bom palpite, mas não lê a configuração do emulador. Se a stylus não clicar, use **Detectar**.
+
+![Stylus (DS) no menu do console](docs/img/console-menu-stylus.png)
+
+Também dá para escolher direto: **Analógico direito + R2**, **+ R3** ou **Analógico esquerdo + L3**.
+
+Depois de escolher ou detectar:
+
+1. **Depois** abra o jogo de DS (a ordem importa: ligue a stylus antes de abrir o jogo).
+2. No PC ou iPad, escolha o modo **Stylus do DS (analógico)**. Arrastar move a stylus. Um toque rápido ou um clique = tocar a tela.
 
 ![Modos de controle no iPad](docs/img/ipad-controles.png)
 
-> Se o seu console move a stylus com o **analógico esquerdo + L3**, escolha essa opção. **Desligado** devolve o controle 100% ao normal.
+> Os controles do próprio console (analógico e botões) **continuam funcionando** igual. **Desligado** devolve o controle 100% ao normal.
 
 ### Passo 6 — Deixar sempre ligado (opcional)
 
@@ -193,7 +208,7 @@ São 10 temas: **Escuro** ou **Claro**, cada um em **Grafite**, **Rubi**, **Amet
 No ⚙ **Configurações → Console** dá para mudar tudo **sem tocar no console**:
 
 - **Perfil de transmissão**: *Equilibrado* (recomendado), *Latência mínima*, *Economia* (jogos pesados, poupa bateria) e *Qualidade máxima*.
-- **Stylus do DS**: desligado, analógico direito + R3 ou esquerdo + L3.
+- **Stylus do DS**: desligado, automático, analógico direito + R2/R3, esquerdo + L3, ou **Detectar no console**.
 - **Iniciar o ScreenBridge junto com o console**.
 - **Tema do console**: muda o tema do menu do console (e o padrão dos outros aparelhos).
 - **Configuração avançada**: editor do arquivo de configuração completo. **Salvar e reiniciar** valida o arquivo, guarda uma cópia (`screenbridge.conf.bak`) e reinicia o servidor em ~2 s.
@@ -222,7 +237,7 @@ O arquivo é comentado (formato INI). As opções mais úteis:
 | `[capture] backend` | `auto` | `drm` (padrão), `fbdev` ou `synthetic` (teste) |
 | `[input] devices` | `touch,absmouse` | dispositivos virtuais criados |
 | `[input] gamepad_merge` | `false` | liga a stylus pelo analógico |
-| `[input] stick_axes` / `stylus_button` | `ABS_RX,ABS_RY` / `BTN_THUMBR` | qual analógico e botão a stylus usa |
+| `[input] stick_axes` / `stylus_button` | `auto` / `auto` | qual analógico e botão a stylus usa (ex.: `ABS_RX,ABS_RY` / `BTN_TR2` = direito + R2; `BTN_THUMBR` = R3) |
 | `[input] stick_gain` | `40` | velocidade da stylus |
 | `[system] nice` | `10` | prioridade menor que a do jogo (não tire FPS do jogo) |
 | `[ui] theme` / `appearance` | `ametista` / `dark` | tema do menu do console e padrão do PC/iPad |
@@ -251,7 +266,8 @@ cd /storage/screenbridge/server
 python3 -m screenbridge.ctl status            # estado, endereço, perfil
 python3 -m screenbridge.ctl start             # liga / stop desliga / restart
 python3 -m screenbridge.ctl preset latencia   # equilibrado | latencia | economia | qualidade
-python3 -m screenbridge.ctl stylus r3         # off | r3 | l3
+python3 -m screenbridge.ctl stylus auto       # off | auto | r2 | r3 | l3
+python3 -m screenbridge.ctl stylus detect     # mexa o analógico e aperte o botão no console
 python3 -m screenbridge.ctl autostart on      # liga junto com o console
 python3 -m screenbridge.ctl theme safira light   # grafite|rubi|ametista|safira|esmeralda, dark|light
 python3 -m screenbridge.ctl set stream.fps 25    # qualquer chave do arquivo: seção.chave valor
@@ -300,6 +316,7 @@ O menu do console também roda no computador para testes: `python3 -m screenbrid
 | O jogo ficou mais lento | Perfil **Economia** (20 FPS, meia resolução). A transmissão para sozinha quando ninguém está assistindo. |
 | Tela preta, mas conectado | No console: menu → **Diagnóstico** (imagem abaixo). Se a captura falhar, anote a mensagem e veja `docs/TROUBLESHOOTING.md`. |
 | A stylus não mexe no DraStic | Ligue **Stylus (DS)** **antes** de abrir o jogo e use o modo **Stylus do DS** no PC/iPad. |
+| A stylus mexe mas não clica (ou mexe errado) | Use **Detectar stylus** no menu do console e mostre o analógico e o botão que o seu emulador usa. |
 | Os controles do console pararam | Escolha **Stylus (DS) → Desligado** ou saia e entre no ScreenBridge de novo. Reiniciar o console sempre resolve. |
 | Não aparece em Ports | Reinicie o console ou atualize a lista de jogos. Confira se os dois itens estão dentro de `ports`. |
 
