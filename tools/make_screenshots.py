@@ -227,6 +227,13 @@ def main() -> int:
         c.js("document.getElementById('panel').classList.remove('hidden')"); time.sleep(0.4)
         c.js("document.getElementById('in-mode').scrollIntoView({block:'center'})"); time.sleep(0.3)
         c.shot(OUT / "ipad-controles.png")
+        # iPad standing: "Ajustar imagem" zoomed onto the DS screens
+        c.view(820, 1180, mobile=True)
+        c.go(S, 0.5); c.js(prefs_js(**{"view.portrait": {"fit": "contain", "rot": "auto", "zoom": 1.45, "x": 0, "y": 0}})); c.go(S)
+        c.js(play); time.sleep(1.5)
+        c.js("document.body.classList.add('immersive'); window.dispatchEvent(new Event('resize'))"); time.sleep(1)
+        c.js("document.getElementById('mini-adjust').click()"); time.sleep(0.6)
+        c.shot(OUT / "ipad-ajustar.png")
     finally:
         if chrome:
             chrome.close()
