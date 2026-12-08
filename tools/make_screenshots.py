@@ -126,9 +126,22 @@ CONSOLE_SHOTS = [  # (file, screen, selected row, theme)
     ("console-menu-stylus", "main", 2, "ametista:dark"),
     ("console-menu-tema", "main", 5, "safira:light"),
     ("console-stylus-detectar", "learn", 0, "ametista:dark"),
+    ("console-conexao", "conn", 0, "ametista:dark"),
     ("console-qr", "qr", 0, "ametista:dark"),
     ("console-diag", "diag", 0, "ametista:dark"),
 ]
+
+
+# The screenshot server runs on the dev machine (no /sys): show the connection
+# options as a console on Wi-Fi would, like the console menu's --demo does.
+DEMO_SERVER = """
+import runpy
+from screenbridge.console_ui.__main__ import CONN_DEMO
+from screenbridge.net import links, manager
+manager.ConnectionManager.status = lambda self: dict(CONN_DEMO, saved_mode="wifi", links=[])
+links.kind_of_ip = lambda ip, *a, **k: "wifi"
+runpy.run_module("screenbridge", run_name="__main__", alter_sys=True)
+"""
 
 
 def console_shots(env) -> None:
@@ -153,7 +166,7 @@ def main() -> int:
     conf = tempfile.NamedTemporaryFile("w", suffix=".conf", delete=False)
     conf.write("[server]\nname = R36S\n")
     conf.close()
-    procs = [subprocess.Popen([sys.executable, "-m", "screenbridge", "--port", str(sport), "--capture", "synthetic",
+    procs = [subprocess.Popen([sys.executable, "-c", DEMO_SERVER, "--port", str(sport), "--capture", "synthetic",
                                "--config", conf.name], cwd=ROOT / "server", env=env,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)]
     S = f"http://127.0.0.1:{sport}/"
