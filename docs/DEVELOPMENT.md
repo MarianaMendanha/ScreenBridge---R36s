@@ -2,14 +2,23 @@
 
 ## Rodar sem o console
 
-Em qualquer máquina com Python 3.9+ (fora do Linux o backend `auto` vira a fonte sintética, que simula um layout de DS e desenha um cursor onde a entrada simulada indicar):
+Em qualquer máquina com Python ≥ 3.7. Fora do Linux, o backend `auto` vira a fonte sintética, que simula um layout de DS e desenha um cursor onde a entrada simulada indicar.
 
 ```bash
 cd server
 python3 -m screenbridge --capture synthetic --input simulated --port 8090 -v
 ```
 
-Abra `http://localhost:8090/` ou rode o app do PC (`client/desktop/screenbridge_desktop.py`), que vai encontrá-lo pela descoberta UDP. Para JPEG: `libturbojpeg` (Homebrew: `jpeg-turbo`; Debian: `libturbojpeg0`) ou `pip install pillow`.
+Abra `http://localhost:8090/` ou rode o app do PC (`client/desktop/screenbridge_desktop.py`), que encontra o servidor pela descoberta UDP. Para JPEG: `libturbojpeg` (Homebrew: `jpeg-turbo`; Debian: `libturbojpeg0`) ou `pip install pillow`. Em Linux aarch64, a cópia em `server/vendor/` já basta.
+
+Menu do console no computador (precisa de SDL2 — Homebrew `sdl2`):
+
+```bash
+cd server
+python3 -m screenbridge.console_ui --window                          # setas, Enter, Esc
+python3 -m screenbridge.console_ui --demo --theme safira:light \
+        --screen main --select 4 --screenshot /tmp/menu.png          # renderiza um PNG (Pillow)
+```
 
 ## Testes
 
@@ -17,42 +26,68 @@ Abra `http://localhost:8090/` ou rode o app do PC (`client/desktop/screenbridge_
 python3 -m unittest discover -s tests -v
 ```
 
-- `test_units.py`: ABI do kernel (tamanhos de struct DRM/uinput e números de ioctl conferidos com os headers UAPI), protocolo, WebSocket (RFC 6455, mascaramento, fragmentação), encoder, escala, mapeamento de rotação, analógico, validação de entrada, configuração.
-- `test_server_e2e.py`: servidor real em TCP — página estática, `/api/info`, bloqueio de *path traversal*, stream com ack, clamp de configurações, toque chegando ao backend, soltura do toque ao desconectar, token, ociosidade sem espectadores.
-- `linux_uinput_check.py` (Linux, root): cria os dispositivos uinput reais e lê os eventos de volta via evdev; testa o gamepad merge com um gamepad simulado.
+| Arquivo | Cobre |
+|---|---|
+| `test_units.py` | ABI do kernel (structs DRM/uinput e ioctls conferidos com os headers UAPI), protocolo, WebSocket (RFC 6455), encoder, escala, rotação, analógico, validação de entrada, configuração |
+| `test_server_e2e.py` | servidor real em TCP: página, `/api/info`, *path traversal*, stream com ack, clamp de configurações, toque, soltura ao desconectar, token, ociosidade |
+| `test_console.py` | `settings_store` (comentários preservados, perfis, stylus, `[ui]`, validação, `.bak`), detecção de cada sistema, `ctl` offline, menu do console (navegação, liga/desliga, perfis, stylus, tema, desenho de todas as telas), paletas (contraste) e logo |
+| `linux_uinput_check.py` | Linux + root: touchscreen/mouse uinput lidos de volta pelo evdev, gamepad merge com um controle simulado, leitura do controle pelo menu (D‑pad, A/B, Select, analógico, auto‑repetição) |
 
-Rodando a parte Linux num container (Docker em Mac Apple Silicon = mesmo aarch64 do RK3326):
+Linux aarch64 (o mesmo do RK3326) em Docker num Mac Apple Silicon:
 
 ```bash
-docker run --rm --privileged -v "$PWD":/sb:ro -w /sb python:3.12-slim \
-  sh -c "apt-get update -qq && apt-get install -y -qq libturbojpeg0 >/dev/null; python3 -B -m unittest discover -s tests; python3 -B tests/linux_uinput_check.py"
+# suíte em Python 3.7 (ArkOS) e 3.12, sem instalar nada: usa a libturbojpeg do vendor
+for v in 3.7 3.12; do docker run --rm --platform linux/arm64 -v "$PWD":/sb:ro python:$v-slim \
+  sh -c "cp -r /sb /w && cd /w && python3 -m unittest discover -s tests"; done
+# uinput com kernel real
+docker run --rm --privileged --platform linux/arm64 -v "$PWD":/sb:ro python:3.12-slim \
+  sh -c "cd /sb && python3 tests/linux_uinput_check.py"
 ```
+
+A CI (`.github/workflows/release.yml`) roda a suíte em Python 3.9 e 3.12 antes de gerar os pacotes.
+
+## Ferramentas
+
+| Comando | Gera |
+|---|---|
+| `python3 tools/build_release.py` | `dist/ScreenBridge-<versão>-console.zip` e `-pc.zip` |
+| `python tools/build_exe.py` (ou `tools\build_windows.bat`) | `dist/ScreenBridge.exe` (PyInstaller, rodar no Windows) |
+| `python3 tools/make_screenshots.py [--themes]` | imagens do guia em `docs/img/` (Chrome headless; precisa de `pip install websocket-client pillow`). Mascara nome do computador e IPs. |
+| `python3 tools/build_guide_pdf.py` | `GUIA.pdf` a partir do `GUIA.md` (pandoc + Chrome) |
+| `python3 tools/make_font.py` | `console_ui/font_data.py` (fonte do menu, com acentos compostos) |
+
+Depois de mudar a interface: `make_screenshots.py --themes` → `build_guide_pdf.py`.
 
 ## Testar no R36S
 
 ```bash
-python scripts/deploy_from_pc.py IP-DO-R36S
-ssh root@IP-DO-R36S
-sh /storage/screenbridge/scripts/diagnostics.sh
-sh /storage/screenbridge/scripts/start.sh -f        # primeiro plano, log no terminal
-python3 /storage/screenbridge/tests/linux_uinput_check.py   # (copie a pasta tests junto, se quiser)
+python3 scripts/deploy_from_pc.py IP-DO-CONSOLE        # --user ark no ArkOS/dArkOS
+ssh root@IP-DO-CONSOLE
+cd /storage/screenbridge/server                        # /opt/screenbridge/server no ArkOS/dArkOS
+python3 -m screenbridge --diagnose
+python3 -m screenbridge.ctl stop && python3 -m screenbridge -v    # primeiro plano, com log
+python3 ../tests/linux_uinput_check.py
 ```
 
 Checklist de validação no hardware (abra issues/PRs com os resultados):
 
-1. `diagnostics.sh` com ES/launcher, com RetroArch e com DraStic abertos → backend, formato, modifier, tempo de grab e de encode.
-2. Latência e FPS no HUD com 1 e 2 quadros em trânsito, Wi-Fi 2,4/5 GHz.
-3. FPS do jogo com e sem stream (RetroArch: *Show FPS*).
-4. Modos de entrada × emuladores (preencha a matriz em `ARCHITECTURE.md`).
+1. `--diagnose` com o frontend, com RetroArch e com DraStic abertos → backend, formato, modifier, tempo de captura e de codificação.
+2. Menu do console (Ports › ScreenBridge) em cada sistema: abre, lê o controle, gira certo, volta ao frontend.
+3. Latência e FPS no HUD com 1 e 2 quadros em trânsito, Wi‑Fi 2,4/5 GHz.
+4. FPS do jogo com e sem transmissão (RetroArch: *Show FPS*).
+5. Modos de controle × emuladores (preencha a matriz em `ARCHITECTURE.md`), em especial Stylus (DS) com DraStic.
 
 ## Convenções
 
-- Servidor: somente biblioteca padrão do Python 3.8+; dependências nativas só via `ctypes` e opcionais.
-- Nada de processamento por pixel em Python no caminho quente.
+- Servidor: só biblioteca padrão do Python ≥ 3.7. Dependências nativas só via `ctypes` e opcionais.
+- Nada de processamento por pixel em Python no caminho quente (o menu desenha linhas inteiras; o logo é calculado uma vez e guardado em cache).
 - Cliente web: JS sem framework nem build.
-- Tudo que toca o sistema do console deve ser reversível e listado em `uninstall.sh`.
+- Tudo que toca o sistema do console deve ser reversível e registrado para o `uninstall.sh`.
+- Commits pequenos, um assunto por commit.
 
-## Adicionar um backend
+## Adicionar…
 
-- Captura: subclasse de `capture.base.CaptureSource` (`open`/`grab`/`close`/`describe`) e registre em `capture/__init__.py::_build`.
-- Entrada: implemente os métodos de `SimulatedBackend` e escolha em `input/manager.py::InputManager._create`.
+- **Backend de captura**: subclasse de `capture.base.CaptureSource` (`open`/`grab`/`close`/`describe`), registrada em `capture/__init__.py::_build`.
+- **Backend de entrada**: implemente os métodos de `SimulatedBackend` e escolha em `input/manager.py::InputManager._create`.
+- **Sistema operacional**: subclasse de `platforms.Platform` (pastas, usuário, unit_dir) e regra em `platforms.detect()`, com teste em `test_console.py`.
+- **Tema**: cor nas tabelas de `client/web/style.css` (escuro e claro), em `console_ui/theme.py::_TINTS` e em `settings_store.THEMES`.
