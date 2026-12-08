@@ -118,6 +118,7 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
         <button data-v="dark">Escuro</button><button data-v="light">Claro</button><button data-v="auto">Automático</button>
       </div>
       <div class="swatches" id="swatches" role="radiogroup" aria-label="Cor"></div>
+      <button id="theme-follow" class="link hidden">Usar o tema escolhido no console</button>
       <label class="check"><span>Manter a última imagem quando parar ou desconectar</span><input id="in-keep" type="checkbox" class="switch"></label>
       <p class="hint">Desligado: mostra o papel de parede com o logo.</p>
     </div>
@@ -163,6 +164,8 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
       <label class="field"><span>Stylus do DS pelo analógico</span>
         <select id="cfg-stylus"></select></label>
       <p class="hint">Ligue a stylus antes de abrir o jogo. No R36S o DraStic usa o analógico direito + R3.</p>
+      <label class="field"><span>Tema do console</span>
+        <select id="cfg-theme"></select></label>
       <label class="check"><span>Iniciar o ScreenBridge junto com o console</span><input id="cfg-autostart" type="checkbox" class="switch"></label>
       <div class="row">
         <button id="cfg-restart" class="btn">Reiniciar servidor</button>

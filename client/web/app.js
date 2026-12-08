@@ -33,6 +33,8 @@
     pixel: store.get("pixel", false), hud: store.get("hud", false), input: store.get("input", true),
     autoplay: store.get("autoplay", true), fit: store.get("fit", "contain"), autofs: store.get("autofs", false),
     appearance: store.get("appearance", "dark"), accent: store.get("accent", "ametista"), keep: store.get("keep", false),
+    // false = follow the theme chosen on the console (until a theme is picked here)
+    ownTheme: store.get("appearance", null) !== null || store.get("accent", null) !== null,
   };
   // Opened from the iPad home screen / installed as a PC app: no browser UI.
   const standalone = matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches || navigator.standalone === true;
@@ -96,9 +98,30 @@
     for (const b of document.querySelectorAll("[data-accent-pick]")) b.classList.toggle("on", b.dataset.accentPick === prefs.accent);
   }
   function setTheme(appearance, accent) {
-    if (appearance) { prefs.appearance = appearance; store.set("appearance", appearance); }
-    if (accent) { prefs.accent = accent; store.set("accent", accent); }
+    prefs.ownTheme = true;
+    store.set("appearance", appearance || prefs.appearance);
+    store.set("accent", accent || prefs.accent);
+    if (appearance) prefs.appearance = appearance;
+    if (accent) prefs.accent = accent;
     applyTheme();
+    $("theme-follow").classList.remove("hidden");
+  }
+  // Theme chosen on the console (screenbridge.conf [ui]); used until one is picked here.
+  let consoleUi = null;
+  function onConsoleUi(ui) {
+    if (!ui) return;
+    consoleUi = ui;
+    const sel = $("cfg-theme");
+    if (sel.options.length) sel.value = `${ui.theme}:${ui.appearance}`;
+    if (prefs.ownTheme) return;
+    prefs.appearance = ui.appearance; prefs.accent = ui.theme;
+    applyTheme();
+  }
+  function followConsoleTheme() {
+    prefs.ownTheme = false;
+    try { localStorage.removeItem("sb.appearance"); localStorage.removeItem("sb.accent"); } catch { /* ignore */ }
+    $("theme-follow").classList.add("hidden");
+    if (consoleUi) onConsoleUi(consoleUi); else applyTheme();
   }
   // Swatches show each colour as it looks in the current mode.
   const SWATCH = {
@@ -125,6 +148,8 @@
     dots.appendChild(mode);
     for (const b of document.querySelectorAll("#seg-appearance button")) b.addEventListener("click", () => setTheme(b.dataset.v));
     darkQuery.addEventListener && darkQuery.addEventListener("change", () => { if (prefs.appearance === "auto") applyTheme(); });
+    $("theme-follow").classList.toggle("hidden", !prefs.ownTheme);
+    $("theme-follow").addEventListener("click", followConsoleTheme);
     $("in-keep").checked = prefs.keep;
     $("in-keep").addEventListener("change", () => { prefs.keep = $("in-keep").checked; store.set("keep", prefs.keep); updateView(); });
     applyTheme();
@@ -235,6 +260,9 @@
       rotation = effectiveRotation();
       $("ipad-hint").textContent = m.urls && m.urls.length ? `No iPad, abra no Safari: ${m.urls[0]}` : "";
       loadConfig();
+      onConsoleUi(m.ui);
+    } else if (m.t === "ui") {
+      onConsoleUi(m);
     } else if (m.t === "settings") {
       applySettingsToUI(m);
     } else if (m.t === "stats") {
@@ -577,6 +605,11 @@
       const c = await api("/api/config");
       fillSelect($("cfg-preset"), c.presets, c.profile.preset);
       fillSelect($("cfg-stylus"), c.stylus_modes, c.profile.stylus);
+      if (c.themes && c.ui) {
+        const opts = {};
+        for (const [ap, apLabel] of Object.entries(c.appearances)) for (const [t, tLabel] of Object.entries(c.themes)) opts[`${t}:${ap}`] = `${tLabel} · ${apLabel}`;
+        fillSelect($("cfg-theme"), opts, `${c.ui.theme}:${c.ui.appearance}`);
+      }
       $("cfg-autostart").checked = !!c.autostart;
       $("cfg-autostart").disabled = !(c.platform && c.platform.systemd);
       $("cfg-raw").value = c.raw;
@@ -595,6 +628,10 @@
   }
   $("cfg-preset").addEventListener("change", () => cfgApply({ preset: $("cfg-preset").value }, "Perfil aplicado."));
   $("cfg-stylus").addEventListener("change", () => cfgApply({ stylus: $("cfg-stylus").value }));
+  $("cfg-theme").addEventListener("change", () => {
+    const [theme, appearance] = $("cfg-theme").value.split(":");
+    cfgApply({ set: { ui: { theme, appearance } } }, "Tema do console aplicado.");
+  });
   $("cfg-autostart").addEventListener("change", async () => {
     cfgStatus("…");
     try { const r = await api("/api/autostart", { enabled: $("cfg-autostart").checked }); cfgStatus(r.message); }

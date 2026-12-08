@@ -256,3 +256,5 @@ body.idle .panel { top: calc(10px + env(safe-area-inset-top)); }
   .idle-dock { margin-top: 16px; }
   .idle-themes { margin-top: 12px; }
 }
+.link { background: none; border: 0; padding: 4px 0 8px; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; }
+.link:hover { text-decoration: underline; }
