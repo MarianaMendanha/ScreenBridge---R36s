@@ -1,55 +1,83 @@
 # Solução de problemas
 
-Comece sempre por: `sh /storage/screenbridge/scripts/diagnostics.sh` (somente leitura).
+Comece sempre por **menu do console › Diagnóstico** ou, via SSH:
+
+```bash
+cd /storage/screenbridge/server    # ou /opt/screenbridge/server
+python3 -m screenbridge --diagnose # somente leitura
+sh ../scripts/diagnostics.sh       # sistema, dispositivos, rede (somente leitura)
+```
+
+| Log | Conteúdo |
+|---|---|
+| `/tmp/screenbridge-install.log` | instalação feita pelo `ScreenBridge.sh` (pacote no cartão SD) |
+| `/tmp/screenbridge-menu.log` | erros do menu do console |
+| `/tmp/screenbridge.log` | servidor iniciado pelo menu/ctl sem systemd |
+| `journalctl -u screenbridge` / `-u screenbridge-live` | servidor via systemd |
+
+## Instalação e menu
+
+- **Não aparece em Ports**: reinicie o console ou atualize a lista de jogos (menu Start). Confira se `ScreenBridge.sh` e a pasta `ScreenBridge` estão **dentro** de `ports`.
+- **"ScreenBridge não está instalado"**: veja `/tmp/screenbridge-install.log`. Causas comuns: `python3` ausente ou < 3.7, ou cartão sem espaço.
+- **Aparece uma pasta "ScreenBridge" com scripts na lista de Ports**: a instalação não terminou, então a pasta do pacote não foi apagada. Abra *ScreenBridge* de novo e veja o log.
+- **O menu não abre (volta direto ao frontend)**: o menu usa SDL2 (KMSDRM). Veja `/tmp/screenbridge-menu.log`. Mesmo assim, o launcher liga a transmissão (`ctl start`). O endereço fica em `python3 -m screenbridge.ctl status`.
+- **Menu de lado**: em painéis nativos em retrato ele gira sozinho. Para forçar: `SB_UI_ROTATE=0|90|180|270`.
+- **ArkOS/dArkOS**: os scripts de menu rodam como `ark`. O launcher usa `sudo` (sem senha nesses sistemas).
 
 ## Não encontra o console
 
-- PC e console na mesma rede? Redes de visitantes/"isolamento de AP" bloqueiam tanto a descoberta (UDP 47800) quanto a conexão.
-- Digite o IP manualmente em ⚙ › Console (`192.168.x.y:8090`).
-- O servidor está rodando? `cat /tmp/screenbridge.log` ou `systemctl status screenbridge`.
-- Firewall do Windows: permita Python em redes privadas (a descoberta recebe respostas UDP).
+- Mesma rede? Redes de visitantes ou com "isolamento de AP" bloqueiam a descoberta (UDP 47800) e a conexão.
+- Digite o IP em ⚙ › Console (`192.168.x.y`; a porta 8090 é acrescentada sozinha).
+- O servidor está ligado? Menu do console (LIGADO no canto) ou `ctl status`.
+- Firewall do Windows: permita o ScreenBridge/Python em redes privadas.
 
 ## Tela preta / imagem congelada
 
-- `diagnostics.sh` com um jogo aberto: veja `non-black=` e abra o JPEG salvo em `/tmp`.
-- `drm: kernel returned no buffer handle` → rode como root.
-- `modifier 0x… (tiled/AFBC)` → o framebuffer é comprimido; não suportado ainda (abra uma issue com a saída do diagnóstico).
-- `fbdev` funciona mas fica preto no jogo → esperado em KMS; use `backend = drm`.
-- Imagem do menu aparece, mas o jogo não → o jogo pode estar num *overlay plane*. Abra uma issue com o diagnóstico (mostra planes e formatos).
+- `--diagnose` com um jogo aberto: veja `non-black=` e abra o JPEG salvo em `/tmp`.
+- `drm: kernel returned no buffer handle` → precisa rodar como root.
+- `modifier 0x… (tiled/AFBC)` → framebuffer comprimido, ainda não suportado. Abra uma issue com a saída do diagnóstico.
+- `fbdev` funciona mas fica preto no jogo → esperado em KMS. Use `backend = drm`.
+- O menu aparece mas o jogo não → o jogo pode estar num *overlay plane*. Abra uma issue (o diagnóstico lista planes e formatos).
+- Congelava depois de mudar a stylus ou outra opção que reinicia o servidor: corrigido na v0.2. Recarregue a página se estiver numa versão antiga.
 
 ## Imagem de lado / de cabeça para baixo
 
-Ajuste a rotação no cliente (⚙ › Rotação) ou `rotation` no servidor. Se o toque também ficar girado, ajuste `input_rotation`.
+⚙ › Rotação (só a visualização) ou `[capture] rotation`. Se o toque também ficar girado, ajuste `[input] input_rotation`.
 
 ## Latência alta ou travadas
 
-- Prefira Wi-Fi 5 GHz ou adaptador USB-Ethernet; deixe o PC/iPad perto do roteador.
-- ⚙ › Prioridade › *Latência mínima* em rede boa; *Equilíbrio* em rede instável.
-- Diminua resolução (50%) ou qualidade (50–60).
-- Veja o HUD: `enc` alto → console sobrecarregado (reduza FPS/resolução); `rtt` alto → rede.
+- Wi‑Fi 5 GHz ou USB‑Ethernet; aparelho perto do roteador.
+- Perfil **Latência mínima** em rede boa, **Equilibrado** em rede instável.
+- **Economia** (20 FPS, 50%) se o console estiver sobrecarregado.
+- HUD (⚙ › Desempenho): `enc` alto → console sobrecarregado; `rtt` alto → rede.
 
 ## O jogo ficou mais lento
 
-- Reduza FPS (20–25) ou resolução (50%).
-- `nice = 15` e `cpu_affinity = 3` no `[system]`.
-- Pare a transmissão (■) quando não precisar: com ninguém assistindo, o custo é zero.
+- Perfil **Economia**, ou FPS 20–25 / resolução 50%.
+- `[system] nice = 15` e `cpu_affinity = 3`.
+- Pause a transmissão quando não precisar: sem ninguém assistindo, o custo é zero.
 
 ## Toque não funciona no jogo
 
-1. `diagnostics.sh` deve listar `ScreenBridge Touchscreen`, `ScreenBridge Pointer`.
+1. O diagnóstico deve listar `ScreenBridge Touchscreen` e `ScreenBridge Pointer`.
 2. `/dev/uinput` ausente → `modprobe uinput`.
-3. O emulador precisa ler touchscreen/mouse (ver matriz em [ARCHITECTURE.md](ARCHITECTURE.md#limitações-conhecidas)). Teste os modos Toque, Mouse absoluto e Cursor L3.
-4. Dispositivos virtuais criados *depois* que o emulador abriu podem ser ignorados: inicie o ScreenBridge antes do jogo.
+3. O emulador precisa ler touchscreen ou mouse (ver [ARCHITECTURE.md](ARCHITECTURE.md#limitações-conhecidas)). Teste Toque, Mouse absoluto e Stylus do DS.
+4. Dispositivos criados **depois** que o emulador abriu podem ser ignorados: ligue o ScreenBridge antes do jogo.
 
-## Cursor L3 (gamepad merge)
+## Stylus do DS (gamepad merge)
 
-- `gamepad merge unavailable: no gamepad with the configured stick axes` → confira os eixos no diagnóstico (`abs=0x0,0x1,0x3,0x4` = X, Y, RX, RY) e ajuste `stick_axes`/`gamepad_device`.
-- Controles físicos pararam no jogo aberto → o jogo foi aberto antes do merge. Feche e abra o jogo de novo.
-- Se algo der errado, pare o ScreenBridge: o kernel libera o gamepad físico na hora. Feche e reabra o jogo.
-- Cursor lento/rápido demais → `stick_gain` (servidor) e sensibilidade (cliente).
+- `gamepad merge unavailable: no gamepad with the configured stick axes` → confira os eixos no diagnóstico (`abs=0x0,0x1,0x3,0x4` = X, Y, RX, RY) e ajuste `stick_axes` / `gamepad_device`.
+- Controles físicos pararam com o jogo aberto → o jogo abriu antes do merge. Feche e abra o jogo de novo.
+- Algo deu errado? Menu › Stylus › *Desligado*, ou pare o ScreenBridge: o kernel devolve o controle físico na hora.
+- Stylus lenta ou rápida demais → `stick_gain` (console) e Sensibilidade (aparelho).
 
 ## iPad
 
-- A página precisa ser aberta como `http://IP:8090/` (não `https`).
-- Tela cheia: Adicionar à Tela de Início.
-- Zoom/rolagem acidentais são bloqueados sobre a imagem; se acontecer fora dela, recarregue.
+- Abra como `http://IP:8090/` (não `https`).
+- Tela cheia: *Adicionar à Tela de Início* e abrir pelo ícone.
+- Zoom e rolagem acidentais são bloqueados sobre a imagem. Se acontecer fora dela, recarregue.
+
+## Tema
+
+- A página não segue o tema do console → você escolheu um tema neste aparelho. Use ⚙ › Aparência › *Usar o tema escolhido no console*.
+- Valor inválido em `[ui]` → o menu usa Ametista · Escuro, e `ctl theme`/API recusam o valor.
