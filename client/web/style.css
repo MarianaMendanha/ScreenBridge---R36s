@@ -297,3 +297,17 @@ body.adjusting .mini, body.adjusting .hud, body.adjusting .overlay { display: no
 .learn-box .ok { color: var(--ok); }
 .learn-box .bad { color: var(--bad); }
 .learn-box #learn-msg { margin-bottom: 8px; }
+
+/* connection options (No console → Conexão) */
+.conn { margin: 10px 0 6px; }
+.conn-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+.conn-list { display: grid; gap: 8px; }
+.conn-opt { background: var(--field); border-radius: 12px; padding: 10px 12px; display: grid; gap: 6px; }
+.conn-opt.active { outline: 2px solid var(--ok); outline-offset: -2px; }
+.conn-opt.unavailable { opacity: .65; }
+.conn-opt .btn { justify-self: start; }
+.conn-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.badge { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--muted) 18%, transparent); color: var(--text); }
+.badge.active { color: var(--ok); background: color-mix(in srgb, var(--ok) 18%, transparent); }
+.badge.ready { color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.badge.unavailable { color: var(--bad); background: color-mix(in srgb, var(--bad) 15%, transparent); }

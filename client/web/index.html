@@ -202,6 +202,11 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
         </div>
       </div>
       <p class="hint">Automático escolhe pelo controle do console (analógico direito + R2, ou R3). Para acertar exatamente o que o seu emulador usa, toque em <b>Detectar no console</b> e faça no console o movimento e o clique da stylus. Ligue a stylus antes de abrir o jogo.</p>
+      <div class="conn">
+        <div class="conn-head"><span>Conexão</span><span id="conn-link" class="muted small"></span></div>
+        <div id="conn-list" class="conn-list"></div>
+        <p class="hint">O padrão é o Wi-Fi. Com um adaptador USB-Ethernet na porta OTG do console dá para usar cabo de rede: no roteador ou direto no PC/iPad (o console dá o endereço sozinho). O cabo USB direto é experimental e só se ativa pelo menu do console, porque a porta OTG deixa de aceitar o adaptador Wi-Fi enquanto ele está ligado.</p>
+      </div>
       <label class="field"><span>Tema do console</span>
         <select id="cfg-theme"></select></label>
       <label class="check"><span>Iniciar o ScreenBridge junto com o console</span><input id="cfg-autostart" type="checkbox" class="switch"></label>

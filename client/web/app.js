@@ -302,7 +302,8 @@
   function onJson(m) {
     if (m.t === "hello") {
       info = m;
-      $("device-name").textContent = `${m.name} · ${m.capture && m.capture.backend ? m.capture.backend : "aguardando"}`;
+      $("device-name").textContent = `${m.name} · ${m.capture && m.capture.backend ? m.capture.backend : "aguardando"}${m.link ? " · " + m.link.label : ""}`;
+      $("conn-link").textContent = m.link ? `Esta tela está ligada por: ${m.link.label}` : "";
       $("version").textContent = `Servidor ScreenBridge ${m.version} em ${m.hostname}`;
       fillModes(m.input && m.input.modes);
       applySettingsToUI(m.settings);
@@ -753,6 +754,7 @@
       $("cfg-raw").value = c.raw;
       $("cfg-path").textContent = `${c.path} · ${c.platform ? c.platform.name : ""}`;
       $("sec-console").classList.remove("hidden");
+      loadConnection();
       if (doneMsg) cfgStatus(doneMsg);
     } catch (e) { $("sec-console").classList.add("hidden"); }
   }
@@ -763,6 +765,42 @@
       cfgStatus(r.restart ? "Reiniciando o servidor…" : okMsg || "Aplicado.");
       setTimeout(() => loadConfig(r.restart ? "Pronto. Configuração aplicada." : ""), r.restart ? 2500 : 200);
     } catch (e) { cfgStatus("Erro: " + e.message); }
+  }
+  // ---- connection: Wi-Fi (default), network cable, USB cable (console menu only) ----------
+  const BADGES = { active: "Em uso", ready: "Pronto", possible: "Possível", unavailable: "Indisponível" };
+  function renderConnection(c) {
+    const list = $("conn-list");
+    list.innerHTML = "";
+    for (const o of c.options || []) {
+      const row = document.createElement("div");
+      row.className = "conn-opt " + o.state;
+      const top = document.createElement("div"); top.className = "conn-top";
+      const name = document.createElement("b"); name.textContent = o.label;
+      const badge = document.createElement("span"); badge.className = "badge " + o.state; badge.textContent = BADGES[o.state] || o.state;
+      top.append(name, badge);
+      const detail = document.createElement("div"); detail.className = "muted small"; detail.textContent = o.detail;
+      row.append(top, detail);
+      if (o.state !== "active" && o.state !== "unavailable") {
+        if (o.id === "usb") {
+          const n = document.createElement("div"); n.className = "small"; n.textContent = "Ative no console: menu do ScreenBridge → Conexão → Cabo USB.";
+          row.append(n);
+        } else {
+          const b = document.createElement("button"); b.className = "btn"; b.textContent = "Usar " + o.label;
+          b.addEventListener("click", () => setConnection(o.id));
+          row.append(b);
+        }
+      }
+      list.append(row);
+    }
+    if (c.message) { const p = document.createElement("p"); p.className = "hint"; p.textContent = c.message; list.append(p); }
+  }
+  async function loadConnection() {
+    try { renderConnection(await api("/api/connection")); } catch { $("conn-list").textContent = ""; }
+  }
+  async function setConnection(mode) {
+    cfgStatus("Aplicando…");
+    try { const r = await api("/api/connection", { mode }); cfgStatus(r.message); renderConnection({ ...r, message: r.status_message }); }
+    catch (e) { cfgStatus("Erro: " + e.message); }
   }
   $("cfg-preset").addEventListener("change", () => cfgApply({ preset: $("cfg-preset").value }, "Perfil aplicado."));
   $("cfg-stylus").addEventListener("change", () => cfgApply({ stylus: $("cfg-stylus").value }));
