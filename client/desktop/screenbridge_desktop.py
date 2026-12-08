@@ -31,7 +31,7 @@ DISCOVERY_REQUEST = b"SCREENBRIDGE_DISCOVER_V1"
 DISCOVERY_PORT = 47800
 HERE = Path(__file__).resolve().parent
 WEB_CANDIDATES = [HERE / "web", HERE.parent / "web"]
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 
 def find_web_root() -> Path:
