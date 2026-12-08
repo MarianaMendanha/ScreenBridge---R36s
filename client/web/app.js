@@ -32,6 +32,7 @@
     mode: store.get("mode", "touch"), sens: store.get("sens", 1), rotation: store.get("rotation", "auto"),
     pixel: store.get("pixel", false), hud: store.get("hud", false), input: store.get("input", true),
     autoplay: store.get("autoplay", true), fit: store.get("fit", "contain"), autofs: store.get("autofs", false),
+    appearance: store.get("appearance", "dark"), accent: store.get("accent", "ametista"), keep: store.get("keep", false),
   };
   // Opened from the iPad home screen / installed as a PC app: no browser UI.
   const standalone = matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches || navigator.standalone === true;
@@ -47,19 +48,86 @@
   let rtt = null, pingId = 0, pings = {};
   let stats = {};
   let wakeLock = null;
+  let hasFrame = false, msg = ["Procurando o console…", ""];
 
   // ---- UI helpers ------------------------------------------------------------
   function setStatus(state, text) { $("status").dataset.state = state; $("status-text").textContent = text; }
+  // A message for the user: shown on the wallpaper screen, or as a small glass
+  // toast over the last image when "keep the last image" is on.
   function overlay(title, sub) {
-    if (!title) { $("overlay").classList.add("hidden"); return; }
-    $("overlay").classList.remove("hidden"); $("overlay-title").textContent = title; $("overlay-sub").textContent = sub || "";
+    msg = title ? [title, sub || ""] : null;
+    if (!title) $("overlay").classList.add("hidden");
+    else { $("overlay-title").textContent = title; $("overlay-sub").textContent = sub || ""; $("overlay").classList.remove("hidden"); }
+    updateView();
+  }
+  // Image or wallpaper? The image shows while frames arrive; when stopped or
+  // disconnected it stays only if the user chose to keep the last image.
+  function updateView() {
+    const showImage = hasFrame && (playing || prefs.keep);
+    document.body.classList.toggle("idle", !showImage);
+    if (!showImage) {
+      $("idle-title").textContent = msg ? msg[0] : (playing ? "Aguardando imagem…" : "Pronto");
+      $("idle-sub").textContent = msg ? msg[1] : "";
+    }
+    const connected = ws && ws.readyState === 1;
+    const [icon, label] = !connected ? ["i-search", launcher ? "Escolher console" : "Reconectar"]
+      : playing ? ["i-stop", "Parar"] : ["i-play", "Iniciar"];
+    $("idle-main").innerHTML = `<svg><use href="#${icon}"/></svg><span>${label}</span>`;
   }
   function setPlaying(p) {
     playing = p;
-    $("mini-play").textContent = p ? "■" : "▶";
-    $("btn-play").textContent = p ? "■ Parar" : "▶ Iniciar";
+    $("mini-play").innerHTML = `<svg><use href="#${p ? "i-stop" : "i-play"}"/></svg>`;
+    $("btn-play").innerHTML = `<svg><use href="#${p ? "i-stop" : "i-play"}"/></svg><span>${p ? "Parar" : "Iniciar"}</span>`;
     $("btn-play").classList.toggle("primary", !p);
     if (p) requestWakeLock(); else releaseWakeLock();
+    updateView();
+  }
+
+  // ---- themes ------------------------------------------------------------------
+  const ACCENTS = { grafite: "Grafite", rubi: "Rubi", ametista: "Ametista", safira: "Safira", esmeralda: "Esmeralda" };
+  const darkQuery = matchMedia("(prefers-color-scheme: light)");
+  function applyTheme() {
+    const theme = prefs.appearance === "auto" ? (darkQuery.matches ? "light" : "dark") : prefs.appearance;
+    const root = document.documentElement;
+    root.dataset.theme = theme; root.dataset.accent = prefs.accent;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.content = getComputedStyle(root).getPropertyValue("--bg").trim() || "#0b0b0f";
+    for (const b of document.querySelectorAll("#seg-appearance button")) b.classList.toggle("on", b.dataset.v === prefs.appearance);
+    for (const b of document.querySelectorAll("[data-accent-pick]")) b.classList.toggle("on", b.dataset.accentPick === prefs.accent);
+  }
+  function setTheme(appearance, accent) {
+    if (appearance) { prefs.appearance = appearance; store.set("appearance", appearance); }
+    if (accent) { prefs.accent = accent; store.set("accent", accent); }
+    applyTheme();
+  }
+  // Swatches show each colour as it looks in the current mode.
+  const SWATCH = {
+    grafite: ["#8e8e96", "#2c2c33"], rubi: ["#ff5c7a", "#c3123f"], ametista: ["#b794ff", "#6d28d9"],
+    safira: ["#5aa9ff", "#1d4ed8"], esmeralda: ["#3ee0a8", "#047857"],
+  };
+  function buildThemePickers() {
+    const sw = $("swatches"), dots = $("idle-themes");
+    for (const [k, name] of Object.entries(ACCENTS)) {
+      const [a, b] = SWATCH[k], bg = `linear-gradient(135deg, ${a}, ${b})`;
+      const el = document.createElement("button");
+      el.className = "swatch"; el.dataset.accentPick = k; el.title = name;
+      el.innerHTML = `<i style="background:${bg}"></i>${name}`;
+      el.addEventListener("click", () => setTheme(null, k));
+      sw.appendChild(el);
+      const d = document.createElement("button");
+      d.dataset.accentPick = k; d.title = name; d.setAttribute("aria-label", name); d.style.background = bg;
+      d.addEventListener("click", () => setTheme(null, k));
+      dots.appendChild(d);
+    }
+    const mode = document.createElement("button");
+    mode.className = "mode"; mode.title = "Claro / escuro"; mode.textContent = "◐";
+    mode.addEventListener("click", () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"));
+    dots.appendChild(mode);
+    for (const b of document.querySelectorAll("#seg-appearance button")) b.addEventListener("click", () => setTheme(b.dataset.v));
+    darkQuery.addEventListener && darkQuery.addEventListener("change", () => { if (prefs.appearance === "auto") applyTheme(); });
+    $("in-keep").checked = prefs.keep;
+    $("in-keep").addEventListener("change", () => { prefs.keep = $("in-keep").checked; store.set("keep", prefs.keep); updateView(); });
+    applyTheme();
   }
 
   function fillModes(modes) {
@@ -132,7 +200,7 @@
       if (launcher) store.set("lastHost", host);
       renderDevices();
       if (wantPlay) start();
-      else overlay("Conectado", "Toque em ▶ Iniciar para ver a tela.");
+      else overlay("Conectado", "Toque em Iniciar para ver a tela do console.");
     };
     sock.onmessage = (ev) => {
       if (typeof ev.data === "string") onJson(JSON.parse(ev.data));
@@ -153,8 +221,8 @@
   }
   function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
 
-  function start() { wantPlay = true; send({ t: "start" }); setPlaying(true); overlay(lastDrawn < 0 ? "Aguardando imagem…" : null); }
-  function stop() { wantPlay = false; send({ t: "stop" }); setPlaying(false); overlay("Transmissão pausada", "Toque em ▶ Iniciar para continuar."); }
+  function start() { wantPlay = true; send({ t: "start" }); setPlaying(true); overlay(hasFrame ? null : "Aguardando imagem…", hasFrame ? "" : "O console está preparando a captura."); }
+  function stop() { wantPlay = false; send({ t: "stop" }); setPlaying(false); overlay("Transmissão pausada", "Toque em Iniciar para continuar."); }
 
   function onJson(m) {
     if (m.t === "hello") {
@@ -218,7 +286,8 @@
     ctx.imageSmoothingEnabled = !prefs.pixel;
     ctx.drawImage(img, 0, 0, w, h);
     drawn++;
-    if (!$("overlay").classList.contains("hidden") && playing) overlay(null);
+    if (!hasFrame) hasFrame = true;
+    if (playing && (msg || document.body.classList.contains("idle"))) overlay(null);
   }
 
   // ---- metrics ----------------------------------------------------------------------
@@ -312,6 +381,12 @@
   $("mini-settings").addEventListener("click", () => $("panel").classList.toggle("hidden"));
   $("mini-exit").addEventListener("click", () => { if (isFullscreen()) toggleFullscreen(); else setImmersive(false); });
   $("btn-settings").addEventListener("click", () => $("panel").classList.toggle("hidden"));
+  $("idle-settings").addEventListener("click", () => $("panel").classList.toggle("hidden"));
+  $("idle-main").addEventListener("click", () => {
+    if (!(ws && ws.readyState === 1)) { if (launcher) { $("panel").classList.remove("hidden"); scan(); } else connect(); }
+    else if (playing) stop();
+    else { start(); if (prefs.autofs && !isFullscreen()) toggleFullscreen(); }
+  });
   $("btn-close").addEventListener("click", () => $("panel").classList.add("hidden"));
   $("btn-full").addEventListener("click", toggleFullscreen);
   // Immersive = only the game on screen (+ a control strip that fades in on
@@ -572,6 +647,7 @@
 
   // ---- boot ------------------------------------------------------------------------------------
   async function boot() {
+    buildThemePickers();
     fillModes([]);
     if (standalone) setImmersive(true);
     if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});

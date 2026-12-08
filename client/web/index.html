@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-theme="dark" data-accent="ametista">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
@@ -7,16 +7,51 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="ScreenBridge">
-<meta name="theme-color" content="#0d0f14">
+<meta name="theme-color" content="#0b0a12">
 <title>ScreenBridge</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='6' width='26' height='20' rx='4' fill='%2338bdf8'/%3E%3Crect x='7' y='10' width='18' height='12' rx='1' fill='%230d0f14'/%3E%3C/svg%3E">
+<script>/* apply the saved theme before first paint (no flash) */
+try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v === null ? d : JSON.parse(v); };
+  let a = g("appearance", "dark"); if (a === "auto") a = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+  document.documentElement.dataset.theme = a; document.documentElement.dataset.accent = g("accent", "ametista"); } catch (e) {}
+</script>
+<link rel="icon" href="logo.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
-<header id="bar">
-  <div class="brand"><span class="logo"></span><span class="title">ScreenBridge</span></div>
+<body class="idle">
+<!-- shared graphics: logo (follows the theme colours) and icons -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="lg-fill" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" style="stop-color:var(--logo-a)"/><stop offset="1" style="stop-color:var(--logo-b)"/>
+    </linearGradient>
+    <linearGradient id="lg-shine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity=".38"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <symbol id="sb-logo" viewBox="0 0 64 64">
+    <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#lg-fill)"/>
+    <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#lg-shine)"/>
+    <rect x="2.6" y="2.6" width="58.8" height="58.8" rx="15.4" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.2"/>
+    <rect x="11" y="35" width="18" height="14" rx="3.6" fill="none" stroke="#fff" stroke-width="3"/>
+    <rect x="30.5" y="14.5" width="23.5" height="18" rx="4.2" fill="#fff"/>
+    <circle cx="18.5" cy="29.2" r="1.35" fill="#fff" fill-opacity=".7"/>
+    <circle cx="20.6" cy="23.6" r="1.75" fill="#fff" fill-opacity=".85"/>
+    <circle cx="25.2" cy="19.6" r="2.15" fill="#fff"/>
+  </symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.6v12.8c0 .8.9 1.3 1.6.9l10-6.4c.6-.4.6-1.4 0-1.8l-10-6.4C8.9 4.3 8 4.8 8 5.6z" fill="currentColor"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="5.5" width="4" height="13" rx="1.4" fill="currentColor"/><rect x="13.5" y="5.5" width="4" height="13" rx="1.4" fill="currentColor"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M10.3 3.6h3.4l.5 2.3 1.6.9 2.2-.8 1.7 2.9-1.7 1.6v1.9l1.7 1.6-1.7 2.9-2.2-.8-1.6.9-.5 2.3h-3.4l-.5-2.3-1.6-.9-2.2.8-1.7-2.9 1.7-1.6v-1.9L4.3 8.9 6 6l2.2.8 1.6-.9z"/><circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4.5 9V5.8c0-.7.6-1.3 1.3-1.3H9M15 4.5h3.2c.7 0 1.3.6 1.3 1.3V9M19.5 15v3.2c0 .7-.6 1.3-1.3 1.3H15M9 19.5H5.8c-.7 0-1.3-.6-1.3-1.3V15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M15.5 15.5l4 4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+</svg>
+
+<div class="wallpaper" aria-hidden="true"><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i></div>
+
+<header id="bar" class="glass">
+  <div class="brand"><svg class="logo"><use href="#sb-logo"/></svg><span class="title">ScreenBridge</span></div>
   <div id="status" class="pill" data-state="idle"><span class="dot"></span><span id="status-text">Desconectado</span></div>
   <div id="device-name" class="muted"></div>
   <div class="spacer"></div>
@@ -25,96 +60,131 @@
     <span class="chip" title="Latência estimada captura → tela (sem o atraso do monitor)"><b id="chip-lat">–</b> ms</span>
   </div>
   <select id="mode-quick" title="Modo de interação" aria-label="Modo de interação"></select>
-  <button id="btn-play" class="btn primary" title="Iniciar/parar transmissão">▶ Iniciar</button>
-  <button id="btn-settings" class="btn icon" title="Configurações (S)" aria-label="Configurações">⚙</button>
-  <button id="btn-full" class="btn icon" title="Tela cheia (F)" aria-label="Tela cheia">⛶</button>
+  <button id="btn-play" class="btn primary" title="Iniciar/parar transmissão"><svg><use href="#i-play"/></svg><span>Iniciar</span></button>
+  <button id="btn-settings" class="btn icon" title="Configurações (S)" aria-label="Configurações"><svg><use href="#i-gear"/></svg></button>
+  <button id="btn-full" class="btn icon" title="Tela cheia (F)" aria-label="Tela cheia"><svg><use href="#i-expand"/></svg></button>
 </header>
 
 <main id="stage">
   <canvas id="screen" width="640" height="480"></canvas>
-  <div id="overlay" class="overlay"><div class="overlay-box">
-    <div id="overlay-title">Procurando o console…</div>
+  <div id="overlay" class="overlay hidden"><div class="overlay-box glass">
+    <div id="overlay-title"></div>
     <div id="overlay-sub" class="muted"></div>
   </div></div>
   <div id="hud" class="hud hidden"></div>
-  <div id="mini" class="mini" aria-label="Controles em tela cheia">
-    <button id="mini-play" class="btn icon" title="Iniciar/parar">■</button>
-    <button id="mini-settings" class="btn icon" title="Configurações">⚙</button>
-    <button id="mini-exit" class="btn icon" title="Sair da tela cheia">✕</button>
+  <div id="mini" class="mini glass" aria-label="Controles em tela cheia">
+    <button id="mini-play" class="btn icon ghost" title="Iniciar/parar"><svg><use href="#i-stop"/></svg></button>
+    <button id="mini-settings" class="btn icon ghost" title="Configurações"><svg><use href="#i-gear"/></svg></button>
+    <button id="mini-exit" class="btn icon ghost" title="Sair da tela cheia"><svg><use href="#i-close"/></svg></button>
   </div>
+
+  <!-- shown when no image is on screen: big logo over the themed wallpaper -->
+  <section id="idle" aria-live="polite">
+    <svg class="hero-logo"><use href="#sb-logo"/></svg>
+    <h1>ScreenBridge</h1>
+    <p id="idle-title">Procurando o console…</p>
+    <p id="idle-sub" class="muted"></p>
+    <div class="idle-dock glass">
+      <button id="idle-main" class="btn primary"><svg><use href="#i-play"/></svg><span>Iniciar</span></button>
+      <button id="idle-settings" class="btn icon ghost" title="Configurações" aria-label="Configurações"><svg><use href="#i-gear"/></svg></button>
+    </div>
+    <div class="idle-themes" id="idle-themes" aria-label="Tema"></div>
+  </section>
 </main>
 
-<aside id="panel" class="panel hidden" aria-label="Configurações">
-  <div class="panel-head"><h2>Configurações</h2><button id="btn-close" class="btn icon" aria-label="Fechar">✕</button></div>
+<aside id="panel" class="panel glass hidden" aria-label="Configurações">
+  <div class="panel-head"><h2>Configurações</h2><button id="btn-close" class="btn icon ghost" aria-label="Fechar"><svg><use href="#i-close"/></svg></button></div>
 
   <section id="sec-devices">
     <h3>Console</h3>
-    <div id="device-list" class="device-list"></div>
-    <div class="row">
-      <input id="host-input" type="text" placeholder="IP do R36S, ex.: 192.168.1.50:8090" autocomplete="off" autocapitalize="off" spellcheck="false">
-      <button id="btn-connect" class="btn">Conectar</button>
+    <div class="group">
+      <div id="device-list" class="device-list"></div>
+      <div class="row">
+        <input id="host-input" type="text" placeholder="IP do console, ex.: 192.168.1.50" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button id="btn-connect" class="btn">Conectar</button>
+      </div>
+      <div class="row">
+        <button id="btn-scan" class="btn"><svg><use href="#i-search"/></svg><span>Procurar na rede</span></button>
+        <span id="scan-status" class="muted small"></span>
+      </div>
+      <p class="hint" id="ipad-hint"></p>
     </div>
-    <div class="row">
-      <button id="btn-scan" class="btn">Procurar na rede</button>
-      <span id="scan-status" class="muted"></span>
+  </section>
+
+  <section>
+    <h3>Aparência</h3>
+    <div class="group">
+      <div class="segmented" id="seg-appearance" role="radiogroup" aria-label="Modo">
+        <button data-v="dark">Escuro</button><button data-v="light">Claro</button><button data-v="auto">Automático</button>
+      </div>
+      <div class="swatches" id="swatches" role="radiogroup" aria-label="Cor"></div>
+      <label class="check"><span>Manter a última imagem quando parar ou desconectar</span><input id="in-keep" type="checkbox" class="switch"></label>
+      <p class="hint">Desligado: mostra o papel de parede com o logo.</p>
     </div>
-    <p class="hint" id="ipad-hint"></p>
   </section>
 
   <section>
     <h3>Imagem</h3>
-    <label class="field">Qualidade <output id="out-quality">70</output>
-      <input id="in-quality" type="range" min="20" max="95" step="5" value="70"></label>
-    <label class="field">FPS máximo
-      <select id="in-fps"><option>15</option><option>20</option><option>25</option><option selected>30</option><option>45</option><option>60</option></select></label>
-    <label class="field">Resolução enviada
-      <select id="in-scale"><option value="1">Nativa (640×480)</option><option value="0.75">75%</option><option value="0.5">50% (mais leve)</option></select></label>
-    <label class="field">Prioridade
-      <select id="in-inflight"><option value="1">Latência mínima</option><option value="2" selected>Equilíbrio (Wi-Fi)</option><option value="3">Fluidez</option></select></label>
-    <label class="field">Preenchimento da tela
-      <select id="in-fit"><option value="contain">Ajustar (mantém proporção)</option><option value="stretch">Esticar (preenche tudo)</option><option value="cover">Zoom (preenche, corta bordas)</option><option value="integer">Pixel perfeito (escala inteira)</option></select></label>
-    <label class="check"><input id="in-autofs" type="checkbox"> Entrar em tela cheia ao iniciar</label>
-    <label class="field">Rotação da visualização
-      <select id="in-rotation"><option value="auto">Automática</option><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label>
-    <label class="check"><input id="in-pixel" type="checkbox"> Pixels nítidos (sem suavização)</label>
+    <div class="group">
+      <label class="field"><span>Preenchimento da tela</span>
+        <select id="in-fit"><option value="contain">Ajustar (mantém proporção)</option><option value="stretch">Esticar (preenche tudo)</option><option value="cover">Zoom (preenche, corta bordas)</option><option value="integer">Pixel perfeito (escala inteira)</option></select></label>
+      <label class="check"><span>Entrar em tela cheia ao iniciar</span><input id="in-autofs" type="checkbox" class="switch"></label>
+      <label class="field"><span>Qualidade <output id="out-quality">70</output></span>
+        <input id="in-quality" type="range" min="20" max="95" step="5" value="70"></label>
+      <label class="field"><span>FPS máximo</span>
+        <select id="in-fps"><option>15</option><option>20</option><option>25</option><option selected>30</option><option>45</option><option>60</option></select></label>
+      <label class="field"><span>Resolução enviada</span>
+        <select id="in-scale"><option value="1">Nativa (640×480)</option><option value="0.75">75%</option><option value="0.5">50% (mais leve)</option></select></label>
+      <label class="field"><span>Prioridade</span>
+        <select id="in-inflight"><option value="1">Latência mínima</option><option value="2" selected>Equilíbrio (Wi-Fi)</option><option value="3">Fluidez</option></select></label>
+      <label class="field"><span>Rotação da visualização</span>
+        <select id="in-rotation"><option value="auto">Automática</option><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label>
+      <label class="check"><span>Pixels nítidos (sem suavização)</span><input id="in-pixel" type="checkbox" class="switch"></label>
+    </div>
   </section>
 
   <section>
-    <h3>Interação</h3>
-    <label class="field">Modo
-      <select id="in-mode"></select></label>
-    <p class="hint" id="mode-hint"></p>
-    <label class="field">Sensibilidade (mouse relativo / stylus) <output id="out-sens">1.0</output>
-      <input id="in-sens" type="range" min="0.2" max="4" step="0.1" value="1"></label>
-    <label class="check"><input id="in-input" type="checkbox" checked> Enviar toques/cliques ao console</label>
+    <h3>Controle</h3>
+    <div class="group">
+      <label class="field"><span>Modo</span>
+        <select id="in-mode"></select></label>
+      <p class="hint" id="mode-hint"></p>
+      <label class="field"><span>Sensibilidade (mouse relativo / stylus) <output id="out-sens">1.0</output></span>
+        <input id="in-sens" type="range" min="0.2" max="4" step="0.1" value="1"></label>
+      <label class="check"><span>Enviar toques e cliques ao console</span><input id="in-input" type="checkbox" class="switch" checked></label>
+    </div>
   </section>
 
-  <section id="sec-console">
-    <h3>Console</h3>
-    <label class="field">Perfil de transmissão
-      <select id="cfg-preset"></select></label>
-    <label class="field">Stylus do DS pelo analógico
-      <select id="cfg-stylus"></select></label>
-    <p class="hint">Ligue o stylus antes de abrir o jogo. No R36S o DraStic usa o analógico direito + R3.</p>
-    <label class="check"><input id="cfg-autostart" type="checkbox"> Iniciar o ScreenBridge junto com o console</label>
-    <div class="row">
-      <button id="cfg-restart" class="btn">Reiniciar servidor</button>
-      <button id="cfg-advanced" class="btn">Configuração avançada</button>
+  <section id="sec-console" class="hidden">
+    <h3>No console</h3>
+    <div class="group">
+      <label class="field"><span>Perfil de transmissão</span>
+        <select id="cfg-preset"></select></label>
+      <label class="field"><span>Stylus do DS pelo analógico</span>
+        <select id="cfg-stylus"></select></label>
+      <p class="hint">Ligue a stylus antes de abrir o jogo. No R36S o DraStic usa o analógico direito + R3.</p>
+      <label class="check"><span>Iniciar o ScreenBridge junto com o console</span><input id="cfg-autostart" type="checkbox" class="switch"></label>
+      <div class="row">
+        <button id="cfg-restart" class="btn">Reiniciar servidor</button>
+        <button id="cfg-advanced" class="btn">Configuração avançada</button>
+      </div>
+      <div id="cfg-raw-box" class="hidden">
+        <p class="hint" id="cfg-path"></p>
+        <textarea id="cfg-raw" spellcheck="false" rows="16"></textarea>
+        <div class="row"><button id="cfg-save" class="btn primary">Salvar e reiniciar</button><span id="cfg-raw-status" class="muted small"></span></div>
+      </div>
+      <p class="hint" id="cfg-status"></p>
     </div>
-    <div id="cfg-raw-box" class="hidden">
-      <p class="hint" id="cfg-path"></p>
-      <textarea id="cfg-raw" spellcheck="false" rows="16"></textarea>
-      <div class="row"><button id="cfg-save" class="btn primary">Salvar e reiniciar</button><span id="cfg-raw-status" class="muted"></span></div>
-    </div>
-    <p class="hint" id="cfg-status"></p>
   </section>
 
   <section>
     <h3>Desempenho</h3>
-    <label class="check"><input id="in-hud" type="checkbox"> Mostrar métricas sobre a imagem</label>
-    <table id="stats-table" class="stats"></table>
+    <div class="group">
+      <label class="check"><span>Mostrar métricas sobre a imagem</span><input id="in-hud" type="checkbox" class="switch"></label>
+      <table id="stats-table" class="stats"></table>
+    </div>
   </section>
-  <p class="muted small" id="version"></p>
+  <p class="muted small center" id="version"></p>
 </aside>
 
 <script src="app.js"></script>
