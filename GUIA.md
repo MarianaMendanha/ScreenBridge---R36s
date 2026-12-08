@@ -1,3 +1,5 @@
+<p align="center"><img src="client/web/logo.svg" width="110" alt="Logo do ScreenBridge"></p>
+
 # Guia do ScreenBridge
 
 Veja e controle a tela do seu console portátil (R36S e parecidos) no **PC** ou no **iPad**, pela rede Wi‑Fi de casa.
@@ -45,7 +47,7 @@ Este guia tem duas partes:
 
 ![Menu do ScreenBridge no console](docs/img/console-menu.png)
 
-À direita aparecem o **QR code** e o **endereço** (por exemplo `192.168.1.50:8090`). Você vai usar um dos dois no PC ou no iPad.
+À direita ficam o **QR code** e o **endereço** (por exemplo `192.168.1.50:8090`). Você vai usar um dos dois no PC ou no iPad.
 
 | Botão | O que faz |
 |---|---|
@@ -62,6 +64,10 @@ Saia do menu (**SELECT** ou **Sair**) e abra o seu jogo normalmente. A transmiss
 
 **Jeito mais fácil (qualquer PC):** abra o Chrome, o Edge ou o Firefox e digite o endereço que aparece no console, por exemplo `http://192.168.1.50:8090`.
 
+Primeiro aparece a tela inicial com o logo. O botão **Iniciar** mostra a tela do console (por padrão já começa sozinho):
+
+![Tela inicial com o logo](docs/img/pc-inicio.png)
+
 ![ScreenBridge no navegador do PC](docs/img/pc-browser.png)
 
 **Com o app do PC (Windows):** dê dois cliques em **`ScreenBridge.exe`**. Ele **encontra o console sozinho** na rede e abre a tela numa janela própria.
@@ -74,7 +80,7 @@ Sem o `.exe`? O pacote `ScreenBridge-0.2.0-pc.zip` faz a mesma coisa. Extraia e 
 
 #### Tela cheia no PC
 
-Clique no botão **⛶** (ou aperte **F**). A imagem ocupa o monitor inteiro e a barra some. Mexa o mouse para ver os botões no canto (▶ pausar, ⚙ configurações, ✕ sair da tela cheia). **Esc** também sai.
+Clique no botão de **tela cheia** (os quatro cantinhos, no fim da barra) ou aperte **F**. A imagem ocupa o monitor inteiro e a barra some. Mexa o mouse para ver os botões no canto (pausar, configurações, sair da tela cheia). **Esc** também sai.
 
 ![Tela cheia no PC](docs/img/pc-tela-cheia.png)
 
@@ -85,6 +91,8 @@ Clique no botão **⛶** (ou aperte **F**). A imagem ocupa o monitor inteiro e a
    ![QR code no console](docs/img/console-qr.png)
 
 2. Abra a **Câmera** do iPad, aponte para o QR e toque no link que aparecer. Abre no Safari.
+   ![Tela inicial no iPad](docs/img/ipad-inicio.png)
+
 3. **Para ficar como um app, em tela cheia:** no Safari, toque em **Compartilhar** (quadrado com seta) → **Adicionar à Tela de Início** → **Adicionar**. Daí em diante, abra pelo ícone **ScreenBridge**: abre direto em tela cheia, sem a barra do Safari.
 
 ![ScreenBridge no iPad em tela cheia](docs/img/ipad.png)
@@ -133,6 +141,20 @@ Os controles do console continuam funcionando normalmente. O PC e o iPad são um
 
 No menu do console, **Iniciar com o console → Sim** faz o ScreenBridge ligar sozinho sempre que o console ligar. Aí não precisa abrir o Ports antes de jogar.
 
+### Passo 7 — Temas e cores
+
+São 10 temas: **Escuro** ou **Claro**, cada um em **Grafite**, **Rubi**, **Ametista**, **Safira** ou **Esmeralda**.
+
+![Os 10 temas](docs/img/temas.png)
+
+- **No console:** menu → **Tema** (Esquerda/Direita troca). O PC e o iPad passam a usar o mesmo tema.
+- **No PC ou iPad:** ⚙ → **Aparência**. Escolha Escuro, Claro ou Automático (segue o sistema) e a cor. As bolinhas embaixo do logo, na tela inicial, também trocam a cor. A escolha fica só naquele aparelho. Para voltar a seguir o console, toque em **Usar o tema escolhido no console**.
+
+![Aparência no PC](docs/img/pc-settings-aparencia.png)
+![Tema no menu do console](docs/img/console-menu-tema.png)
+
+**Quando a transmissão para** (botão pausar, ou o console desligou), a tela volta para o papel de parede com o logo. Prefere continuar vendo a última imagem? Ligue **Manter a última imagem quando parar ou desconectar** em **Aparência**.
+
 ---
 
 ## Parte 2 — Para quem quer mexer
@@ -144,6 +166,7 @@ No ⚙ **Configurações → Console** dá para mudar tudo **sem tocar no consol
 - **Perfil de transmissão**: *Equilibrado* (recomendado), *Latência mínima*, *Economia* (jogos pesados, poupa bateria) e *Qualidade máxima*.
 - **Stylus do DS**: desligado, analógico direito + R3 ou esquerdo + L3.
 - **Iniciar o ScreenBridge junto com o console**.
+- **Tema do console**: muda o tema do menu do console (e o padrão dos outros aparelhos).
 - **Configuração avançada**: editor do arquivo de configuração completo. **Salvar e reiniciar** valida o arquivo, guarda uma cópia (`screenbridge.conf.bak`) e reinicia o servidor em ~2 s.
 
 ![Seção Console nas configurações](docs/img/pc-settings-console.png)
@@ -173,6 +196,7 @@ O arquivo é comentado (formato INI). As opções mais úteis:
 | `[input] stick_axes` / `stylus_button` | `ABS_RX,ABS_RY` / `BTN_THUMBR` | qual analógico e botão a stylus usa |
 | `[input] stick_gain` | `40` | velocidade da stylus |
 | `[system] nice` | `10` | prioridade menor que a do jogo (não tire FPS do jogo) |
+| `[ui] theme` / `appearance` | `ametista` / `dark` | tema do menu do console e padrão do PC/iPad |
 
 Uma atualização do ScreenBridge **nunca sobrescreve** o seu `screenbridge.conf`. O modelo original fica em `screenbridge.conf.default`.
 
@@ -200,7 +224,8 @@ python3 -m screenbridge.ctl start             # liga / stop desliga / restart
 python3 -m screenbridge.ctl preset latencia   # equilibrado | latencia | economia | qualidade
 python3 -m screenbridge.ctl stylus r3         # off | r3 | l3
 python3 -m screenbridge.ctl autostart on      # liga junto com o console
-python3 -m screenbridge.ctl set stream fps 25 # qualquer chave do arquivo
+python3 -m screenbridge.ctl theme safira light   # grafite|rubi|ametista|safira|esmeralda, dark|light
+python3 -m screenbridge.ctl set stream.fps 25    # qualquer chave do arquivo: seção.chave valor
 python3 -m screenbridge --diagnose            # teste completo de captura, codificação e controle
 ```
 
@@ -220,7 +245,7 @@ Para instalar direto no console (código-fonte):
 ```bash
 bash scripts/install.sh            # pergunta cada passo
 bash scripts/install.sh --yes      # aceita os padrões
-bash scripts/uninstall.sh          # remove tudo (mantém nada fora da pasta de instalação)
+bash scripts/uninstall.sh          # remove o ScreenBridge e as entradas de menu que ele criou
 ```
 
 ### Rodar o app do PC pelo código
@@ -243,9 +268,11 @@ O menu do console também roda no computador para testes: `python3 -m screenbrid
 | O app do PC não acha o console | Permita o app no **firewall** do Windows (rede privada) ou digite o IP em ⚙ → Console. |
 | Imagem travando ou atrasada | Perfil **Latência mínima** (rede boa) ou **Economia** (rede ruim). Deixe o roteador perto. |
 | O jogo ficou mais lento | Perfil **Economia** (20 FPS, meia resolução). A transmissão para sozinha quando ninguém está assistindo. |
-| Tela preta, mas conectado | No console: menu → **Diagnóstico**. Se a captura falhar, anote a mensagem e veja `docs/TROUBLESHOOTING.md`. |
+| Tela preta, mas conectado | No console: menu → **Diagnóstico** (imagem abaixo). Se a captura falhar, anote a mensagem e veja `docs/TROUBLESHOOTING.md`. |
 | A stylus não mexe no DraStic | Ligue **Stylus (DS)** **antes** de abrir o jogo e use o modo **Stylus do DS** no PC/iPad. |
 | Os controles do console pararam | Escolha **Stylus (DS) → Desligado** ou saia e entre no ScreenBridge de novo. Reiniciar o console sempre resolve. |
 | Não aparece em Ports | Reinicie o console ou atualize a lista de jogos. Confira se os dois itens estão dentro de `ports`. |
+
+![Tela de diagnóstico no console](docs/img/console-diag.png)
 
 Mais detalhes técnicos: [README.md](README.md), [docs/](docs/).
