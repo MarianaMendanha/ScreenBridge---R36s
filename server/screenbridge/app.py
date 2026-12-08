@@ -293,8 +293,9 @@ class App:
         return {
             "t": "hello", "server": "ScreenBridge", "version": __version__,
             "name": self.cfg.get("server", "name"), "hostname": socket.gethostname(),
-            "port": self.port, "urls": [f"http://{ip}:{self.port}/" for ip in local_ipv4_addresses(self.conn.prefer())],
-            "connection": {"mode": self.conn.status()["mode"]},
+            "port": self.port, "urls": [f"http://{ip}:{self.port}/"
+                                         for ip in local_ipv4_addresses(self.conn.prefer()) + self.conn.extra_ips()],
+            "connection": {"mode": self.conn.status()["mode"], "extra_ips": self.conn.extra_ips()},
             "display": {"width": w, "height": h, "rotation": rotation},
             "settings": self.settings.as_dict(), "capture": cap, "capture_error": self.pump.error,
             "input": self.input.capabilities(), "clients": len(self.clients),

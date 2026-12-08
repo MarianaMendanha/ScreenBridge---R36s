@@ -40,7 +40,7 @@ class Controller:
         info = self.platform.server_info(self.port)
         cfg = config_mod.load()
         conn = (info or {}).get("connection") or {"mode": cfg.get("network", "mode")}
-        ips = local_ipv4_addresses("usb" if conn["mode"] == "usb" else conn["mode"])
+        ips = local_ipv4_addresses(conn["mode"]) + list(conn.get("extra_ips") or [])
         token = cfg.get("server", "token")
         q = f"?token={token}" if token else ""
         return {
