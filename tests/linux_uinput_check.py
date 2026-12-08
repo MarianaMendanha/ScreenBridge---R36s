@@ -82,6 +82,7 @@ def main():
     print("PASS: uinput touchscreen + mouse events verified through evdev")
     check_merge()
     check_menu_gamepad()
+    check_learn()
     return 0
 
 
@@ -162,6 +163,41 @@ def check_merge():
     m.close()
     phys.close()
     print("PASS: gamepad merge forwards physical input and injects stick + R3")
+
+
+def check_learn():
+    """'Detectar stylus' on real evdev, plain and while the merge grabs the pad (reads the clone)."""
+    from screenbridge.input.learn import LearnSession
+    from screenbridge.input.merge import GamepadMerge
+    axes = {c: (-1800, 1800, 16, 128) for c in (ui.ABS_X, ui.ABS_Y, ui.ABS_RX, ui.ABS_RY)}
+    phys = ui.UInputDevice("Fake Learn Pad", keys=(ui.BTN_SOUTH, ui.BTN_START, ui.BTN_TR2, ui.BTN_THUMBR),
+                           abs_axes=axes)
+    time.sleep(0.3)
+    ensure_nodes()
+
+    def run(label):
+        sess = LearnSession(timeout=5).start()
+        time.sleep(0.3)
+        assert sess.status()["state"] == "stick", sess.status()
+        phys.emit([(ui.EV_ABS, ui.ABS_RX, 1750)]); time.sleep(0.05)
+        phys.emit([(ui.EV_ABS, ui.ABS_RX, 0)]); time.sleep(0.1)
+        assert sess.status()["state"] == "button", (label, sess.status())
+        phys.emit([(ui.EV_KEY, ui.BTN_TR2, 1)]); phys.emit([(ui.EV_KEY, ui.BTN_TR2, 0)])
+        st = sess.wait(2)
+        assert st["state"] == "done", (label, st)
+        assert st["result"]["stick_axes"] == "ABS_RX,ABS_RY" and st["result"]["stylus_button"] == "BTN_TR2", st
+
+    run("plain")
+    m = GamepadMerge("auto", ["auto"], "auto", 40)  # automatic: right stick + R2 from the hardware
+    m.start()
+    time.sleep(0.3)
+    ensure_nodes()
+    assert (m.ax, m.ay, m.button) == (ui.ABS_RX, ui.ABS_RY, ui.BTN_TR2), (m.ax, m.ay, m.button)
+    assert m.info["stylus"] == "Analógico direito + R2", m.info
+    run("merged")
+    m.close()
+    phys.close()
+    print("PASS: Detectar stylus finds right stick + R2 on evdev (also through the merge clone); auto picks R2")
 
 
 if __name__ == "__main__":

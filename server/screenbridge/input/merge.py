@@ -36,14 +36,23 @@ from .uinput import (
 import fcntl
 
 log = logging.getLogger("screenbridge.input.merge")
+
+
+def ui_abs_rx_ry():
+    from .uinput import ABS_RX, ABS_RY
+    return ABS_RX, ABS_RY
 TICK_MS = 10.0
 
 
 class GamepadMerge:
     def __init__(self, device: str = "auto", axes=("ABS_RX", "ABS_RY"), button: str = "BTN_THUMBR", gain: float = 40.0):
         self.device_cfg = device
-        self.ax, self.ay = (code_from_name(a) for a in axes)
-        self.button = code_from_name(button)
+        axes = [a.strip() for a in axes]
+        # "auto": picked from the pad's hardware in start() (see input/learn.py)
+        self.auto_axes = not axes or axes[0].lower() == "auto"
+        self.auto_button = button.strip().lower() == "auto"
+        self.ax, self.ay = (ui_abs_rx_ry() if self.auto_axes else (code_from_name(a) for a in axes))
+        self.button = 0 if self.auto_button else code_from_name(button)
         self.mapper = StickMapper(gain=gain)
         self.lock = threading.Lock()
         self.remote_button: bool | None = None
@@ -60,10 +69,22 @@ class GamepadMerge:
     def _find(self) -> dict:
         devs = [d for d in list_devices() if not d["name"].startswith("ScreenBridge")]
         if self.device_cfg != "auto":
-            for d in devs:
-                if d["path"] == self.device_cfg or d["name"] == self.device_cfg:
-                    return d
-            raise RuntimeError(f"gamepad '{self.device_cfg}' not found")
+            devs = [d for d in devs if d["path"] == self.device_cfg or d["name"] == self.device_cfg]
+            if not devs:
+                raise RuntimeError(f"gamepad '{self.device_cfg}' not found")
+        if self.auto_axes or self.auto_button:
+            from .learn import resolve_auto
+            found = resolve_auto(devs)
+            if not found:
+                raise RuntimeError("no gamepad with an analog stick found")
+            d, pair, button = found
+            if self.auto_axes:
+                self.ax, self.ay = pair
+            if self.auto_button:
+                self.button = button
+            return d
+        if self.device_cfg != "auto":
+            return devs[0]
         for d in devs:
             if is_gamepad(d) and self.ax in d["abs"] and self.ay in d["abs"]:
                 return d
@@ -88,7 +109,9 @@ class GamepadMerge:
             raise
         self.thread = threading.Thread(target=self._run, name="gamepad-merge", daemon=True)
         self.thread.start()
-        log.info("gamepad merge active on %s (%s)", d["path"], d["name"])
+        from .learn import describe, code_name
+        self.info["stylus"] = describe(f"{code_name(self.ax, 'ABS_')},{code_name(self.ay, 'ABS_')}", code_name(self.button, "BTN_"))
+        log.info("gamepad merge active on %s (%s): %s", d["path"], d["name"], self.info["stylus"])
 
     # -- API called from the network thread ----------------------------------
     def stick_motion(self, dx: float, dy: float) -> None:
