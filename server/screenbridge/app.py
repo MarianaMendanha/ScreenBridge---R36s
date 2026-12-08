@@ -97,6 +97,7 @@ class Client:
         self.ws, self.addr = ws, addr
         self.streaming = False
         self.inflight = 0
+        self.link = {"kind": "other", "label": "Rede"}
         self.pending: EncodedFrame | None = None
         self.last_seq = -1
         self.last_send = 0.0
@@ -336,7 +337,7 @@ class App:
             self.broadcast_json({"t": "settings", **self.settings.as_dict()})
         elif t == "hello":
             c.kind = str(msg.get("client", "web"))[:16]
-            c.ws.send_text(json.dumps(self.info()))
+            c.ws.send_text(json.dumps({**self.info(), "link": c.link}))
 
     # -- stats -------------------------------------------------------------------
     async def stats_loop(self):
@@ -466,7 +467,9 @@ class App:
                 if method == "POST":
                     ok, msg = await asyncio.get_running_loop().run_in_executor(
                         None, self.conn.set_mode, str(body.get("mode", "")))
-                    return reply({"ok": ok, "message": msg, **self.conn.status()}, 200 if ok else 400)
+                    st = self.conn.status()
+                    st["status_message"] = st.pop("message")  # "message" answers this request
+                    return reply({"ok": ok, **st, "message": msg}, 200 if ok else 400)
                 return reply({"ok": True, **self.conn.status()})
             if path == "/api/stylus/learn":
                 if method == "POST":
@@ -555,10 +558,11 @@ class App:
             kind = kind_of_ip((writer.get_extra_info("sockname") or ("",))[0])
         except Exception:  # noqa: BLE001 - not Linux
             kind = "other"
+        c.link = {"kind": kind, "label": KIND_LABELS.get(kind, "Rede")}  # how this PC/iPad reaches the console
         self.clients[c.id] = c
         log.info("client %s connected from %s", c.id, c.addr)
         try:
-            ws.send_text(json.dumps({**self.info(), "link": {"kind": kind, "label": KIND_LABELS.get(kind, "Rede")}}))
+            ws.send_text(json.dumps({**self.info(), "link": c.link}))
             while True:
                 m = await ws.recv()
                 if m is None:
