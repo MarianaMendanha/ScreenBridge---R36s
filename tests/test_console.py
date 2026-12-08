@@ -294,6 +294,13 @@ class FakeCtl:
             self.st["ui"] = {**self.st["ui"], **changes["ui"]}
         return True, "ok"
 
+    def connection(self):
+        return getattr(self, "conn", None)
+
+    def set_connection(self, mode):
+        self.calls.append(("connection", mode))
+        return True, "Conexão: " + mode
+
     def set_autostart(self, enabled):
         self.calls.append(("autostart", enabled))
         self.st["autostart"] = enabled
@@ -351,6 +358,45 @@ class TestMenu(unittest.TestCase):
         self.assertEqual(self.app.screen, "main")
         self.assertTrue(self.app.act("down"))
         self.assertFalse(self.app.act("back"), "back on the main screen quits")
+
+    def test_connection_screen(self):
+        self.ctl.conn = {"mode": "wifi", "message": "", "peers": [], "options": [
+            {"id": "wifi", "label": "Wi-Fi", "state": "active", "detail": "Conectado · 192.168.0.10"},
+            {"id": "ethernet", "label": "Cabo de rede", "state": "ready", "detail": "Cabo ligado"},
+            {"id": "usb", "label": "Cabo USB", "state": "unavailable", "detail": "Experimental. sem UDC"}]}
+        self.assertEqual(dict((k, v) for k, _, v in self.app.items())["conn"], "Wi-Fi")
+        self.select("conn")
+        self.app.act("ok")
+        self.assertEqual(self.app.screen, "conn")
+        for _ in range(200):
+            if self.app.conn:
+                break
+            time.sleep(0.01)
+        self.assertEqual(self.app.conn["mode"], "wifi")
+        self.app.act("ok")  # already in use: nothing happens
+        self.app.act("down")
+        self.app.act("down")
+        self.app.act("ok")  # unavailable: explains instead of trying
+        self.assertNotIn(("connection", "usb"), self.ctl.calls)
+        self.assertIn("UDC", self.app.toast[0])
+        self.app.act("up")
+        self.app.act("ok")
+        self.wait()
+        self.assertIn(("connection", "ethernet"), self.ctl.calls)
+        self.app.draw(menu.Canvas(menu.W, menu.H))  # renders without errors
+        self.app.act("back")
+        self.assertEqual(self.app.screen, "main")
+
+    def test_connection_screen_server_off(self):
+        self.select("conn")
+        self.app.act("ok")
+        for _ in range(200):
+            if self.app.conn:
+                break
+            time.sleep(0.01)
+        self.assertEqual(self.app.conn["options"], [])
+        self.assertIn("Ligue a transmissão", self.app.conn["message"])
+        self.app.draw(menu.Canvas(menu.W, menu.H))
 
     def test_detect_stylus_screen(self):
         class FakeSession:
