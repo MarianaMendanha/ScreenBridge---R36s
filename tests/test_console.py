@@ -19,6 +19,7 @@ from screenbridge import ctl as ctl_mod  # noqa: E402
 from screenbridge import platforms  # noqa: E402
 from screenbridge import settings_store as store  # noqa: E402
 from screenbridge.console_ui import __main__ as menu  # noqa: E402
+from screenbridge.console_ui import theme as themes  # noqa: E402
 from screenbridge.console_ui.render import Canvas  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
@@ -92,6 +93,14 @@ class TestSettingsStore(TempProject):
         with self.assertRaises(Exception):
             store.validate_raw("[stream\nfps=")
 
+    def test_ui_theme(self):
+        self.assertEqual(store.current_ui(self.cfg()), {"theme": "ametista", "appearance": "dark"})
+        self.assertFalse(store.apply_changes({"ui": {"theme": "safira", "appearance": "light"}}), "theme needs no restart")
+        self.assertEqual(store.current_ui(self.cfg()), {"theme": "safira", "appearance": "light"})
+        for bad in ({"ui": {"theme": "turquesa"}}, {"ui": {"appearance": "sepia"}}):
+            with self.assertRaises(ValueError):
+                store.apply_changes(bad)
+
     def test_write_raw_keeps_backup(self):
         before = store.read_raw()
         store.write_raw(before.replace("fps = 30", "fps = 25"))
@@ -152,12 +161,39 @@ class TestControllerOffline(TempProject):
         self.assertEqual(store.current_profile(self.cfg()), {"preset": "economia", "stylus": "r3"})
 
 
+class TestThemes(unittest.TestCase):
+    def test_all_palettes_complete_and_readable(self):
+        self.assertEqual(len(themes.ORDER), 10)
+        def lum(c):
+            return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+        for appearance, name in themes.ORDER:
+            p = themes.palette(appearance, name)
+            for k in ("BG", "PANEL", "LINE", "TEXT", "MUTED", "ACCENT", "DARK", "OK", "BAD", "PILL_ON", "TOAST"):
+                self.assertEqual(len(p[k]), 3, (name, k))
+            # text vs background and selected-row text vs accent must differ clearly
+            self.assertGreater(abs(lum(p["TEXT"]) - lum(p["BG"])), 150, (appearance, name))
+            self.assertGreater(abs(lum(p["DARK"]) - lum(p["ACCENT"])), 60, (appearance, name))
+
+    def test_unknown_theme_falls_back(self):
+        self.assertEqual(themes.palette("x", "y"), themes.palette("dark", "ametista"))
+
+    def test_logo_bitmap(self):
+        p = themes.palette("dark", "safira")
+        rows = themes.logo_rows(32, p["LOGO"][0], p["LOGO"][1], p["PANEL"])
+        self.assertEqual(len(rows), 32)
+        self.assertTrue(all(len(r) == 32 * 4 for r in rows))
+        corner = rows[0][:4]
+        self.assertEqual(corner, bytes((p["PANEL"][2], p["PANEL"][1], p["PANEL"][0], 255)), "outside = background")
+        self.assertIn(bytes((255, 255, 255, 255)), rows[10], "white screen glyph present")
+
+
 class FakeCtl:
     def __init__(self):
         self.calls = []
         self.st = {"version": "0.2.0", "running": False, "clients": 0, "urls": ["http://192.168.0.10:8090/"],
                    "profile": {"preset": "equilibrado", "stylus": "off"}, "autostart": False,
-                   "platform": "Arch R", "capture": None, "capture_error": None, "hostname": "r36s"}
+                   "platform": "Arch R", "capture": None, "capture_error": None, "hostname": "r36s",
+                   "ui": {"theme": "ametista", "appearance": "dark"}}
 
     def status(self):
         return dict(self.st)
@@ -173,7 +209,9 @@ class FakeCtl:
         return True, "ok"
 
     def apply(self, preset=None, stylus=None, changes=None):
-        self.calls.append(("apply", preset, stylus))
+        self.calls.append(("apply", preset, stylus) if not changes else ("apply", changes))
+        if changes and "ui" in changes:  # like the real one: status() reflects the saved file
+            self.st["ui"] = {**self.st["ui"], **changes["ui"]}
         return True, "ok"
 
     def set_autostart(self, enabled):
@@ -233,6 +271,18 @@ class TestMenu(unittest.TestCase):
         self.assertEqual(self.app.screen, "main")
         self.assertTrue(self.app.act("down"))
         self.assertFalse(self.app.act("back"), "back on the main screen quits")
+
+    def test_theme_cycle(self):
+        self.select("theme")
+        self.app.act("right")
+        self.wait()
+        self.assertEqual(self.ctl.calls[-1], ("apply", {"ui": {"theme": "safira", "appearance": "dark"}}))
+        self.assertEqual(menu.ACCENT, themes.palette("dark", "safira")["ACCENT"], "palette switched at once")
+        for _ in range(9):
+            self.app.act("right")
+            self.wait()
+        self.assertEqual(self.app.st["ui"], {"theme": "ametista", "appearance": "dark"}, "10 steps = full cycle")
+        self.assertIn("Ametista", self.app.theme_label())
 
     def test_navigation_wraps(self):
         n = len(self.app.items())
