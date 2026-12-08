@@ -4,7 +4,8 @@ CLI (advanced users, via SSH):
   python3 -m screenbridge.ctl status
   python3 -m screenbridge.ctl start | stop | restart
   python3 -m screenbridge.ctl preset equilibrado|latencia|economia|qualidade
-  python3 -m screenbridge.ctl stylus off|r3|l3
+  python3 -m screenbridge.ctl stylus off|auto|r2|r3|l3
+  python3 -m screenbridge.ctl stylus detect           (move the stylus stick, then press its button)
   python3 -m screenbridge.ctl autostart on|off
   python3 -m screenbridge.ctl theme grafite|rubi|ametista|safira|esmeralda [dark|light]
   python3 -m screenbridge.ctl set stream.fps 25        (any key of screenbridge.conf)
@@ -98,6 +99,25 @@ class Controller:
         return self.platform.set_autostart(enabled)
 
 
+def detect_cli(c: "Controller"):
+    from .input.learn import LearnSession
+    sess = LearnSession(timeout=30.0).start()
+    last = None
+    while True:
+        st = sess.status()
+        if st["state"] != last:
+            last = st["state"]
+            if st["message"] and st["state"] in ("stick", "button"):
+                print(st["message"], flush=True)
+        if st["state"] not in ("stick", "button"):
+            break
+        time.sleep(0.1)
+    if st["state"] != "done":
+        return False, st["message"]
+    print("Detectado:", st["result"]["label"])
+    return c.apply(changes=settings_store.learned_changes(st["result"]))
+
+
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     c = Controller()
@@ -116,6 +136,8 @@ def main(argv=None) -> int:
             ok, msg = getattr(c, cmd)()
         elif cmd == "preset" and args:
             ok, msg = c.apply(preset=args[0])
+        elif cmd == "stylus" and args and args[0] in ("detect", "detectar"):
+            ok, msg = detect_cli(c)
         elif cmd == "stylus" and args:
             ok, msg = c.apply(stylus=args[0])
         elif cmd == "theme" and args:

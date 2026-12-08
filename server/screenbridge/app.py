@@ -232,6 +232,7 @@ class App:
         self.priority = {}
         self.stop_event: asyncio.Event | None = None
         self.restart_requested = False
+        self.learn = None  # running "Detectar stylus" session (input/learn.py)
 
     # -- frame distribution ----------------------------------------------------
     def publish(self, ef: EncodedFrame):
@@ -456,6 +457,15 @@ class App:
             if path == "/api/autostart" and method == "POST":
                 ok, msg = platforms.detect().set_autostart(bool(body.get("enabled")))
                 return reply({"ok": ok, "message": msg}, 200 if ok else 500)
+            if path == "/api/stylus/learn":
+                if method == "POST":
+                    if self.learn:
+                        self.learn.cancel()
+                    if not body.get("cancel"):
+                        self.learn = self.start_learn()
+                if not self.learn:
+                    return reply({"ok": True, "state": "idle"})
+                return reply({"ok": True, **self.learn.status()})
             if path == "/api/restart" and method == "POST":
                 self.schedule_restart()
                 return reply({"ok": True, "restart": True})
@@ -476,6 +486,22 @@ class App:
             "themes": settings_store.THEMES, "appearances": settings_store.APPEARANCES,
             "platform": plat.describe(), "autostart": plat.autostart_enabled(),
         }
+
+    def start_learn(self):
+        """Watch the console's pad for the stylus stick + button; save and restart when found."""
+        from .input.learn import LearnSession
+        sess = None
+
+        def done(st):
+            if st["state"] != "done":
+                return
+            settings_store.apply_changes(settings_store.learned_changes(st["result"]))
+            sess.extra["applied"] = True
+            log.info("stylus detected: %s", st["result"]["label"])
+            if self.loop:  # let the page show the result before the restart
+                self.loop.call_soon_threadsafe(lambda: self.loop.call_later(1.5, self.schedule_restart))
+        sess = LearnSession(timeout=30.0, on_done=done)
+        return sess.start()
 
     def schedule_restart(self):
         """Restart so input/capture changes take effect (re-exec, same PID)."""

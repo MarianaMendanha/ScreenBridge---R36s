@@ -29,7 +29,11 @@ PRESETS = {
 # How the remote moves the emulator's stylus cursor.
 STYLUS = {
     "off": {"label": "Desligado (só toque/mouse virtuais)", "input": {"gamepad_merge": "false"}},
-    "r3": {"label": "Analógico direito + R3 (DraStic no Arch-R e na maioria dos R36S)",
+    "auto": {"label": "Automático (pelo controle: analógico direito + R2/R3)",
+             "input": {"gamepad_merge": "true", "stick_axes": "auto", "stylus_button": "auto"}},
+    "r2": {"label": "Analógico direito + R2",
+           "input": {"gamepad_merge": "true", "stick_axes": "ABS_RX,ABS_RY", "stylus_button": "BTN_TR2"}},
+    "r3": {"label": "Analógico direito + R3",
            "input": {"gamepad_merge": "true", "stick_axes": "ABS_RX,ABS_RY", "stylus_button": "BTN_THUMBR"}},
     "l3": {"label": "Analógico esquerdo + L3",
            "input": {"gamepad_merge": "true", "stick_axes": "ABS_X,ABS_Y", "stylus_button": "BTN_THUMBL"}},
@@ -160,4 +164,21 @@ def current_profile(cfg) -> dict:
         for name, p in STYLUS.items():
             if name != "off" and all(cfg.get("input", k) == v for k, v in p["input"].items()):
                 stylus = name
-    return {"preset": preset, "stylus": stylus}
+    return {"preset": preset, "stylus": stylus, "stylus_label": stylus_label(cfg)}
+
+
+def stylus_label(cfg) -> str:
+    """What the remote stylus is set to, in words ('Analógico direito + R2')."""
+    if not cfg.getbool("input", "gamepad_merge"):
+        return STYLUS["off"]["label"]
+    axes, button = cfg.get("input", "stick_axes"), cfg.get("input", "stylus_button")
+    if axes.strip().lower() == "auto" or button.strip().lower() == "auto":
+        return STYLUS["auto"]["label"]
+    from .input.learn import describe
+    return describe(axes, button)
+
+
+def learned_changes(result: dict) -> dict:
+    """Config changes for a stylus mapping found by 'Detectar'."""
+    return {"input": {"gamepad_merge": "true", "stick_axes": result["stick_axes"],
+                      "stylus_button": result["stylus_button"]}}
