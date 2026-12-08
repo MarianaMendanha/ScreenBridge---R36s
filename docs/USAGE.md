@@ -1,84 +1,136 @@
 # Uso
 
-## Ligar e desligar
+> Versão ilustrada, passo a passo: [GUIA.md](../GUIA.md).
 
-- Pelo console: **Ports › ScreenBridge** (alterna liga/desliga).
-- Por SSH: `sh /storage/screenbridge/scripts/start.sh` · `stop.sh` · `start.sh -f` (primeiro plano, com log).
-- Como serviço (se instalado com `--service`): `systemctl start|stop|status screenbridge`.
+## No console
 
-Ligado e sem ninguém assistindo, o servidor fica dormindo (sem captura).
+### Menu (Ports › ScreenBridge)
 
-## Interface (PC e iPad)
+| Item | Ação |
+|---|---|
+| Transmissão | liga/desliga o servidor |
+| Qualidade | perfil: Equilibrado, Latência mínima, Economia, Qualidade máx. (←/→) |
+| Stylus (DS) | Desligado, Analógico direito + R3, Analógico esquerdo + L3 (←/→) |
+| Iniciar com o console | autostart (systemd) |
+| Tema | 10 temas: Grafite, Rubi, Ametista, Safira, Esmeralda × Escuro/Claro (←/→) |
+| QR code e endereço | QR em tela cheia para o iPad |
+| Diagnóstico | encoder, uinput, servidor/captura, sistema, endereço |
+| Sair | fecha o menu; **a transmissão continua** |
 
-Barra superior: estado da conexão, nome do console e backend de captura, **FPS exibido**, **latência estimada**, seletor rápido do modo de interação, ▶/■, ⚙ e tela cheia.
+Controles: D‑pad ou analógico esquerdo, **A**/**B** ou Enter = selecionar, **SELECT**/Esc = sair. Toda mudança é gravada no `screenbridge.conf`. Perfil e tema valem na hora. Stylus e outras opções de entrada reiniciam o servidor (≈2 s).
 
-Atalhos no PC: **F** tela cheia · **S** configurações · **Esc** solta o mouse capturado.
+Abrir o menu já liga a transmissão (`--start`). Para usar só a linha de comando: `python3 -m screenbridge.console_ui --help`.
+
+### Linha de comando (SSH)
+
+```bash
+cd /storage/screenbridge/server          # ou /opt/screenbridge/server
+python3 -m screenbridge.ctl status       # JSON: ligado, clientes, endereço, perfil, tema, autostart
+python3 -m screenbridge.ctl start | stop | restart
+python3 -m screenbridge.ctl preset equilibrado|latencia|economia|qualidade
+python3 -m screenbridge.ctl stylus off|r3|l3
+python3 -m screenbridge.ctl theme grafite|rubi|ametista|safira|esmeralda [dark|light]
+python3 -m screenbridge.ctl autostart on|off
+python3 -m screenbridge.ctl set stream.fps 25      # qualquer chave: seção.chave valor
+python3 -m screenbridge.ctl config                 # caminho do screenbridge.conf
+```
+
+Com o servidor ligado, `ctl` aplica as mudanças por `POST /api/config` (o servidor valida, grava e reinicia se preciso). Desligado, edita o arquivo direto. `scripts/start.sh` e `scripts/stop.sh` são atalhos para `ctl` (`start.sh -f` roda em primeiro plano com log).
+
+Ligado e sem ninguém assistindo, o servidor fica dormindo: não captura nem codifica nada.
+
+## No PC e no iPad
+
+### Tela inicial e tela cheia
+
+Sem imagem na tela (procurando, conectando, pausado), aparece o **papel de parede do tema** com o logo grande, o estado da conexão, um botão principal (Iniciar / Parar / Reconectar / Escolher console), o botão de configurações e, discretas, as bolinhas de cor do tema.
+
+Com imagem, a barra flutuante mostra estado, console, **FPS**, **latência**, modo de controle, pausar, ⚙ e tela cheia.
+
+- **Tela cheia**: botão de tela cheia ou **F** (F11). Usa a Fullscreen API e trava em paisagem onde dá. Sem ela (iPhone, alguns iPads), entra no modo imersivo da página. Os controles aparecem no canto ao mexer o mouse ou tocar.
+- **Como app**: no iPad, *Adicionar à Tela de Início*; no PC, o app ScreenBridge ou "Instalar app" do Chrome/Edge (PWA). Abre direto em tela cheia.
+- Atalhos: **F** tela cheia · **S** configurações · **Esc** sai da tela cheia / solta o mouse.
 
 ### Configurações (⚙)
 
-| Opção | Efeito | Dica |
+| Seção | Opção | Efeito |
 |---|---|---|
-| Qualidade | Qualidade JPEG 20–95 | 60–75 é um bom equilíbrio |
-| FPS máximo | Limite de captura | 30 cobre quase todo jogo; 60 custa ~2× CPU |
-| Resolução enviada | Nativa, 75% (precisa Pillow), 50% | 50% reduz CPU e banda no console |
-| Prioridade | 1 quadro em trânsito (latência mínima), 2 (Wi-Fi), 3 (fluidez) | Cabo/5 GHz: latência mínima |
-| Rotação | Gira só a visualização | Use se o painel for nativo em retrato |
-| Pixels nítidos | Desliga suavização | Visual retrô em telas grandes |
-| Modo de interação | Toque, mouse absoluto, mouse relativo, cursor L3 (analógico) | ver abaixo |
-| Sensibilidade | Ganho dos modos relativos | |
-| Mostrar métricas | HUD sobre a imagem | |
+| Console | lista / IP / Procurar | só no app do PC: escolher o console |
+| Aparência | Escuro · Claro · Automático | modo de cor (Automático segue o sistema) |
+| | Grafite · Rubi · Ametista · Safira · Esmeralda | cor do tema |
+| | Manter a última imagem… | ao pausar/desconectar, mantém a imagem (com um aviso) em vez do papel de parede |
+| Imagem | Preenchimento | Ajustar (proporção), Esticar (tela toda), Zoom (preenche e corta), Pixel perfeito (escala inteira) |
+| | Entrar em tela cheia ao iniciar | |
+| | Qualidade, FPS, Resolução, Prioridade | do **servidor** (vale para todos os clientes) |
+| | Rotação, Pixels nítidos | só neste aparelho |
+| Controle | Modo, Sensibilidade, Enviar toques | ver abaixo |
+| No console | Perfil, Stylus, Tema do console, Autostart, Reiniciar, Configuração avançada | grava no `screenbridge.conf` do console |
+| Desempenho | métricas e HUD | |
 
-Qualidade/FPS/resolução são do servidor (valem para todos os clientes conectados). Rotação, modo e sensibilidade são do cliente.
+Preferências de aparência, imagem e controle ficam no navegador (`localStorage`). **Tema:** enquanto você não escolhe um neste aparelho, a página segue o tema do console (`[ui]`), inclusive ao vivo. Escolhendo um, ele vale só aqui. *Usar o tema escolhido no console* volta a seguir o console.
 
-## Interação
+**Configuração avançada** mostra o arquivo inteiro. *Salvar e reiniciar* valida o INI, guarda `screenbridge.conf.bak` e reinicia o servidor.
+
+## Controle
 
 | Modo | PC | iPad | No console |
 |---|---|---|---|
-| **Toque** | clicar/arrastar = tocar/arrastar | tocar/arrastar | touchscreen virtual |
-| **Mouse absoluto** | o ponteiro segue o mouse; clique = botão | tocar = clicar no ponto | mouse absoluto virtual |
-| **Mouse relativo** | clique na imagem para capturar o mouse (Esc solta) | arrastar move; toque rápido = clique | mouse relativo virtual |
-| **Cursor L3 (analógico)** | mover o mouse move o cursor; botão = R3 (stylus) | arrastar move; toque rápido = R3 | analógico do clone do gamepad |
+| **Toque (touchscreen)** | clicar/arrastar | tocar/arrastar | touchscreen virtual (ST + MT) |
+| **Mouse absoluto** | o ponteiro segue o mouse | tocar = clicar no ponto | mouse absoluto virtual |
+| **Mouse relativo** | clique para capturar o mouse (Esc solta) | arrastar move; toque rápido = clique | mouse relativo virtual |
+| **Stylus do DS (analógico)** | mover o mouse move a stylus; botão = R3 | arrastar move; toque rápido = R3 | analógico + botão do clone do gamepad |
+| **Somente visualizar** | — | — | nada é enviado |
 
-Os controles físicos do R36S continuam valendo durante todo o tempo.
+Os controles físicos continuam funcionando o tempo todo.
 
-### DraStic (padrão para Nintendo DS no Arch-R)
+### DraStic (Nintendo DS)
 
-No Arch-R o DraStic move a stylus com o **analógico direito** e toca com **R3** (o L3 abre o menu). Para controlar isso pelo PC/iPad:
+Nos R36S, o DraStic move a stylus com o **analógico direito** e toca com **R3**. Para controlar pelo PC/iPad:
 
-1. Edite `/storage/screenbridge/config/screenbridge.conf`:
-   ```ini
-   [input]
-   gamepad_merge = true
-   stick_axes = ABS_RX,ABS_RY
-   stylus_button = BTN_THUMBR
-   ```
-   Se no seu sistema o cursor for o analógico esquerdo/L3, use `ABS_X,ABS_Y` e `BTN_THUMBL`.
-2. Inicie o ScreenBridge **antes** de abrir o jogo.
-3. No cliente escolha **Cursor L3 (analógico)**. Ajuste `stick_gain` (servidor) ou a sensibilidade (cliente).
+1. Menu do console › **Stylus (DS)** › *Analógico direito + R3* (ou `ctl stylus r3`, ou ⚙ › No console).
+2. **Depois** abra o jogo. O clone do controle precisa existir antes do emulador abrir.
+3. No PC/iPad, escolha o modo **Stylus do DS (analógico)**. Velocidade: `[input] stick_gain` (console) e Sensibilidade (aparelho).
 
-É um modo experimental: veja as observações em [ARCHITECTURE.md](ARCHITECTURE.md#gamepad-merge-cursor-da-stylus-por-analógico). Também vale testar os modos **Toque** e **Mouse absoluto** no DraStic — se ele aceitar, são mais precisos (posição absoluta).
+Se o seu sistema usa o analógico esquerdo + L3, escolha essa opção. Detalhes em [ARCHITECTURE.md](ARCHITECTURE.md#gamepad-merge-cursor-da-stylus-por-analógico).
 
 ### RetroArch (melonDS / DeSmuME)
 
-Use `input_driver = udev` e, nas opções do núcleo, ponteiro do tipo *touch* ou *mouse*. Escolha o modo **Toque** (ou **Mouse absoluto**) no cliente.
+Use `input_driver = udev` e, nas opções do núcleo, ponteiro do tipo *touch* ou *mouse*. No cliente, escolha **Toque** ou **Mouse absoluto**.
 
-## Configuração do servidor
+## Arquivo de configuração
 
-Arquivo: `/storage/screenbridge/config/screenbridge.conf` (comentado). Principais chaves:
+`config/screenbridge.conf` dentro da pasta de instalação (INI comentado). Ordem de leitura: `config/screenbridge.conf` → `/etc/screenbridge.conf` → `--config` → `$SCREENBRIDGE_CONFIG`. Depois vêm as opções de linha de comando.
 
-- `[server] port`, `name`, `token` (com token, abra `http://IP:8090/?token=SEGREDO`; o app do PC aceita `ScreenBridge.bat --token SEGREDO`).
-- `[capture] backend` (`auto|drm|fbdev`), `rotation`, `skip_unchanged`.
-- `[stream] fps`, `quality`, `scale`, `max_inflight`, `encoder`.
-- `[input] devices`, `display_size`, `gamepad_merge`, `stick_axes`, `stylus_button`, `stick_gain`, `input_rotation`.
-- `[system] nice`, `cpu_affinity` (ex.: `3`), `discovery`.
+| Seção | Chaves |
+|---|---|
+| `[server]` | `port`, `name`, `token` (com token: `http://IP:8090/?token=SEGREDO`; app do PC: `--token`), `web_root` |
+| `[capture]` | `backend` (`auto`/`drm`/`fbdev`/`synthetic`), `drm_device`, `fb_device`, `rotation`, `skip_unchanged` |
+| `[stream]` | `fps`, `quality`, `scale`, `subsampling`, `max_inflight`, `idle_release_s`, `encoder` |
+| `[input]` | `enabled`, `backend`, `devices`, `display_size`, `gamepad_merge`, `gamepad_device`, `stick_axes`, `stylus_button`, `stick_gain`, `input_rotation` |
+| `[system]` | `nice`, `cpu_affinity`, `discovery`, `discovery_port` |
+| `[ui]` | `theme` (`grafite`/`rubi`/`ametista`/`safira`/`esmeralda`), `appearance` (`dark`/`light`) |
 
-Linha de comando (sobrepõe o arquivo): `python3 -m screenbridge --port 8090 --capture drm --fps 30 --quality 70 --scale 0.5 --input uinput -v`.
+Servidor em primeiro plano: `python3 -m screenbridge --port 8090 --capture drm --fps 30 --quality 70 --scale 0.5 --input uinput -v`.
+
+## API HTTP (para quem quer integrar)
+
+| Método e caminho | Corpo / resposta |
+|---|---|
+| `GET /api/info` | mesmo conteúdo do `hello` do WebSocket (versão, display, settings, input, tema…) |
+| `GET /api/config` | `raw`, `presets`, `stylus_modes`, `profile`, `ui`, `themes`, `platform`, `autostart` |
+| `POST /api/config` | `{"raw": "..."}` · `{"preset": "economia"}` · `{"stylus": "r3"}` · `{"set": {"stream": {"fps": 25}}}`. Resposta: `{"ok": true, "restart": bool}` |
+| `POST /api/autostart` | `{"enabled": true}` |
+| `POST /api/restart` | reinicia o servidor |
+| `GET /ws` | WebSocket: quadros JPEG (cabeçalho de 28 bytes) + mensagens JSON |
+
+Com `token` definido, envie `X-ScreenBridge-Token` ou `?token=`.
 
 ## App do PC — opções
 
 ```bash
-python client/desktop/screenbridge_desktop.py --host 192.168.1.50:8090 --token SEGREDO
-python client/desktop/screenbridge_desktop.py --discover   # lista consoles e sai
+python3 client/desktop/screenbridge_desktop.py --host 192.168.1.50:8090 --token SEGREDO
+python3 client/desktop/screenbridge_desktop.py --discover      # lista consoles e sai
+python3 client/desktop/screenbridge_desktop.py --no-window     # só serve a página em 127.0.0.1:47801
 ```
 
 ## Métricas
@@ -86,8 +138,8 @@ python client/desktop/screenbridge_desktop.py --discover   # lista consoles e sa
 | Métrica | Significado |
 |---|---|
 | Latência estimada | captura no console → desenhado na sua tela (≈ e2e − RTT/2). Não inclui o atraso do monitor. |
-| RTT | ida e volta de rede |
+| RTT | ida e volta na rede |
 | Captura / Codificação | tempo no console por quadro |
 | CPU do ScreenBridge | % de **um** núcleo (100 = um núcleo inteiro) |
-| CPU total do console | uso total dos 4 núcleos (jogo incluso) |
-| Quadros iguais ignorados | quadros não reenviados por não mudarem |
+| CPU total do console | uso dos 4 núcleos (jogo incluso) |
+| Quadros iguais ignorados | quadros não reenviados por não terem mudado |
