@@ -7,6 +7,7 @@ CLI (advanced users, via SSH):
   python3 -m screenbridge.ctl stylus off|auto|r2|r3|l3
   python3 -m screenbridge.ctl stylus detect           (move the stylus stick, then press its button)
   python3 -m screenbridge.ctl autostart on|off
+  python3 -m screenbridge.ctl connection [wifi|ethernet|usb]   (status, or change how PC/iPad connect)
   python3 -m screenbridge.ctl theme grafite|rubi|ametista|safira|esmeralda [dark|light]
   python3 -m screenbridge.ctl set stream.fps 25        (any key of screenbridge.conf)
   python3 -m screenbridge.ctl config                   (print the config file path)
@@ -18,6 +19,7 @@ import json
 import socket
 import sys
 import time
+import urllib.error
 import urllib.request
 
 from . import __version__
@@ -37,7 +39,8 @@ class Controller:
     def status(self) -> dict:
         info = self.platform.server_info(self.port)
         cfg = config_mod.load()
-        ips = local_ipv4_addresses()
+        conn = (info or {}).get("connection") or {"mode": cfg.get("network", "mode")}
+        ips = local_ipv4_addresses("usb" if conn["mode"] == "usb" else conn["mode"])
         token = cfg.get("server", "token")
         q = f"?token={token}" if token else ""
         return {
@@ -51,6 +54,7 @@ class Controller:
             "ui": settings_store.current_ui(cfg),
             "autostart": self.platform.autostart_enabled(),
             "platform": self.platform.name,
+            "connection": conn,
         }
 
     def start(self):
@@ -69,14 +73,19 @@ class Controller:
         time.sleep(0.5)
         return self.start()
 
-    def _post(self, path: str, body: dict) -> dict | None:
+    def _post(self, path: str, body: dict, timeout: float = 2) -> dict | None:
         cfg = config_mod.load()
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data=json.dumps(body).encode(),
                                      headers={"Content-Type": "application/json",
                                               "X-ScreenBridge-Token": cfg.get("server", "token")})
         try:
-            with urllib.request.urlopen(req, timeout=2) as r:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
                 return json.loads(r.read())
+        except urllib.error.HTTPError as e:  # the server answered with an error message
+            try:
+                return json.loads(e.read())
+            except ValueError:
+                return {"ok": False, "message": str(e)}
         except Exception:  # noqa: BLE001 - server not running
             return None
 
@@ -93,6 +102,26 @@ class Controller:
         for sec, vals in (changes or {}).items():
             merged.setdefault(sec, {}).update(vals)
         settings_store.apply_changes(merged)
+        return True, "Salvo (vale na próxima vez que ligar)"
+
+    def connection(self) -> dict | None:
+        """Live connection status from the server (None when it is off)."""
+        cfg = config_mod.load()
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/connection",
+                                     headers={"X-ScreenBridge-Token": cfg.get("server", "token")})
+        try:
+            with urllib.request.urlopen(req, timeout=3) as r:
+                return json.loads(r.read())
+        except Exception:  # noqa: BLE001
+            return None
+
+    def set_connection(self, mode: str):
+        r = self._post("/api/connection", {"mode": mode}, timeout=15)
+        if r is not None:
+            return bool(r.get("ok")), r.get("message") or r.get("error", "")
+        if mode == "usb":
+            return False, "Ligue a transmissão primeiro (o modo cabo USB roda junto com o servidor)."
+        settings_store.apply_changes({"network": {"mode": mode}})
         return True, "Salvo (vale na próxima vez que ligar)"
 
     def set_autostart(self, enabled: bool):
@@ -145,6 +174,11 @@ def main(argv=None) -> int:
             if len(args) > 1:
                 ui["appearance"] = args[1]
             ok, msg = c.apply(changes={"ui": ui})
+        elif cmd == "connection" and args and args[0] in ("wifi", "ethernet", "usb"):
+            ok, msg = c.set_connection(args[0])
+        elif cmd == "connection":
+            print(json.dumps(c.connection() or {"error": "servidor desligado"}, indent=2, ensure_ascii=False))
+            return 0
         elif cmd == "autostart" and args:
             ok, msg = c.set_autostart(args[0] in ("on", "1", "true", "sim"))
         elif cmd == "set" and len(args) == 2 and "." in args[0]:

@@ -128,7 +128,8 @@ def apply_changes(changes: dict) -> bool:
                 raise ValueError(f"chave inválida: {section}.{k}")
             if any(c in str(values[k]) for c in "\n\r["):
                 raise ValueError(f"valor inválido para {section}.{k}")
-            allowed = {("ui", "theme"): THEMES, ("ui", "appearance"): APPEARANCES}.get((section, k))
+            allowed = {("ui", "theme"): THEMES, ("ui", "appearance"): APPEARANCES,
+                       ("network", "mode"): {"wifi": 1, "ethernet": 1}}.get((section, k))
             if allowed and str(values[k]) not in allowed:
                 raise ValueError(f"valor inválido para {section}.{k}: {values[k]}")
         clean[section] = values

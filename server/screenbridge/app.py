@@ -233,6 +233,10 @@ class App:
         self.stop_event: asyncio.Event | None = None
         self.restart_requested = False
         self.learn = None  # running "Detectar stylus" session (input/learn.py)
+        from .net.manager import ConnectionManager
+        self.conn = ConnectionManager(
+            cfg.get("network", "mode"),
+            on_saved=lambda m: settings_store.apply_changes({"network": {"mode": m}}))
 
     # -- frame distribution ----------------------------------------------------
     def publish(self, ef: EncodedFrame):
@@ -288,7 +292,8 @@ class App:
         return {
             "t": "hello", "server": "ScreenBridge", "version": __version__,
             "name": self.cfg.get("server", "name"), "hostname": socket.gethostname(),
-            "port": self.port, "urls": [f"http://{ip}:{self.port}/" for ip in local_ipv4_addresses()],
+            "port": self.port, "urls": [f"http://{ip}:{self.port}/" for ip in local_ipv4_addresses(self.conn.prefer())],
+            "connection": {"mode": self.conn.status()["mode"]},
             "display": {"width": w, "height": h, "rotation": rotation},
             "settings": self.settings.as_dict(), "capture": cap, "capture_error": self.pump.error,
             "input": self.input.capabilities(), "clients": len(self.clients),
@@ -457,6 +462,12 @@ class App:
             if path == "/api/autostart" and method == "POST":
                 ok, msg = platforms.detect().set_autostart(bool(body.get("enabled")))
                 return reply({"ok": ok, "message": msg}, 200 if ok else 500)
+            if path == "/api/connection":
+                if method == "POST":
+                    ok, msg = await asyncio.get_running_loop().run_in_executor(
+                        None, self.conn.set_mode, str(body.get("mode", "")))
+                    return reply({"ok": ok, "message": msg, **self.conn.status()}, 200 if ok else 400)
+                return reply({"ok": True, **self.conn.status()})
             if path == "/api/stylus/learn":
                 if method == "POST":
                     if self.learn:
@@ -539,10 +550,15 @@ class App:
                       f"Sec-WebSocket-Accept: {accept_key(key)}\r\n\r\n").encode())
         ws = WebSocket(reader, writer)
         c = Client(ws, writer.get_extra_info("peername"))
+        from .net.links import KIND_LABELS, kind_of_ip
+        try:
+            kind = kind_of_ip((writer.get_extra_info("sockname") or ("",))[0])
+        except Exception:  # noqa: BLE001 - not Linux
+            kind = "other"
         self.clients[c.id] = c
         log.info("client %s connected from %s", c.id, c.addr)
         try:
-            ws.send_text(json.dumps(self.info()))
+            ws.send_text(json.dumps({**self.info(), "link": {"kind": kind, "label": KIND_LABELS.get(kind, "Rede")}}))
             while True:
                 m = await ws.recv()
                 if m is None:
@@ -579,8 +595,10 @@ class App:
             except OSError as e:
                 log.warning("discovery disabled: %s", e)
         self.pump.start()
+        self.conn.start()
         asyncio.create_task(self.stats_loop())
-        urls = ", ".join(f"http://{ip}:{self.port}/" for ip in local_ipv4_addresses()) or f"http://<ip>:{self.port}/"
+        urls = ", ".join(f"http://{ip}:{self.port}/" for ip in local_ipv4_addresses(self.conn.prefer())) \
+            or f"http://<ip>:{self.port}/"
         log.info("ScreenBridge %s listening on %s:%d  ->  open %s", __version__, host, self.port, urls)
         stop = self.stop_event = asyncio.Event()
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -595,6 +613,7 @@ class App:
         self.demand.set()
         self.pump.join(timeout=2)
         self.input.close()
+        self.conn.close()  # undo cable addresses / USB mode
         if disc:
             disc.close()
 

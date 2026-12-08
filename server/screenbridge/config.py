@@ -76,6 +76,12 @@ DEFAULTS: dict[str, dict[str, str]] = {
         "discovery": "true",
         "discovery_port": "47800",
     },
+    "network": {
+        # How the PC/iPad reaches the console: wifi (default) or ethernet
+        # (USB-Ethernet adapter; also handles a direct cable with no router).
+        # The USB cable mode is chosen in the menu each time and never saved.
+        "mode": "wifi",
+    },
     "ui": {
         # Theme of the console menu and default theme of the PC/iPad page.
         # theme: grafite | rubi | ametista | safira | esmeralda   appearance: dark | light

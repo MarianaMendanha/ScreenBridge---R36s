@@ -39,7 +39,15 @@ async def start_responder(port: int, info_fn):
     return transport
 
 
-def local_ipv4_addresses() -> list[str]:
+def local_ipv4_addresses(prefer: str = "wifi") -> list[str]:
+    """Addresses the PC/iPad can open, the preferred link kind first."""
+    try:
+        from ..net.links import addresses
+        found = addresses(prefer=prefer)
+        if found:
+            return list(dict.fromkeys(ip for ip, _kind in found))
+    except Exception:  # noqa: BLE001 - not Linux: fall back below
+        pass
     ips = set()
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

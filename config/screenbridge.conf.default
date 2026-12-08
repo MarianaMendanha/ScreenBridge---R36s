@@ -51,6 +51,13 @@ stylus_button = auto
 stick_gain = 40
 input_rotation = 0
 
+[network]
+# wifi = default. ethernet = USB-Ethernet adapter in the OTG port; with a
+# direct cable (no router) the console gives the PC/iPad an address itself.
+# The experimental USB cable mode is started from the menu (Conexão) and is
+# never saved here.
+mode = wifi
+
 [system]
 # Lower priority than the game (0..19). Higher = more polite.
 nice = 10
