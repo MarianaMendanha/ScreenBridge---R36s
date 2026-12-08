@@ -117,6 +117,14 @@ class Canvas:
             self.buf[o:o + len(seg)] = seg
         return w
 
+    def blit(self, x: int, y: int, rows) -> None:
+        """Copy pre-rendered BGRA rows (e.g. the logo) at x, y."""
+        for i, row in enumerate(rows):
+            yy = y + i
+            if 0 <= yy < self.h and 0 <= x and x + len(row) // 4 <= self.w:
+                o = yy * self.pitch + x * 4
+                self.buf[o:o + len(row)] = row
+
     def qr(self, x: int, y: int, size: int, modules, dark=(0, 0, 0), light=(255, 255, 255)) -> None:
         n = len(modules)
         quiet = 4

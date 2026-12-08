@@ -14,14 +14,23 @@ import time
 
 from .. import __version__
 from ..ctl import Controller
-from ..settings_store import PRESETS, STYLUS
+from ..settings_store import APPEARANCES, PRESETS, STYLUS, THEMES
+from . import theme as themes
 from .qr import QrCode
 from .render import Canvas
 
 W, H = 640, 480
-BG, PANEL, LINE = (13, 15, 20), (24, 28, 38), (42, 50, 66)
-TEXT, MUTED, ACCENT, OK, BAD, DARK = (230, 233, 239), (139, 148, 167), (56, 189, 248), (52, 211, 153), \
-    (248, 113, 113), (4, 18, 28)
+# Palette globals, replaced by use_theme() (see theme.py).
+BG = PANEL = LINE = TEXT = MUTED = ACCENT = OK = BAD = DARK = PILL_ON = PILL_OFF = TOAST = (0, 0, 0)
+LOGO = ((0, 0, 0), (0, 0, 0))
+
+
+def use_theme(ui: dict | None) -> None:
+    ui = ui or {}
+    globals().update(themes.palette(ui.get("appearance", "dark"), ui.get("theme", "ametista")))
+
+
+use_theme(None)
 
 PRESET_ORDER = list(PRESETS)
 STYLUS_ORDER = list(STYLUS)
@@ -38,6 +47,7 @@ class MenuApp:
         self.screen = "main"
         self.toast = ("", 0.0, TEXT)
         self.st = self._demo_status() if demo else ctl.status()
+        use_theme(self.st.get("ui"))
         self.busy = False
         self.diag_lines: list[str] = []
         self.dirty = True
@@ -46,7 +56,8 @@ class MenuApp:
     def _demo_status():
         return {"version": __version__, "running": True, "clients": 1, "capture": "drm",
                 "urls": ["http://192.168.1.50:8090/"], "hostname": "r36s", "autostart": False,
-                "profile": {"preset": "equilibrado", "stylus": "r3"}, "platform": "Arch R", "capture_error": None}
+                "profile": {"preset": "equilibrado", "stylus": "r3"}, "platform": "Arch R", "capture_error": None,
+                "ui": {"theme": "ametista", "appearance": "dark"}}
 
     # -- items -------------------------------------------------------------------
     def items(self):
@@ -56,18 +67,24 @@ class MenuApp:
             ("preset", "Qualidade", SHORT.get(st["profile"]["preset"], st["profile"]["preset"])),
             ("stylus", "Stylus (DS)", SHORT.get(st["profile"]["stylus"], st["profile"]["stylus"])),
             ("auto", "Iniciar com o console", "Sim" if st["autostart"] else "Não"),
+            ("theme", "Tema", self.theme_label()),
             ("qr", "QR code e endereço", ""),
             ("diag", "Diagnóstico", ""),
             ("quit", "Sair", ""),
         ]
 
-    def notify(self, msg: str, color=TEXT):
-        self.toast = (msg, time.monotonic() + 3.0, color)
+    def theme_label(self) -> str:
+        ui = self.st.get("ui") or {}
+        return f"{THEMES.get(ui.get('theme'), '?')} · {APPEARANCES.get(ui.get('appearance'), '?')}"
+
+    def notify(self, msg: str, color=None):
+        self.toast = (msg, time.monotonic() + 3.0, color or TEXT)
         self.dirty = True
 
     def refresh(self):
         if not self.demo:
             self.st = self.ctl.status()
+            use_theme(self.st.get("ui"))
         self.dirty = True
 
     def run_bg(self, fn, done_msg=None):
@@ -123,6 +140,16 @@ class MenuApp:
                 self.st["profile"]["stylus"] = name
                 self.run_bg(lambda: self.ctl.apply(stylus=name), "Stylus: " + SHORT[name] +
                             (" — abra o jogo depois de ligar" if name != "off" else ""))
+            elif key == "theme":
+                ui = self.st.get("ui") or {}
+                cur = (ui.get("appearance", "dark"), ui.get("theme", "ametista"))
+                i = themes.ORDER.index(cur) if cur in themes.ORDER else 0
+                appearance, name = themes.ORDER[(i + step) % len(themes.ORDER)]
+                self.st["ui"] = {"theme": name, "appearance": appearance}
+                use_theme(self.st["ui"])
+                if not self.demo:
+                    self.run_bg(lambda: self.ctl.apply(changes={"ui": {"theme": name, "appearance": appearance}}),
+                                "Tema: " + self.theme_label())
             elif key == "auto" and action == "ok":
                 self.run_bg(lambda: self.ctl.set_autostart(not self.st["autostart"]))
             elif key == "qr" and action == "ok":
@@ -163,14 +190,14 @@ class MenuApp:
         st = self.st
         c.rect(0, 0, W, 56, PANEL)
         c.rect(0, 56, W, 1, LINE)
-        c.round_rect(20, 18, 26, 20, ACCENT, 4)
-        c.rect(25, 23, 16, 10, PANEL)
-        c.text(56, 12, "ScreenBridge", 30, TEXT, PANEL)
+        c.blit(16, 12, themes.logo_rows(32, LOGO[0], LOGO[1], PANEL))
+        c.text(58, 12, "ScreenBridge", 30, TEXT, PANEL)
         on = st["running"]
         label = "● LIGADO" if on else "○ DESLIGADO"
         pw = 130
-        c.round_rect(W - pw - 16, 14, pw, 28, (20, 60, 45) if on else (45, 48, 58), 14)
-        c.text(W - 16 - pw // 2, 18, label, 16, OK if on else MUTED, (20, 60, 45) if on else (45, 48, 58), align="center")
+        pill = PILL_ON if on else PILL_OFF
+        c.round_rect(W - pw - 16, 14, pw, 28, pill, 14)
+        c.text(W - 16 - pw // 2, 18, label, 16, OK if on else MUTED, pill, align="center")
         if self.screen == "qr":
             self._draw_qr_screen(c)
         elif self.screen == "diag":
@@ -186,11 +213,11 @@ class MenuApp:
         if self.busy:
             msg, until, col = "Aguarde…", time.monotonic() + 1, ACCENT
         if msg and time.monotonic() < until:
-            c.round_rect(40, H - 84, W - 80, 38, (30, 36, 50), 10)
-            c.text(W // 2, H - 75, msg, 16, col, (30, 36, 50), max_w=W - 100, align="center")
+            c.round_rect(40, H - 84, W - 80, 38, TOAST, 10)
+            c.text(W // 2, H - 75, msg, 16, col, TOAST, max_w=W - 100, align="center")
 
     def _draw_main(self, c: Canvas):
-        y0, rowh, x0, wmenu = 72, 44, 16, 370
+        y0, rowh, x0, wmenu = 70, 42, 16, 370
         for i, (key, label, value) in enumerate(self.items()):
             y = y0 + i * rowh
             selected = i == self.sel
@@ -204,7 +231,7 @@ class MenuApp:
                 c.text(x0 + wmenu - 14, y + 10, value, 16, vcol, bg, max_w=170, align="right")
         # right panel
         px0, pw = 402, 222
-        c.round_rect(px0, 72, pw, 300, PANEL, 12)
+        c.round_rect(px0, 70, pw, 330, PANEL, 12)
         st = self.st
         if st["running"] and st["urls"]:
             url = st["urls"][0]
@@ -247,8 +274,13 @@ def main(argv=None) -> int:
     ap.add_argument("--select", type=int, default=0)
     ap.add_argument("--demo", action="store_true", help="fake status (docs)")
     ap.add_argument("--start", action="store_true", help="start streaming when the menu opens (plug and play)")
+    ap.add_argument("--theme", help="with --demo: theme[:light|dark], e.g. safira:light")
     args = ap.parse_args(argv)
     app = MenuApp(Controller(), demo=args.demo)
+    if args.demo and args.theme:
+        name, _, appearance = args.theme.partition(":")
+        app.st["ui"] = {"theme": name, "appearance": appearance or "dark"}
+        use_theme(app.st["ui"])
     canvas = Canvas(W, H)
     if args.screenshot:
         app.screen, app.sel = args.screen, args.select
