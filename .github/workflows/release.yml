@@ -16,14 +16,13 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python: ["3.9", "3.12"]
+        python: ["3.7", "3.12"]  # 3.7 = ArkOS; in a container, so it does not depend on the runner's Pythons
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python }}
-      - run: sudo apt-get update && sudo apt-get install -y libturbojpeg0
-      - run: python -m unittest discover -s tests -v
+      - run: >
+          docker run --rm -v "$PWD":/sb python:${{ matrix.python }}-slim sh -c
+          "apt-get update -qq && apt-get install -y -qq libturbojpeg0 >/dev/null;
+          cd /sb && python3 -m unittest discover -s tests -v"
 
   zips:
     needs: test
