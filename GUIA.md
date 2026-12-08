@@ -26,6 +26,13 @@ Este guia tem duas partes:
 | **PC ou iPad** | Na **mesma rede Wi‑Fi** do console |
 | **Arquivos** | `ScreenBridge-0.2.0-console.zip` (console) e, se quiser o app do PC, `ScreenBridge.exe` |
 
+> **Importante: Wi‑Fi ligado e na mesma rede.** O ScreenBridge funciona **só pelo Wi‑Fi** (não usa cabo nem Bluetooth). Antes de usar, sempre:
+>
+> 1. **No console:** com o adaptador Wi‑Fi USB conectado, **ligue o Wi‑Fi e conecte na rede da sua casa** (nas configurações de rede do sistema, normalmente em *Start → Network Settings* ou *Configurações → Rede*).
+> 2. **No PC ou iPad:** conecte no **mesmo Wi‑Fi** (o mesmo roteador e o mesmo nome de rede). Não use os dados móveis do iPad nem uma rede de "convidados".
+>
+> O PC/iPad **não se conecta direto no R36S**. Os dois se encontram **pelo roteador**. Se o console estiver sem Wi‑Fi, o menu do ScreenBridge mostra **"Sem rede Wi‑Fi"** no lugar do QR code.
+
 ### Passo 1 — Copiar para o cartão SD
 
 1. Desligue o console e coloque o cartão SD no PC.
@@ -49,6 +56,8 @@ Este guia tem duas partes:
 
 À direita ficam o **QR code** e o **endereço** (por exemplo `192.168.1.50:8090`). Você vai usar um dos dois no PC ou no iPad.
 
+> Apareceu **"Sem rede Wi‑Fi"** em vez do QR? O console não está conectado. Saia do menu, ligue o Wi‑Fi nas configurações de rede do sistema e abra o ScreenBridge de novo. O endereço pode mudar quando o console reconecta: confira sempre no menu.
+
 | Botão | O que faz |
 |---|---|
 | Cima / Baixo | escolhe a opção |
@@ -61,6 +70,8 @@ Este guia tem duas partes:
 Saia do menu (**SELECT** ou **Sair**) e abra o seu jogo normalmente. A transmissão continua funcionando por trás, e os controles físicos funcionam como sempre.
 
 ### Passo 3a — Ver no PC
+
+Confira antes: o PC está no **mesmo Wi‑Fi** do console (veja [O que você precisa](#o-que-você-precisa)).
 
 **Jeito mais fácil (qualquer PC):** abra o Chrome, o Edge ou o Firefox e digite o endereço que aparece no console, por exemplo `http://192.168.1.50:8090`.
 
@@ -86,6 +97,8 @@ Clique no botão de **tela cheia** (os quatro cantinhos, no fim da barra) ou ape
 
 ### Passo 3b — Ver no iPad
 
+Confira antes: em **Ajustes › Wi‑Fi**, o iPad está conectado no **mesmo Wi‑Fi** do console. Com o iPad só nos dados móveis (4G/5G), não funciona.
+
 1. No console, abra **QR code e endereço** (ou use o QR do menu principal).
 
    ![QR code no console](docs/img/console-qr.png)
@@ -97,22 +110,38 @@ Clique no botão de **tela cheia** (os quatro cantinhos, no fim da barra) ou ape
 
 ![ScreenBridge no iPad em tela cheia](docs/img/ipad.png)
 
-Deixe o iPad **deitado** (horizontal) para a imagem ficar maior.
+No app, arrastar o dedo **não rola a página, não dá zoom e não sai do app**. O gesto de "voltar" da borda é ignorado enquanto você joga.
 
-### Passo 4 — Ajustar a imagem para preencher a tela
+Jogue com o iPad **em pé ou deitado**, como preferir. O ScreenBridge guarda **um ajuste de imagem para cada jeito** (veja o passo 4). Para o iPad não girar sozinho no meio do jogo, ative o **Bloqueio de Rotação** na Central de Controle (deslize do canto superior direito).
 
-No ⚙ **Configurações**, em **Preenchimento da tela**:
+### Passo 4 — Ajustar a imagem (tamanho, posição e rotação)
 
-| Opção | Resultado |
+Toque no botão **Ajustar imagem** (ícone de recorte, na barra; em tela cheia ele aparece no canto ao tocar na tela). Também fica em ⚙ › Imagem.
+
+![Ajustar imagem no iPad em pé](docs/img/ipad-ajustar.png)
+
+| Na tela | O que faz |
 |---|---|
-| **Ajustar** (padrão) | imagem inteira, sem distorcer; pode sobrar faixa preta |
-| **Esticar** | preenche a tela toda (pode ficar um pouco "esticada") |
-| **Zoom** | preenche sem distorcer, cortando um pouco das bordas |
-| **Pixel perfeito** | nitidez máxima para jogos em pixel art (pode sobrar borda) |
+| **Arrastar** com um dedo | move a imagem |
+| **Pinça** (dois dedos) ou **roda do mouse** | aumenta ou diminui a imagem |
+| **Dois toques** | volta ao centro, em 100% |
+| **Inteira** | a imagem toda, sem distorcer (padrão) |
+| **Preencher** | ocupa a tela toda sem distorcer, cortando as sobras |
+| **Esticar** | ocupa a tela toda esticando a imagem |
+| **Pixel** | escala inteira, nitidez máxima para pixel art |
+| **↺ ↻** | gira a imagem 90° |
+| Barra de tamanho | o mesmo que a pinça, de 30% a 400% |
+| **Redefinir** | volta ao padrão |
 
-Marque **Entrar em tela cheia ao iniciar** para entrar em tela cheia sem apertar nada.
+Toque em **Pronto** para voltar a jogar. Enquanto o ajuste está aberto, os toques **não** vão para o console.
 
-![Configurações de imagem](docs/img/pc-settings-tela.png)
+O ajuste vale para o jeito que a tela está agora: o aviso no topo do painel diz **"Salvo para a tela em pé"** ou **"Salvo para a tela deitada"**. Exemplos:
+
+- **DS com o iPad em pé:** as duas telas do DS ficam no meio da imagem do R36S, com faixas pretas dos lados. Use **Inteira** e faça a pinça até as telas do DS ocuparem a largura do iPad. As faixas pretas saem da tela.
+- **Jogo de tela larga (GBA, SNES…) com o iPad deitado:** **Inteira** ou **Preencher**.
+- **Só uma parte da tela:** diminua com a pinça e arraste a imagem para onde quiser.
+
+Marque **Entrar em tela cheia ao iniciar** (⚙ › Imagem) para entrar em tela cheia sem apertar nada.
 
 ### Passo 5 — Tocar e usar a stylus (jogos de DS)
 
@@ -264,6 +293,7 @@ O menu do console também roda no computador para testes: `python3 -m screenbrid
 
 | Problema | O que fazer |
 |---|---|
+| Menu do console mostra "Sem rede Wi‑Fi" | Conecte o adaptador Wi‑Fi USB, ligue o Wi‑Fi nas configurações de rede do sistema e conecte na rede de casa. Depois abra o ScreenBridge de novo. |
 | O PC/iPad não abre o endereço | Os dois estão na **mesma rede Wi‑Fi**? Redes "convidado" costumam bloquear aparelhos entre si. Confira o endereço no menu do console. |
 | O app do PC não acha o console | Permita o app no **firewall** do Windows (rede privada) ou digite o IP em ⚙ → Console. |
 | Imagem travando ou atrasada | Perfil **Latência mínima** (rede boa) ou **Economia** (rede ruim). Deixe o roteador perto. |
