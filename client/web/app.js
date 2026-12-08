@@ -126,6 +126,7 @@
     ws = sock;
     sock.onopen = () => {
       backoff = 500;
+      lastDrawn = -1; // a restarted server numbers frames from 0 again
       send({ t: "hello", client: launcher ? "desktop" : "web" });
       setStatus("ok", "Conectado");
       if (launcher) store.set("lastHost", host);
