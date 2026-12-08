@@ -20,7 +20,7 @@
     touch: ["Toque (touchscreen)", "Toque/clique vira toque na tela do console. Ideal para DS/3DS em núcleos com suporte a ponteiro."],
     absmouse: ["Mouse absoluto", "O ponteiro do console pula para onde você clicou/tocou."],
     mouse: ["Mouse relativo", "Movimentos relativos. No PC clique na imagem para capturar o mouse (Esc libera)."],
-    stick: ["Cursor L3 (analógico)", "Arraste para mover o cursor controlado pelo analógico; toque rápido/clique = botão da stylus. Requer gamepad_merge no servidor."],
+    stick: ["Stylus do DS (analógico)", "Arraste para mover o cursor do DraStic (analógico direito); toque rápido/clique = R3 (tocar a tela). Ligue \"Stylus (DS)\" no menu do console ou em Console, abaixo."],
   };
 
   // ---- persisted preferences (per browser) -------------------------------
