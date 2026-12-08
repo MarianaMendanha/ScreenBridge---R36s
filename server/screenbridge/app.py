@@ -1,0 +1,625 @@
+"""ScreenBridge server: capture -> JPEG -> WebSocket, plus remote input.
+
+Threads:
+  * asyncio loop (main thread): HTTP, WebSocket clients, input, stats.
+  * FramePump: capture + encode. ctypes releases the GIL inside libjpeg-turbo,
+    so encoding never blocks the network loop.
+
+Latency strategy:
+  * Capture only when a viewer can accept a frame (ack-based flow control,
+    at most `max_inflight` unacknowledged frames per client). No queues: a
+    client that is behind always gets the *newest* frame, never a backlog.
+  * Unchanged screens are not re-encoded or re-sent.
+  * Nothing runs when nobody is watching; capture buffers are released after
+    `idle_release_s` seconds.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import logging
+import mimetypes
+import os
+import signal
+import socket
+import sys
+import threading
+import time
+import zlib
+from urllib.parse import parse_qs, urlsplit
+
+from . import __version__
+from . import config as config_mod
+from . import platforms
+from . import settings_store
+from .capture import create_source
+from .input.manager import InputManager
+from .input.simulated import PointerState
+from .streaming.encoder import create_encoder, scale_frame
+from .streaming.protocol import pack_frame_header
+from .streaming.websocket import OP_TEXT, WebSocket, accept_key
+from .system import priority
+from .system.discovery import local_ipv4_addresses, start_responder
+from .system.metrics import Ewma, RateCounter, SystemMetrics
+
+log = logging.getLogger("screenbridge")
+
+SCALES = (1.0, 0.75, 0.5)
+
+
+class EncodedFrame:
+    __slots__ = ("seq", "payload", "width", "height", "t_capture", "nbytes")
+
+    def __init__(self, seq, payload, width, height, t_capture):
+        self.seq, self.payload, self.width, self.height, self.t_capture = seq, payload, width, height, t_capture
+        self.nbytes = len(payload)
+
+
+class Settings:
+    def __init__(self, cfg):
+        self.fps = cfg.getint("stream", "fps")
+        self.quality = cfg.getint("stream", "quality")
+        self.scale = cfg.getfloat("stream", "scale")
+        self.subsampling = cfg.get("stream", "subsampling")
+        self.max_inflight = cfg.getint("stream", "max_inflight")
+        self.sanitize()
+
+    def sanitize(self):
+        self.fps = int(min(60, max(1, self.fps)))
+        self.quality = int(min(95, max(10, self.quality)))
+        self.scale = min(SCALES, key=lambda s: abs(s - float(self.scale)))
+        if self.subsampling not in ("420", "422", "444"):
+            self.subsampling = "420"
+        self.max_inflight = int(min(4, max(1, self.max_inflight)))
+
+    def update(self, d: dict):
+        for k in ("fps", "quality", "scale", "subsampling", "max_inflight"):
+            if k in d:
+                try:
+                    setattr(self, k, type(getattr(self, k))(d[k]))
+                except (TypeError, ValueError):
+                    pass
+        self.sanitize()
+
+    def as_dict(self):
+        return {"fps": self.fps, "quality": self.quality, "scale": self.scale,
+                "subsampling": self.subsampling, "max_inflight": self.max_inflight}
+
+
+class Client:
+    _ids = 0
+
+    def __init__(self, ws: WebSocket, addr):
+        Client._ids += 1
+        self.id = f"c{Client._ids}"
+        self.ws, self.addr = ws, addr
+        self.streaming = False
+        self.inflight = 0
+        self.pending: EncodedFrame | None = None
+        self.last_seq = -1
+        self.last_send = 0.0
+        self.sent = RateCounter()
+        self.e2e = Ewma(0.15)
+        self.decode = Ewma(0.15)
+        self.kind = "web"
+
+
+class FramePump(threading.Thread):
+    def __init__(self, app: "App"):
+        super().__init__(name="frame-pump", daemon=True)
+        self.app = app
+        self.stop_flag = False
+        self.source = None
+        self.encoder = None
+        self.seq = 0
+        self.last_crc = None
+        self.idle_since = time.monotonic()
+        self.cap_rate = RateCounter()
+        self.capture_ms = Ewma()
+        self.encode_ms = Ewma()
+        self.frame_kb = Ewma()
+        self.skipped = 0
+        self.error: str | None = None
+        self.info: dict = {}
+
+    def _ensure_open(self) -> bool:
+        if self.source is not None:
+            return True
+        try:
+            if self.encoder is None:
+                self.encoder = create_encoder(self.app.cfg.get("stream", "encoder"))
+            self.source = create_source(self.app.cfg, self.app.pointer)
+            self.info = self.source.describe()
+            self.info["encoder"] = self.encoder.name
+            self.error = None
+            self.last_crc = None
+            return True
+        except Exception as e:  # noqa: BLE001
+            self.error = str(e)
+            log.error("capture/encoder init failed: %s", e)
+            self.app.loop.call_soon_threadsafe(self.app.broadcast_json, {"t": "error", "msg": self.error})
+            return False
+
+    def _release(self):
+        if self.source is not None:
+            log.info("no viewers: releasing capture source")
+            try:
+                self.source.close()
+            finally:
+                self.source = None
+
+    def run(self):
+        app = self.app
+        skip_unchanged = app.cfg.getbool("capture", "skip_unchanged")
+        idle_release = app.cfg.getfloat("stream", "idle_release_s")
+        next_t = time.monotonic()
+        while not self.stop_flag:
+            if not app.demand.wait(0.25):
+                if self.source is not None and time.monotonic() - self.idle_since > idle_release \
+                        and not app.any_streaming:
+                    self._release()
+                continue
+            self.idle_since = time.monotonic()
+            if not self._ensure_open():
+                time.sleep(2.0)
+                continue
+            s = app.settings
+            interval = 1.0 / s.fps
+            now = time.monotonic()
+            if next_t > now:
+                time.sleep(next_t - now)
+            now = time.monotonic()
+            next_t = next_t + interval if now - next_t < interval else now + interval
+            try:
+                frame = self.source.grab()
+            except Exception as e:  # noqa: BLE001 - e.g. mode change; reopen
+                log.warning("grab failed: %s", e)
+                self.error = str(e)
+                self._release()
+                time.sleep(0.5)
+                continue
+            self.capture_ms.add(frame.capture_ms)
+            self.cap_rate.add()
+            force = app.force_frame
+            if skip_unchanged:
+                crc = zlib.crc32(frame.data)
+                if crc == self.last_crc and not force:
+                    self.skipped += 1
+                    continue
+                self.last_crc = crc
+            app.force_frame = False
+            try:
+                t0 = time.perf_counter()
+                scaled = scale_frame(frame, s.scale)
+                jpeg = self.encoder.encode(scaled, s.quality, s.subsampling)
+                enc_ms = (time.perf_counter() - t0) * 1000.0
+            except Exception as e:  # noqa: BLE001
+                self.error = f"encode failed: {e}"
+                log.error(self.error)
+                time.sleep(1.0)
+                continue
+            self.encode_ms.add(enc_ms)
+            self.frame_kb.add(len(jpeg) / 1024.0)
+            self.seq += 1
+            head = pack_frame_header(self.seq, frame.t_capture, frame.capture_ms, enc_ms, scaled.width, scaled.height,
+                                     flags=1 if force else 0)
+            ef = EncodedFrame(self.seq, head + jpeg, scaled.width, scaled.height, frame.t_capture)
+            self.info.update({"width": frame.width, "height": frame.height})
+            app.loop.call_soon_threadsafe(app.publish, ef)
+        self._release()
+
+
+class App:
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.settings = Settings(cfg)
+        self.clients: dict[str, Client] = {}
+        self.demand = threading.Event()
+        self.force_frame = True
+        self.any_streaming = False
+        self.last_frame: EncodedFrame | None = None
+        self.pointer = PointerState()
+        self.input = InputManager(cfg, self.pointer)
+        self.metrics = SystemMetrics()
+        self.sys_sample: dict = {}
+        self.token = cfg.get("server", "token")
+        self.web_root = cfg.web_root().resolve()
+        self.port = cfg.getint("server", "port")
+        self.loop: asyncio.AbstractEventLoop | None = None
+        self.pump = FramePump(self)
+        self.priority = {}
+        self.stop_event: asyncio.Event | None = None
+        self.restart_requested = False
+
+    # -- frame distribution ----------------------------------------------------
+    def publish(self, ef: EncodedFrame):
+        self.last_frame = ef
+        for c in list(self.clients.values()):
+            if not c.streaming:
+                continue
+            if c.inflight < self.settings.max_inflight:
+                self._send_frame(c, ef)
+            else:
+                c.pending = ef  # newest wins; older pending frame is dropped
+        self.update_demand()
+
+    def _send_frame(self, c: Client, ef: EncodedFrame):
+        if ef.seq <= c.last_seq:
+            return
+        if c.ws.buffered() > 512 * 1024:  # socket congested: keep only newest
+            c.pending = ef
+            return
+        try:
+            c.ws.send_binary(ef.payload)
+        except Exception:
+            return
+        c.last_seq = ef.seq
+        c.inflight += 1
+        c.last_send = time.monotonic()
+        c.sent.add(ef.nbytes)
+
+    def update_demand(self):
+        mx = self.settings.max_inflight
+        streaming = [c for c in self.clients.values() if c.streaming]
+        self.any_streaming = bool(streaming)
+        if any(c.inflight < mx for c in streaming):
+            self.demand.set()
+        else:
+            self.demand.clear()
+
+    # -- messaging -------------------------------------------------------------
+    def broadcast_json(self, obj):
+        data = json.dumps(obj)
+        for c in list(self.clients.values()):
+            try:
+                c.ws.send_text(data)
+            except Exception:
+                pass
+
+    def info(self) -> dict:
+        lf = self.last_frame
+        cap = dict(self.pump.info)
+        w, h = cap.get("width", 640), cap.get("height", 480)
+        rot = self.cfg.get("capture", "rotation")
+        rotation = (90 if h > w else 0) if rot == "auto" else int(rot)
+        return {
+            "t": "hello", "server": "ScreenBridge", "version": __version__,
+            "name": self.cfg.get("server", "name"), "hostname": socket.gethostname(),
+            "port": self.port, "urls": [f"http://{ip}:{self.port}/" for ip in local_ipv4_addresses()],
+            "display": {"width": w, "height": h, "rotation": rotation},
+            "settings": self.settings.as_dict(), "capture": cap, "capture_error": self.pump.error,
+            "input": self.input.capabilities(), "clients": len(self.clients),
+            "token_required": bool(self.token), "last_frame": lf.seq if lf else None,
+        }
+
+    def handle_message(self, c: Client, msg: dict):
+        t = msg.get("t")
+        if t == "ack":
+            c.inflight = max(0, c.inflight - 1)
+            tc = msg.get("tc")
+            if isinstance(tc, (int, float)):
+                c.e2e.add(time.monotonic() * 1000.0 - tc)
+            if isinstance(msg.get("decode_ms"), (int, float)):
+                c.decode.add(msg["decode_ms"])
+            if c.pending is not None and c.inflight < self.settings.max_inflight:
+                ef, c.pending = c.pending, None
+                self._send_frame(c, ef)
+            self.update_demand()
+        elif t == "input":
+            self.input.handle(c.id, msg)
+        elif t == "ping":
+            c.ws.send_text(json.dumps({"t": "pong", "id": msg.get("id"), "ts": time.monotonic() * 1000.0}))
+        elif t == "start":
+            c.streaming = True
+            self.force_frame = True
+            if self.last_frame is not None and c.inflight < self.settings.max_inflight:
+                self._send_frame(c, self.last_frame)
+            self.update_demand()
+        elif t == "stop":
+            c.streaming = False
+            c.pending = None
+            c.inflight = 0
+            self.update_demand()
+        elif t == "settings":
+            self.settings.update(msg)
+            self.force_frame = True
+            self.update_demand()
+            self.broadcast_json({"t": "settings", **self.settings.as_dict()})
+        elif t == "hello":
+            c.kind = str(msg.get("client", "web"))[:16]
+            c.ws.send_text(json.dumps(self.info()))
+
+    # -- stats -------------------------------------------------------------------
+    async def stats_loop(self):
+        while True:
+            await asyncio.sleep(1.0)
+            self.sys_sample = self.metrics.sample()
+            p = self.pump
+            p.cap_rate.roll()
+            now = time.monotonic()
+            for c in list(self.clients.values()):
+                c.sent.roll()
+                # Lost ack watchdog: never stall forever.
+                if c.inflight and now - c.last_send > 1.0:
+                    c.inflight = 0
+                    if c.pending is not None:
+                        ef, c.pending = c.pending, None
+                        self._send_frame(c, ef)
+                if not c.streaming:
+                    continue
+                stats = {
+                    "t": "stats",
+                    "capture_fps": round(p.cap_rate.rate, 1), "sent_fps": round(c.sent.rate, 1),
+                    "kbps": round(c.sent.bps / 1000.0), "capture_ms": round(p.capture_ms.get(), 2),
+                    "encode_ms": round(p.encode_ms.get(), 2), "frame_kb": round(p.frame_kb.get(), 1),
+                    "skipped_unchanged": p.skipped, "e2e_ms": round(c.e2e.get(), 1),
+                    "client_decode_ms": round(c.decode.get(), 2), "clients": len(self.clients),
+                    "backend": p.info.get("backend"), "encoder": p.info.get("encoder"),
+                    "error": p.error, **self.sys_sample,
+                }
+                try:
+                    c.ws.send_text(json.dumps(stats))
+                except Exception:
+                    pass
+            self.update_demand()
+
+    # -- HTTP ----------------------------------------------------------------------
+    async def handle_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+        sock = writer.get_extra_info("socket")
+        if sock is not None:
+            try:
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError:
+                pass
+        try:
+            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=10)
+        except Exception:
+            writer.close()
+            return
+        lines = head.decode("latin-1").split("\r\n")
+        try:
+            method, target, _ = lines[0].split(" ", 2)
+        except ValueError:
+            writer.close()
+            return
+        headers = {}
+        for line in lines[1:]:
+            if ":" in line:
+                k, v = line.split(":", 1)
+                headers[k.strip().lower()] = v.strip()
+        url = urlsplit(target)
+        query = parse_qs(url.query)
+        if url.path == "/ws" and headers.get("upgrade", "").lower() == "websocket":
+            if self.token and query.get("token", [""])[0] != self.token:
+                self._respond(writer, 403, b"invalid token", "text/plain")
+                return
+            await self.handle_ws(reader, writer, headers)
+            return
+        if url.path.startswith("/api/") and url.path != "/api/info":
+            await self.handle_api(reader, writer, method, url.path, headers, query)
+            return
+        if method not in ("GET", "HEAD"):
+            self._respond(writer, 405, b"method not allowed", "text/plain")
+            return
+        if url.path == "/api/info":
+            self._respond(writer, 200, json.dumps(self.info()).encode(), "application/json")
+            return
+        self._serve_static(writer, url.path, method == "HEAD")
+
+    # -- configuration API (used by the web UI's "Console" section) -------------
+    async def handle_api(self, reader, writer, method, path, headers, query):
+        def reply(obj, status=200):
+            self._respond(writer, status, json.dumps(obj).encode(), "application/json")
+        if method == "OPTIONS":  # CORS preflight from the PC app's page
+            return self._respond(writer, 200, b"", "text/plain")
+        if self.token and headers.get("x-screenbridge-token") != self.token \
+                and query.get("token", [""])[0] != self.token:
+            return reply({"ok": False, "error": "token inválido"}, 403)
+        body = {}
+        if method == "POST":
+            n = int(headers.get("content-length", "0") or 0)
+            if n > 256 * 1024:
+                return reply({"ok": False, "error": "corpo muito grande"}, 400)
+            try:
+                raw = await asyncio.wait_for(reader.readexactly(n), 10) if n else b"{}"
+                body = json.loads(raw or b"{}")
+            except (ValueError, asyncio.IncompleteReadError, asyncio.TimeoutError):
+                return reply({"ok": False, "error": "JSON inválido"}, 400)
+        try:
+            if path == "/api/config" and method == "GET":
+                return reply(self.config_state())
+            if path == "/api/config" and method == "POST":
+                if "raw" in body:
+                    settings_store.write_raw(str(body["raw"]))
+                    restart = True
+                else:
+                    changes = {}
+                    for key in ("preset", "stylus"):
+                        if body.get(key):
+                            for sec, vals in settings_store.preset_changes(body[key]).items():
+                                changes.setdefault(sec, {}).update(vals)
+                    for sec, vals in (body.get("set") or {}).items():
+                        changes.setdefault(sec, {}).update(vals)
+                    restart = settings_store.apply_changes(changes) if changes else False
+                    if "stream" in changes:  # applies live, no restart needed
+                        self.settings.update(changes["stream"])
+                        self.force_frame = True
+                        self.broadcast_json({"t": "settings", **self.settings.as_dict()})
+                if restart:
+                    self.schedule_restart()
+                return reply({"ok": True, "restart": restart})
+            if path == "/api/autostart" and method == "POST":
+                ok, msg = platforms.detect().set_autostart(bool(body.get("enabled")))
+                return reply({"ok": ok, "message": msg}, 200 if ok else 500)
+            if path == "/api/restart" and method == "POST":
+                self.schedule_restart()
+                return reply({"ok": True, "restart": True})
+        except ValueError as e:
+            return reply({"ok": False, "error": str(e)}, 400)
+        except OSError as e:
+            return reply({"ok": False, "error": str(e)}, 500)
+        return reply({"ok": False, "error": "não encontrado"}, 404)
+
+    def config_state(self) -> dict:
+        cfg = config_mod.load()
+        plat = platforms.detect()
+        return {
+            "ok": True, "raw": settings_store.read_raw(), "path": str(settings_store.conf_path()),
+            "presets": {k: v["label"] for k, v in settings_store.PRESETS.items()},
+            "stylus_modes": {k: v["label"] for k, v in settings_store.STYLUS.items()},
+            "profile": settings_store.current_profile(cfg),
+            "platform": plat.describe(), "autostart": plat.autostart_enabled(),
+        }
+
+    def schedule_restart(self):
+        """Restart so input/capture changes take effect (re-exec, same PID)."""
+        self.restart_requested = True
+        self.broadcast_json({"t": "restarting"})
+        if self.loop and self.stop_event:
+            self.loop.call_later(0.4, self.stop_event.set)
+
+    def _respond(self, writer, status: int, body: bytes, ctype: str, head_only=False):
+        reason = {200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed"}.get(status, "OK")
+        hdr = (f"HTTP/1.1 {status} {reason}\r\nContent-Type: {ctype}\r\nContent-Length: {len(body)}\r\n"
+               "Cache-Control: no-cache\r\nAccess-Control-Allow-Origin: *\r\n"
+               "Access-Control-Allow-Headers: Content-Type, X-ScreenBridge-Token\r\n"
+               "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\nConnection: close\r\n\r\n")
+        writer.write(hdr.encode() + (b"" if head_only else body))
+        writer.close()
+
+    def _serve_static(self, writer, path: str, head_only: bool):
+        rel = path.lstrip("/") or "index.html"
+        f = (self.web_root / rel).resolve()
+        if self.web_root not in f.parents or not f.is_file():
+            self._respond(writer, 404, b"not found", "text/plain")
+            return
+        ctype = mimetypes.guess_type(str(f))[0] or "application/octet-stream"
+        if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
+            ctype += "; charset=utf-8"
+        self._respond(writer, 200, f.read_bytes(), ctype, head_only)
+
+    async def handle_ws(self, reader, writer, headers):
+        key = headers.get("sec-websocket-key")
+        if not key:
+            self._respond(writer, 400, b"bad request", "text/plain")
+            return
+        writer.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                      f"Sec-WebSocket-Accept: {accept_key(key)}\r\n\r\n").encode())
+        ws = WebSocket(reader, writer)
+        c = Client(ws, writer.get_extra_info("peername"))
+        self.clients[c.id] = c
+        log.info("client %s connected from %s", c.id, c.addr)
+        try:
+            ws.send_text(json.dumps(self.info()))
+            while True:
+                m = await ws.recv()
+                if m is None:
+                    break
+                op, payload = m
+                if op != OP_TEXT:
+                    continue
+                try:
+                    msg = json.loads(payload)
+                except ValueError:
+                    continue
+                if isinstance(msg, dict):
+                    try:
+                        self.handle_message(c, msg)
+                    except Exception as e:  # noqa: BLE001 - never let one bad message kill the server
+                        log.warning("bad message from %s: %s", c.id, e)
+        finally:
+            self.clients.pop(c.id, None)
+            self.input.release_client(c.id)
+            self.update_demand()
+            await ws.close()
+            log.info("client %s disconnected", c.id)
+
+    # -- lifecycle -------------------------------------------------------------------
+    async def run(self):
+        self.loop = asyncio.get_running_loop()
+        self.priority = priority.apply(self.cfg)
+        host = self.cfg.get("server", "host")
+        server = await asyncio.start_server(self.handle_conn, host, self.port, reuse_address=True)
+        disc = None
+        if self.cfg.getbool("system", "discovery"):
+            try:
+                disc = await start_responder(self.cfg.getint("system", "discovery_port"), self.discovery_info)
+            except OSError as e:
+                log.warning("discovery disabled: %s", e)
+        self.pump.start()
+        asyncio.create_task(self.stats_loop())
+        urls = ", ".join(f"http://{ip}:{self.port}/" for ip in local_ipv4_addresses()) or f"http://<ip>:{self.port}/"
+        log.info("ScreenBridge %s listening on %s:%d  ->  open %s", __version__, host, self.port, urls)
+        stop = self.stop_event = asyncio.Event()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            try:
+                self.loop.add_signal_handler(sig, stop.set)
+            except (NotImplementedError, RuntimeError):
+                pass
+        async with server:
+            await stop.wait()
+        log.info("shutting down")
+        self.pump.stop_flag = True
+        self.demand.set()
+        self.pump.join(timeout=2)
+        self.input.close()
+        if disc:
+            disc.close()
+
+    def discovery_info(self) -> dict:
+        return {"service": "screenbridge", "version": __version__, "name": self.cfg.get("server", "name"),
+                "hostname": socket.gethostname(), "port": self.port, "token_required": bool(self.token)}
+
+
+def parse_args(argv=None):
+    ap = argparse.ArgumentParser(prog="screenbridge", description="ScreenBridge server (runs on the R36S)")
+    ap.add_argument("--config", help="path to screenbridge.conf")
+    ap.add_argument("--port", type=int)
+    ap.add_argument("--capture", choices=["auto", "drm", "fbdev", "synthetic"])
+    ap.add_argument("--fps", type=int)
+    ap.add_argument("--quality", type=int)
+    ap.add_argument("--scale", type=float)
+    ap.add_argument("--input", choices=["auto", "uinput", "simulated", "none"])
+    ap.add_argument("--no-discovery", action="store_true")
+    ap.add_argument("--diagnose", action="store_true", help="probe capture/encode/input and exit")
+    ap.add_argument("-v", "--verbose", action="store_true")
+    return ap.parse_args(argv)
+
+
+def main(argv=None) -> int:
+    args = parse_args(argv)
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
+                        format="%(asctime)s %(levelname).1s %(name)s: %(message)s", datefmt="%H:%M:%S")
+    overrides = {
+        "server": {"port": args.port},
+        "capture": {"backend": args.capture},
+        "stream": {"fps": args.fps, "quality": args.quality, "scale": args.scale},
+        "input": {"backend": args.input},
+        "system": {"discovery": "false" if args.no_discovery else None},
+    }
+    cfg = config_mod.load(args.config, overrides)
+    if args.diagnose:
+        from .diagnose import run as run_diag
+        return run_diag(cfg)
+    log.info("config sources: %s", cfg.sources or ["built-in defaults"])
+    app = App(cfg)
+    try:
+        asyncio.run(app.run())
+    except KeyboardInterrupt:
+        pass
+    except OSError as e:
+        log.error("%s", e)
+        return 1
+    if app.restart_requested:
+        log.info("restarting to apply new settings")
+        server_dir = str(config_mod.PROJECT_ROOT / "server")
+        os.environ["PYTHONPATH"] = server_dir + os.pathsep + os.environ.get("PYTHONPATH", "")
+        os.chdir(server_dir)
+        os.execv(sys.executable, [sys.executable, "-m", "screenbridge"] + list(argv if argv is not None else sys.argv[1:]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

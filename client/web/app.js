@@ -1,0 +1,534 @@
+/* ScreenBridge web client — runs on iPad Safari, desktop browsers and inside
+ * the Windows desktop app (which serves this same page from a local launcher).
+ *
+ * Latency notes:
+ *  - Every frame is an independent JPEG decoded natively by the browser
+ *    (createImageBitmap, off the main thread where supported).
+ *  - We draw immediately (no requestAnimationFrame wait) and then ack, which
+ *    lets the server capture the next frame. Frames that decode out of order
+ *    are dropped, never queued.
+ */
+(() => {
+  "use strict";
+
+  const $ = (id) => document.getElementById(id);
+  const canvas = $("screen");
+  const ctx = canvas.getContext("2d", { alpha: false, desynchronized: true });
+  const qs = new URLSearchParams(location.search);
+
+  const MODE_INFO = {
+    touch: ["Toque (touchscreen)", "Toque/clique vira toque na tela do console. Ideal para DS/3DS em núcleos com suporte a ponteiro."],
+    absmouse: ["Mouse absoluto", "O ponteiro do console pula para onde você clicou/tocou."],
+    mouse: ["Mouse relativo", "Movimentos relativos. No PC clique na imagem para capturar o mouse (Esc libera)."],
+    stick: ["Cursor L3 (analógico)", "Arraste para mover o cursor controlado pelo analógico; toque rápido/clique = botão da stylus. Requer gamepad_merge no servidor."],
+  };
+
+  // ---- persisted preferences (per browser) -------------------------------
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem("sb." + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+    set(k, v) { try { localStorage.setItem("sb." + k, JSON.stringify(v)); } catch { /* private mode */ } },
+  };
+  const prefs = {
+    mode: store.get("mode", "touch"), sens: store.get("sens", 1), rotation: store.get("rotation", "auto"),
+    pixel: store.get("pixel", false), hud: store.get("hud", false), input: store.get("input", true),
+    autoplay: store.get("autoplay", true), fit: store.get("fit", "contain"), autofs: store.get("autofs", false),
+  };
+  // Opened from the iPad home screen / installed as a PC app: no browser UI.
+  const standalone = matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches || navigator.standalone === true;
+
+  // ---- state ---------------------------------------------------------------
+  let launcher = false;
+  let host = qs.get("host") || "";
+  let token = qs.get("token") || store.get("token", "");
+  let ws = null, info = null, playing = false, wantPlay = prefs.autoplay;
+  let reconnectTimer = null, backoff = 500;
+  let lastDrawn = -1, fbW = 640, fbH = 480, rotation = 0;
+  let drawn = 0, fpsShown = 0, lastFpsT = performance.now();
+  let rtt = null, pingId = 0, pings = {};
+  let stats = {};
+  let wakeLock = null;
+
+  // ---- UI helpers ------------------------------------------------------------
+  function setStatus(state, text) { $("status").dataset.state = state; $("status-text").textContent = text; }
+  function overlay(title, sub) {
+    if (!title) { $("overlay").classList.add("hidden"); return; }
+    $("overlay").classList.remove("hidden"); $("overlay-title").textContent = title; $("overlay-sub").textContent = sub || "";
+  }
+  function setPlaying(p) {
+    playing = p;
+    $("mini-play").textContent = p ? "■" : "▶";
+    $("btn-play").textContent = p ? "■ Parar" : "▶ Iniciar";
+    $("btn-play").classList.toggle("primary", !p);
+    if (p) requestWakeLock(); else releaseWakeLock();
+  }
+
+  function fillModes(modes) {
+    const avail = modes && modes.length ? modes : [];
+    for (const sel of [$("in-mode"), $("mode-quick")]) {
+      sel.innerHTML = "";
+      for (const m of Object.keys(MODE_INFO)) {
+        const o = document.createElement("option");
+        o.value = m; o.textContent = MODE_INFO[m][0] + (avail.includes(m) ? "" : " (indisponível)");
+        o.disabled = !avail.includes(m);
+        sel.appendChild(o);
+      }
+      const off = document.createElement("option"); off.value = "off"; off.textContent = "Somente visualizar"; sel.appendChild(off);
+    }
+    let m = store.get("mode", "touch"); // the user's choice survives servers lacking a mode
+    if (m !== "off" && !avail.includes(m)) m = avail[0] || "off";
+    prefs.mode = m;
+    $("in-mode").value = $("mode-quick").value = prefs.mode;
+    updateModeHint();
+  }
+  function updateModeHint() {
+    $("mode-hint").textContent = prefs.mode === "off" ? "Nenhuma entrada é enviada ao console." : MODE_INFO[prefs.mode][1];
+    canvas.classList.toggle("nocursor", prefs.mode === "mouse" || prefs.mode === "stick");
+  }
+
+  // ---- layout: fit the canvas to the stage ------------------------------------
+  //  contain = keep aspect (black bars) · stretch = fill everything
+  //  cover = keep aspect, fill, crop edges · integer = sharpest integer scale
+  function layout() {
+    const st = $("stage").getBoundingClientRect();
+    const cw = canvas.width, ch = canvas.height;
+    let w, h;
+    if (prefs.fit === "stretch") { w = st.width; h = st.height; }
+    else {
+      let s = prefs.fit === "cover" ? Math.max(st.width / cw, st.height / ch) : Math.min(st.width / cw, st.height / ch);
+      if (prefs.fit === "integer" && s >= 1) s = Math.floor(s);
+      w = cw * s; h = ch * s;
+    }
+    canvas.style.width = Math.floor(w) + "px";
+    canvas.style.height = Math.floor(h) + "px";
+  }
+  window.addEventListener("resize", layout);
+
+  function effectiveRotation() {
+    if (prefs.rotation !== "auto") return parseInt(prefs.rotation, 10);
+    return info && info.display ? info.display.rotation || 0 : 0;
+  }
+
+  // ---- connection ----------------------------------------------------------------
+  function wsUrl() {
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    return `${proto}//${host}/ws` + (token ? `?token=${encodeURIComponent(token)}` : "");
+  }
+
+  function connect() {
+    clearTimeout(reconnectTimer);
+    if (ws) { ws.onclose = null; ws.close(); ws = null; }
+    if (!host) { setStatus("idle", "Sem console"); overlay("Nenhum console selecionado", launcher ? "Abra as configurações e escolha o R36S." : ""); return; }
+    setStatus("wait", "Conectando…");
+    overlay("Conectando a " + host + "…", "");
+    let sock;
+    try { sock = new WebSocket(wsUrl()); } catch (e) { scheduleReconnect(); return; }
+    sock.binaryType = "arraybuffer";
+    ws = sock;
+    sock.onopen = () => {
+      backoff = 500;
+      send({ t: "hello", client: launcher ? "desktop" : "web" });
+      setStatus("ok", "Conectado");
+      if (launcher) store.set("lastHost", host);
+      renderDevices();
+      if (wantPlay) start();
+      else overlay("Conectado", "Toque em ▶ Iniciar para ver a tela.");
+    };
+    sock.onmessage = (ev) => {
+      if (typeof ev.data === "string") onJson(JSON.parse(ev.data));
+      else onFrame(ev.data);
+    };
+    sock.onclose = () => {
+      if (ws !== sock) return;
+      ws = null; setPlaying(false);
+      setStatus("bad", "Desconectado");
+      overlay("Conexão perdida", "Tentando reconectar…");
+      scheduleReconnect();
+    };
+  }
+  function scheduleReconnect() {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(connect, backoff);
+    backoff = Math.min(5000, backoff * 2);
+  }
+  function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
+
+  function start() { wantPlay = true; send({ t: "start" }); setPlaying(true); overlay(lastDrawn < 0 ? "Aguardando imagem…" : null); }
+  function stop() { wantPlay = false; send({ t: "stop" }); setPlaying(false); overlay("Transmissão pausada", "Toque em ▶ Iniciar para continuar."); }
+
+  function onJson(m) {
+    if (m.t === "hello") {
+      info = m;
+      $("device-name").textContent = `${m.name} · ${m.capture && m.capture.backend ? m.capture.backend : "aguardando"}`;
+      $("version").textContent = `Servidor ScreenBridge ${m.version} em ${m.hostname}`;
+      fillModes(m.input && m.input.modes);
+      applySettingsToUI(m.settings);
+      if (m.capture_error) overlay("Erro de captura", m.capture_error);
+      rotation = effectiveRotation();
+      $("ipad-hint").textContent = m.urls && m.urls.length ? `No iPad, abra no Safari: ${m.urls[0]}` : "";
+    } else if (m.t === "settings") {
+      applySettingsToUI(m);
+    } else if (m.t === "stats") {
+      stats = m; renderStats();
+      if (m.error && lastDrawn < 0) overlay("Erro de captura", m.error);
+    } else if (m.t === "pong") {
+      const t0 = pings[m.id]; delete pings[m.id];
+      if (t0 !== undefined) { const r = performance.now() - t0; rtt = rtt === null ? r : rtt * 0.7 + r * 0.3; }
+    } else if (m.t === "error") {
+      overlay("Erro no console", m.msg);
+    }
+  }
+
+  // ---- frames --------------------------------------------------------------------
+  const decode = typeof createImageBitmap === "function"
+    ? (blob) => createImageBitmap(blob)
+    : (blob) => new Promise((res, rej) => { const img = new Image(); const u = URL.createObjectURL(blob);
+        img.onload = () => { URL.revokeObjectURL(u); res(img); }; img.onerror = rej; img.src = u; });
+
+  function onFrame(buf) {
+    const dv = new DataView(buf);
+    if (dv.getUint8(0) !== 0x53) return;
+    const seq = dv.getUint32(4, true), tc = dv.getFloat64(8, true);
+    const w = dv.getUint16(24, true), h = dv.getUint16(26, true);
+    const t0 = performance.now();
+    decode(new Blob([new Uint8Array(buf, 28)], { type: "image/jpeg" })).then((img) => {
+      if (seq > lastDrawn) {
+        lastDrawn = seq;
+        draw(img, w, h);
+      }
+      if (img.close) img.close();
+      send({ t: "ack", seq, tc, decode_ms: +(performance.now() - t0).toFixed(2) });
+    }).catch(() => send({ t: "ack", seq, tc }));
+  }
+
+  function draw(img, w, h) {
+    const rot = effectiveRotation();
+    const cw = rot % 180 ? h : w, ch = rot % 180 ? w : h;
+    if (canvas.width !== cw || canvas.height !== ch || rot !== rotation) {
+      canvas.width = cw; canvas.height = ch; rotation = rot; layout();
+    }
+    fbW = w; fbH = h;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (rot === 90) ctx.setTransform(0, 1, -1, 0, cw, 0);
+    else if (rot === 180) ctx.setTransform(-1, 0, 0, -1, cw, ch);
+    else if (rot === 270) ctx.setTransform(0, -1, 1, 0, 0, ch);
+    ctx.imageSmoothingEnabled = !prefs.pixel;
+    ctx.drawImage(img, 0, 0, w, h);
+    drawn++;
+    if (!$("overlay").classList.contains("hidden") && playing) overlay(null);
+  }
+
+  // ---- metrics ----------------------------------------------------------------------
+  setInterval(() => {
+    const now = performance.now();
+    fpsShown = drawn * 1000 / (now - lastFpsT); drawn = 0; lastFpsT = now;
+    $("chip-fps").textContent = playing ? fpsShown.toFixed(0) : "–";
+    const lat = latency();
+    $("chip-lat").textContent = playing && lat !== null ? lat.toFixed(0) : "–";
+    if (ws && ws.readyState === 1) { pings[++pingId] = performance.now(); send({ t: "ping", id: pingId }); }
+    renderStats();
+  }, 1000);
+
+  function latency() {
+    // e2e = server capture -> our ack arriving back at the server.
+    // Subtract half the round-trip to estimate capture -> on our screen.
+    if (!stats.e2e_ms) return null;
+    return Math.max(0, stats.e2e_ms - (rtt || 0) / 2);
+  }
+
+  function renderStats() {
+    const f = (v, d = 1, u = "") => (v === undefined || v === null ? "–" : (+v).toFixed(d) + u);
+    const rows = [
+      ["Latência estimada", f(latency(), 0, " ms")],
+      ["Ida e volta na rede (RTT)", f(rtt, 1, " ms")],
+      ["FPS exibido", f(fpsShown, 0)],
+      ["FPS enviado / capturado", `${f(stats.sent_fps, 0)} / ${f(stats.capture_fps, 0)}`],
+      ["Captura no console", f(stats.capture_ms, 2, " ms")],
+      ["Codificação JPEG", f(stats.encode_ms, 2, " ms")],
+      ["Decodificação aqui", f(stats.client_decode_ms, 2, " ms")],
+      ["Tamanho do quadro", f(stats.frame_kb, 1, " KB")],
+      ["Banda", f(stats.kbps / 1000, 2, " Mbit/s")],
+      ["CPU do ScreenBridge", f(stats.server_cpu, 0, "% de 1 núcleo")],
+      ["CPU total do console", f(stats.system_cpu, 0, "%")],
+      ["Temperatura", f(stats.temp_c, 0, " °C")],
+      ["Bateria", f(stats.battery, 0, "%")],
+      ["Quadros iguais ignorados", f(stats.skipped_unchanged, 0)],
+      ["Captura / encoder", `${stats.backend || "–"} / ${stats.encoder || "–"}`],
+    ];
+    $("stats-table").innerHTML = rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
+    const hud = $("hud");
+    hud.classList.toggle("hidden", !prefs.hud || !playing);
+    if (prefs.hud) hud.textContent =
+      `lat ${f(latency(), 0)}ms  rtt ${f(rtt, 0)}ms  fps ${f(fpsShown, 0)}\n` +
+      `cap ${f(stats.capture_ms, 1)}ms enc ${f(stats.encode_ms, 1)}ms dec ${f(stats.client_decode_ms, 1)}ms\n` +
+      `${f(stats.frame_kb, 0)}KB  ${f(stats.kbps / 1000, 1)}Mb/s  cpu ${f(stats.server_cpu, 0)}%/${f(stats.system_cpu, 0)}%  ${f(stats.temp_c, 0)}°C`;
+  }
+
+  // ---- settings ------------------------------------------------------------------------
+  function applySettingsToUI(s) {
+    if (!s) return;
+    $("in-quality").value = s.quality; $("out-quality").textContent = s.quality;
+    $("in-fps").value = String(s.fps);
+    $("in-scale").value = String(s.scale);
+    $("in-inflight").value = String(Math.min(3, s.max_inflight));
+  }
+  function pushSettings() {
+    send({ t: "settings", quality: +$("in-quality").value, fps: +$("in-fps").value,
+      scale: +$("in-scale").value, max_inflight: +$("in-inflight").value });
+  }
+  $("in-quality").addEventListener("input", () => { $("out-quality").textContent = $("in-quality").value; });
+  for (const id of ["in-quality", "in-fps", "in-scale", "in-inflight"]) $(id).addEventListener("change", pushSettings);
+  $("in-rotation").value = prefs.rotation;
+  $("in-rotation").addEventListener("change", () => { prefs.rotation = $("in-rotation").value; store.set("rotation", prefs.rotation); });
+  $("in-pixel").checked = prefs.pixel;
+  canvas.classList.toggle("pixel", prefs.pixel);
+  $("in-pixel").addEventListener("change", () => { prefs.pixel = $("in-pixel").checked; store.set("pixel", prefs.pixel); canvas.classList.toggle("pixel", prefs.pixel); });
+  $("in-hud").checked = prefs.hud;
+  $("in-hud").addEventListener("change", () => { prefs.hud = $("in-hud").checked; store.set("hud", prefs.hud); renderStats(); });
+  $("in-sens").value = prefs.sens; $("out-sens").textContent = (+prefs.sens).toFixed(1);
+  $("in-sens").addEventListener("input", () => { prefs.sens = +$("in-sens").value; $("out-sens").textContent = prefs.sens.toFixed(1); store.set("sens", prefs.sens); });
+  $("in-input").checked = prefs.input;
+  $("in-input").addEventListener("change", () => { prefs.input = $("in-input").checked; store.set("input", prefs.input); });
+  function setMode(m) {
+    releaseAll(); prefs.mode = m; store.set("mode", m);
+    $("in-mode").value = $("mode-quick").value = m; updateModeHint();
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
+  $("in-mode").addEventListener("change", () => setMode($("in-mode").value));
+  $("mode-quick").addEventListener("change", () => setMode($("mode-quick").value));
+
+  $("in-fit").value = prefs.fit;
+  $("in-fit").addEventListener("change", () => { prefs.fit = $("in-fit").value; store.set("fit", prefs.fit); layout(); });
+  $("in-autofs").checked = prefs.autofs;
+  $("in-autofs").addEventListener("change", () => { prefs.autofs = $("in-autofs").checked; store.set("autofs", prefs.autofs); });
+  $("btn-play").addEventListener("click", () => {
+    if (playing) stop();
+    else { start(); if (prefs.autofs && !isFullscreen()) toggleFullscreen(); }
+  });
+  $("mini-play").addEventListener("click", () => (playing ? stop() : start()));
+  $("mini-settings").addEventListener("click", () => $("panel").classList.toggle("hidden"));
+  $("mini-exit").addEventListener("click", () => { if (isFullscreen()) toggleFullscreen(); else setImmersive(false); });
+  $("btn-settings").addEventListener("click", () => $("panel").classList.toggle("hidden"));
+  $("btn-close").addEventListener("click", () => $("panel").classList.add("hidden"));
+  $("btn-full").addEventListener("click", toggleFullscreen);
+  // Immersive = only the game on screen (+ a control strip that fades in on
+  // activity). Used in real fullscreen, in the installed app and as a fallback
+  // where the Fullscreen API is missing (iPhone, some iPad versions).
+  function isFullscreen() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  function setImmersive(on) {
+    document.body.classList.toggle("immersive", on);
+    $("panel").classList.add("hidden");
+    if (on) pokeMini();
+    setTimeout(layout, 60);
+  }
+  function toggleFullscreen() {
+    const el = document.documentElement;
+    if (isFullscreen()) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (req) {
+      try {
+        const r = req.call(el, { navigationUI: "hide" });
+        if (r && r.catch) r.catch(() => setImmersive(!document.body.classList.contains("immersive")));
+        if (screen.orientation && screen.orientation.lock) screen.orientation.lock("landscape").catch(() => {});
+      } catch { setImmersive(!document.body.classList.contains("immersive")); }
+    } else setImmersive(!document.body.classList.contains("immersive"));
+  }
+  function onFsChange() { setImmersive(isFullscreen() || standalone); }
+  document.addEventListener("fullscreenchange", onFsChange);
+  document.addEventListener("webkitfullscreenchange", onFsChange);
+  let miniTimer = null;
+  function pokeMini() {
+    if (!document.body.classList.contains("immersive")) return;
+    document.body.classList.add("show-mini");
+    clearTimeout(miniTimer);
+    miniTimer = setTimeout(() => document.body.classList.remove("show-mini"), 2500);
+  }
+  document.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse") pokeMini(); });
+  document.addEventListener("pointerdown", pokeMini);
+  window.addEventListener("resize", () => setTimeout(layout, 50));
+  document.addEventListener("keydown", (e) => {
+    if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+    if (e.key === "f" || e.key === "F" || e.key === "F11") { e.preventDefault(); toggleFullscreen(); }
+    else if (e.key === "s" || e.key === "S") $("panel").classList.toggle("hidden");
+    else if (e.key === "Escape" && document.body.classList.contains("immersive")) document.body.classList.remove("immersive");
+  });
+
+  // Pause streaming while the tab is hidden: saves console CPU and battery.
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { if (playing) { send({ t: "stop" }); setPlaying(false); wantPlay = true; } }
+    else if (wantPlay && ws && ws.readyState === 1) start();
+  });
+  async function requestWakeLock() {
+    try { if ("wakeLock" in navigator && !wakeLock) wakeLock = await navigator.wakeLock.request("screen"); } catch { /* optional */ }
+  }
+  function releaseWakeLock() { if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; } }
+
+  // ---- input -------------------------------------------------------------------------------
+  // Map a client point to framebuffer-normalised coordinates (undo view rotation).
+  function toFb(clientX, clientY) {
+    const r = canvas.getBoundingClientRect();
+    const u = Math.min(1, Math.max(0, (clientX - r.left) / r.width));
+    const v = Math.min(1, Math.max(0, (clientY - r.top) / r.height));
+    switch (rotation) {
+      case 90: return [v, 1 - u];
+      case 180: return [1 - u, 1 - v];
+      case 270: return [1 - v, u];
+      default: return [u, v];
+    }
+  }
+  function toFbDelta(dxPx, dyPx) {
+    const r = canvas.getBoundingClientRect();
+    const du = dxPx / r.width * prefs.sens, dv = dyPx / r.height * prefs.sens;
+    switch (rotation) {
+      case 90: return [dv, -du];
+      case 180: return [-du, -dv];
+      case 270: return [-dv, du];
+      default: return [du, dv];
+    }
+  }
+  const round4 = (x) => Math.round(x * 10000) / 10000;
+  function sendInput(m) { if (prefs.input && prefs.mode !== "off" && playing) send({ t: "input", ...m }); }
+
+  // Throttle high-rate moves to ~125 Hz, always delivering the latest point.
+  let moveTimer = null, pendingMove = null, lastMoveT = 0;
+  function sendMove(m) {
+    const now = performance.now();
+    if (now - lastMoveT >= 8) { lastMoveT = now; sendInput(m); pendingMove = null; return; }
+    if (m.dx !== undefined && pendingMove && pendingMove.dx !== undefined) { m.dx += pendingMove.dx; m.dy += pendingMove.dy; }
+    pendingMove = m;
+    if (!moveTimer) moveTimer = setTimeout(() => { moveTimer = null; if (pendingMove) { lastMoveT = performance.now(); sendInput(pendingMove); pendingMove = null; } }, 8);
+  }
+
+  let active = null; // {id, type, x, y, t, moved, last:[x,y]}
+  function releaseAll() {
+    if (!active) return;
+    const m = prefs.mode;
+    if (m === "touch" || m === "absmouse") sendInput({ kind: m, action: "up", x: 0, y: 0 });
+    else if (m === "mouse") sendInput({ kind: "mouse", action: "up", button: 0 });
+    else if (m === "stick") sendInput({ kind: "stick", action: "up" });
+    active = null;
+  }
+
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+  canvas.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    if (active && active.id !== e.pointerId) return; // single touch point
+    canvas.setPointerCapture(e.pointerId);
+    const m = prefs.mode;
+    const [x, y] = toFb(e.clientX, e.clientY);
+    active = { id: e.pointerId, type: e.pointerType, t: performance.now(), sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, moved: 0 };
+    if (m === "touch") sendInput({ kind: "touch", action: "down", x: round4(x), y: round4(y) });
+    else if (m === "absmouse") sendInput({ kind: "absmouse", action: "down", x: round4(x), y: round4(y), button: e.button === 2 ? 2 : 0 });
+    else if (m === "mouse") {
+      if (e.pointerType === "mouse") {
+        if (!document.pointerLockElement && canvas.requestPointerLock) { canvas.requestPointerLock(); active = null; return; }
+        sendInput({ kind: "mouse", action: "down", button: e.button === 2 ? 2 : e.button === 1 ? 1 : 0 });
+      }
+    } else if (m === "stick" && e.pointerType === "mouse") sendInput({ kind: "stick", action: "down" });
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    const m = prefs.mode;
+    const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+    const last = evs.length ? evs[evs.length - 1] : e;
+    if (m === "touch" || m === "absmouse") {
+      if (m === "touch" && (!active || active.id !== e.pointerId)) return;
+      if (m === "absmouse" && e.pointerType !== "mouse" && !active) return;
+      const [x, y] = toFb(last.clientX, last.clientY);
+      sendMove({ kind: m, action: "move", x: round4(x), y: round4(y) });
+      return;
+    }
+    // relative modes
+    let dx = 0, dy = 0;
+    if (document.pointerLockElement === canvas || (e.pointerType === "mouse" && m === "stick")) {
+      dx = e.movementX || 0; dy = e.movementY || 0;
+    } else if (active && active.id === e.pointerId) {
+      dx = e.clientX - active.lx; dy = e.clientY - active.ly;
+      active.lx = e.clientX; active.ly = e.clientY;
+      active.moved += Math.abs(dx) + Math.abs(dy);
+    } else return;
+    if (!dx && !dy) return;
+    const [fx, fy] = toFbDelta(dx, dy);
+    sendMove({ kind: m === "stick" ? "stick" : "mouse", dx: round4(fx), dy: round4(fy) });
+  });
+  function pointerEnd(e) {
+    if (!active || active.id !== e.pointerId) return;
+    const m = prefs.mode;
+    const [x, y] = toFb(e.clientX, e.clientY);
+    const tap = performance.now() - active.t < 250 && active.moved < 12;
+    if (m === "touch") sendInput({ kind: "touch", action: "up", x: round4(x), y: round4(y) });
+    else if (m === "absmouse") sendInput({ kind: "absmouse", action: "up", x: round4(x), y: round4(y), button: e.button === 2 ? 2 : 0 });
+    else if (m === "mouse") {
+      if (active.type === "mouse") sendInput({ kind: "mouse", action: "up", button: e.button === 2 ? 2 : e.button === 1 ? 1 : 0 });
+      else if (tap) { sendInput({ kind: "mouse", action: "down", button: 0 }); setTimeout(() => sendInput({ kind: "mouse", action: "up", button: 0 }), 60); }
+    } else if (m === "stick") {
+      if (active.type === "mouse") sendInput({ kind: "stick", action: "up" });
+      else if (tap) { sendInput({ kind: "stick", action: "down" }); setTimeout(() => sendInput({ kind: "stick", action: "up" }), 80); }
+    }
+    active = null;
+  }
+  canvas.addEventListener("pointerup", pointerEnd);
+  canvas.addEventListener("pointercancel", pointerEnd);
+  canvas.addEventListener("wheel", (e) => e.preventDefault(), { passive: false });
+  // Block iOS page gestures (double-tap zoom, pinch, rubber-band) over the game.
+  document.addEventListener("gesturestart", (e) => e.preventDefault());
+  document.addEventListener("touchmove", (e) => { if (e.target === canvas) e.preventDefault(); }, { passive: false });
+
+  // ---- device discovery (desktop launcher only) ---------------------------------------------
+  let devices = [];
+  function renderDevices() {
+    const list = $("device-list");
+    if (!launcher) { $("sec-devices").classList.add("hidden"); return; }
+    list.innerHTML = "";
+    if (!devices.length) list.innerHTML = '<p class="hint">Nenhum console encontrado ainda.</p>';
+    for (const d of devices) {
+      const el = document.createElement("div");
+      const h = `${d.ip}:${d.port}`;
+      el.className = "device" + (h === host ? " active" : "");
+      el.innerHTML = `<div><b></b><br><small></small></div><span>${h === host ? "✓" : "Conectar"}</span>`;
+      el.querySelector("b").textContent = d.name || d.hostname;
+      el.querySelector("small").textContent = `${h} · v${d.version}`;
+      el.addEventListener("click", () => { host = h; connect(); });
+      list.appendChild(el);
+    }
+  }
+  async function scan() {
+    if (!launcher) return;
+    $("scan-status").textContent = "Procurando…";
+    try {
+      const r = await fetch("/api/discover", { cache: "no-store" });
+      devices = await r.json();
+      $("scan-status").textContent = devices.length ? `${devices.length} encontrado(s)` : "Nada encontrado — digite o IP.";
+    } catch { $("scan-status").textContent = "Falha na busca"; }
+    renderDevices();
+    if (!host && devices.length) { host = `${devices[0].ip}:${devices[0].port}`; connect(); }
+  }
+  $("btn-scan").addEventListener("click", scan);
+  $("btn-connect").addEventListener("click", () => {
+    let h = $("host-input").value.trim().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+    if (!h) return;
+    if (!/:\d+$/.test(h)) h += ":8090";
+    host = h; connect();
+  });
+
+  // ---- boot ------------------------------------------------------------------------------------
+  async function boot() {
+    fillModes([]);
+    if (standalone) setImmersive(true);
+    if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
+    try {
+      const r = await fetch("/api/launcher", { cache: "no-store" });
+      if (r.ok) launcher = true;
+    } catch { /* served by the console itself */ }
+    if (!launcher && !host) host = location.host;
+    if (launcher) {
+      $("sec-devices").classList.remove("hidden");
+      host = host || store.get("lastHost", "");
+      if (host) $("host-input").value = host;
+      if (!host) $("panel").classList.remove("hidden");
+      scan();
+    } else renderDevices();
+    if (qs.get("token")) store.set("token", token);
+    layout();
+    connect();
+  }
+  boot();
+})();

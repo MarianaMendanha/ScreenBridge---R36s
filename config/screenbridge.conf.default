@@ -1,0 +1,57 @@
+# ScreenBridge configuration (INI). Every key is optional: missing keys use
+# the built-in defaults shown here. After editing, restart ScreenBridge.
+# Full reference: docs/USAGE.md
+
+[server]
+port = 8090
+name = R36S
+# Set a secret to require ?token=... on every client (recommended on shared Wi-Fi).
+token =
+
+[capture]
+# auto = DRM/KMS first (sees the game), then /dev/fb0. Also: drm | fbdev | synthetic
+backend = auto
+drm_device = /dev/dri/card0
+fb_device = /dev/fb0
+# View rotation sent to clients: auto | 0 | 90 | 180 | 270
+rotation = auto
+skip_unchanged = true
+
+[stream]
+fps = 30
+quality = 70
+# 1.0 native | 0.75 (needs Pillow) | 0.5 (no dependency)
+scale = 1.0
+subsampling = 420
+# 1 = lowest latency, 2 = smoother on Wi-Fi
+max_inflight = 2
+idle_release_s = 10
+encoder = auto
+
+[input]
+enabled = true
+backend = auto
+# Additional virtual devices (physical controls are never replaced):
+#   touch    = touchscreen (RetroArch/melonDS, SDL apps with touch)
+#   absmouse = absolute mouse pointer
+#   mouse    = relative mouse
+devices = touch,absmouse
+display_size = 640x480
+# EXPERIMENTAL: drive the emulator's stylus cursor stick from the PC/iPad.
+# Grabs the physical gamepad and re-exposes a clone (physical input is
+# forwarded). Start ScreenBridge BEFORE launching the game. See docs/USAGE.md.
+gamepad_merge = false
+gamepad_device = auto
+# Arch-R DraStic: right stick moves the stylus, R3 taps.
+stick_axes = ABS_RX,ABS_RY
+stylus_button = BTN_THUMBR
+stick_gain = 40
+input_rotation = 0
+
+[system]
+# Lower priority than the game (0..19). Higher = more polite.
+nice = 10
+# Pin to one CPU, e.g. 3. Empty = let the scheduler decide.
+cpu_affinity =
+discovery = true
+discovery_port = 47800

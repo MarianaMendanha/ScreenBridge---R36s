@@ -1,0 +1,182 @@
+"""Unit tests (stdlib unittest). Run: python3 -m unittest discover -s tests -v"""
+
+import asyncio
+import io
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
+
+from screenbridge import config as config_mod  # noqa: E402
+from screenbridge.capture import drm  # noqa: E402
+from screenbridge.capture.base import Frame  # noqa: E402
+from screenbridge.capture.synthetic import SyntheticCapture  # noqa: E402
+from screenbridge.input import uinput  # noqa: E402
+from screenbridge.input.manager import InputManager, _rot_delta, rotate_point  # noqa: E402
+from screenbridge.input.simulated import PointerState  # noqa: E402
+from screenbridge.input.stick import StickMapper, to_axis  # noqa: E402
+from screenbridge.streaming import encoder as enc  # noqa: E402
+from screenbridge.streaming.protocol import HEADER, pack_frame_header, unpack_frame_header  # noqa: E402
+from screenbridge.streaming.websocket import OP_TEXT, WebSocket, accept_key, build_frame  # noqa: E402
+
+
+class TestKernelABI(unittest.TestCase):
+    """Struct sizes / ioctl numbers must match the Linux UAPI headers exactly."""
+
+    def test_drm_struct_sizes(self):
+        self.assertEqual(drm._CARD_RES.size, 64)
+        self.assertEqual(drm._CRTC.size, 104)
+        self.assertEqual(drm._FB_CMD.size, 28)
+        self.assertEqual(drm._FB_CMD2.size, 104)
+        self.assertEqual(drm._GET_PLANE.size, 32)
+        self.assertEqual(drm._PLANE_RES.size, 16)
+        self.assertEqual(drm._PRIME.size, 12)
+
+    def test_drm_ioctl_numbers(self):
+        self.assertEqual(drm.DRM_IOCTL_MODE_GETRESOURCES, 0xC04064A0)
+        self.assertEqual(drm.DRM_IOCTL_MODE_GETCRTC, 0xC06864A1)
+        self.assertEqual(drm.DRM_IOCTL_MODE_GETFB, 0xC01C64AD)
+        self.assertEqual(drm.DRM_IOCTL_MODE_GETFB2, 0xC06864CE)
+        self.assertEqual(drm.DRM_IOCTL_MODE_GETPLANE, 0xC02064B6)
+        self.assertEqual(drm.DRM_IOCTL_MODE_GETPLANERESOURCES, 0xC01064B5)
+        self.assertEqual(drm.DRM_IOCTL_PRIME_HANDLE_TO_FD, 0xC00C642D)
+        self.assertEqual(drm.DRM_IOCTL_SET_CLIENT_CAP, 0x4010640D)
+        self.assertEqual(drm.DRM_IOCTL_MODE_MAP_DUMB, 0xC01064B3)
+        self.assertEqual(drm.DMA_BUF_IOCTL_SYNC, 0x40086200)
+
+    def test_uinput_abi(self):
+        self.assertEqual(uinput.UINPUT_USER_DEV.size, 1116)
+        self.assertEqual(uinput.UI_SET_EVBIT, 0x40045564)
+        self.assertEqual(uinput.UI_DEV_CREATE, 0x5501)
+        self.assertEqual(uinput.EVIOCGRAB, 0x40044590)
+        self.assertEqual(uinput.EVIOCGABS(0), 0x80184540)
+        if sys.maxsize > 2**32:
+            self.assertEqual(uinput.INPUT_EVENT.size, 24)
+
+    def test_fourcc(self):
+        self.assertEqual(drm.fourcc_str(drm.fourcc("XR24")), "XR24")
+        self.assertEqual(drm.FOURCC_TO_FMT[drm.fourcc("XR24")][0], "BGRX")
+        self.assertEqual(uinput.code_from_name("btn_thumbr"), 0x13E)
+        self.assertEqual(uinput.code_from_name("ABS_RX"), 3)
+
+
+class TestProtocol(unittest.TestCase):
+    def test_header_roundtrip(self):
+        self.assertEqual(HEADER.size, 28)
+        h = unpack_frame_header(pack_frame_header(7, 1234.5, 1.5, 3.25, 640, 480, flags=1))
+        self.assertEqual((h["seq"], h["width"], h["height"], h["flags"]), (7, 640, 480, 1))
+        self.assertAlmostEqual(h["t_capture"], 1234.5)
+        self.assertAlmostEqual(h["encode_ms"], 3.25)
+
+    def test_accept_key_rfc6455(self):
+        self.assertEqual(accept_key("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+
+    def test_masked_frames_parse(self):
+        async def run():
+            r = asyncio.StreamReader()
+            payload = b'{"t":"ack"}' * 20  # > 125 bytes -> extended length
+            r.feed_data(build_frame(OP_TEXT, payload[:100], mask=True, fin=False))
+            r.feed_data(build_frame(0x0, payload[100:], mask=True))
+            r.feed_eof()
+            ws = WebSocket(r, None)
+            return await ws.recv()
+        op, data = asyncio.run(run())
+        self.assertEqual(op, OP_TEXT)
+        self.assertEqual(data, b'{"t":"ack"}' * 20)
+
+
+class TestEncoding(unittest.TestCase):
+    def setUp(self):
+        self.src = SyntheticCapture(pointer=PointerState())
+        self.src.open()
+
+    def test_encode_valid_jpeg(self):
+        try:
+            e = enc.create_encoder()
+        except enc.EncoderError:
+            self.skipTest("no JPEG encoder on this machine")
+        jpeg = e.encode(self.src.grab(), 70)
+        self.assertEqual(jpeg[:2], b"\xff\xd8")
+        self.assertEqual(jpeg[-2:], b"\xff\xd9")
+        try:
+            from PIL import Image
+        except ImportError:
+            return
+        img = Image.open(io.BytesIO(jpeg))
+        self.assertEqual(img.size, (640, 480))
+        # block colour survives encoding (top screen is blue-ish)
+        r, g, b = img.getpixel((320, 20))
+        self.assertGreater(b, r)
+
+    def test_half_nearest(self):
+        # 4x2 BGRX image, pixel value = index
+        px = b"".join(bytes((i, 0, 0, 0)) for i in range(8))
+        f = Frame(px, 4, 2, 16, "BGRX")
+        h = enc.half_nearest(f)
+        self.assertEqual((h.width, h.height, h.pitch), (2, 1, 16))
+        self.assertEqual(h.data[0], 0)
+        self.assertEqual(h.data[4], 2)
+
+    def test_half_scale_encodes(self):
+        try:
+            e = enc.create_encoder()
+        except enc.EncoderError:
+            self.skipTest("no JPEG encoder")
+        f = enc.scale_frame(self.src.grab(), 0.5)
+        self.assertEqual((f.width, f.height), (320, 240))
+        self.assertEqual(e.encode(f, 60)[:2], b"\xff\xd8")
+
+
+class TestInput(unittest.TestCase):
+    def test_rotation_matches_web_client(self):
+        # web client toFb(): 90 -> [v, 1-u]; server rotate_point inverse pairs.
+        for rot in (0, 90, 180, 270):
+            x, y = rotate_point(0.2, 0.7, rot)
+            self.assertTrue(0 <= x <= 1 and 0 <= y <= 1)
+        self.assertEqual(rotate_point(0.25, 0.5, 180), (0.75, 0.5))
+        self.assertEqual(_rot_delta(1, 0, 90), (0, 1))
+
+    def test_stick_mapper(self):
+        m = StickMapper(gain=40, deadzone=0.15, smoothing=0)
+        self.assertEqual(m.tick(10, 0), (0.0, 0.0))
+        m.add_motion(0.01, 0, 100)
+        dx, dy = m.tick(10, 105)
+        self.assertGreater(dx, 0.15)
+        self.assertEqual(dy, 0.0)
+        m.add_motion(1.0, 0, 110)
+        self.assertEqual(m.tick(10, 115)[0], 1.0)
+        self.assertEqual(m.tick(10, 400), (0.0, 0.0))  # released after inactivity
+        self.assertEqual(to_axis(0, -32768, 32767), 0)
+        self.assertEqual(to_axis(1, 0, 4096), 4096)
+
+    def _mgr(self):
+        cfg = config_mod.load(None, {"input": {"backend": "simulated"}})
+        p = PointerState()
+        return InputManager(cfg, p), p
+
+    def test_touch_and_release_on_disconnect(self):
+        mgr, p = self._mgr()
+        mgr.handle("c1", {"t": "input", "kind": "touch", "action": "down", "x": 0.3, "y": 0.9})
+        self.assertEqual((p.x, p.y, p.down), (0.3, 0.9, True))
+        mgr.release_client("c1")
+        self.assertFalse(p.down)
+
+    def test_rejects_garbage(self):
+        mgr, p = self._mgr()
+        mgr.handle("c1", {"kind": "touch", "action": "down", "x": "nan", "y": None})
+        mgr.handle("c1", {"kind": "touch", "action": "explode", "x": 5, "y": -3})
+        mgr.handle("c1", {"kind": "unknown"})
+        self.assertTrue(0 <= p.x <= 1 and 0 <= p.y <= 1)
+
+
+class TestConfig(unittest.TestCase):
+    def test_defaults_and_overrides(self):
+        cfg = config_mod.load(None, {"stream": {"fps": 45}})
+        self.assertEqual(cfg.getint("stream", "fps"), 45)
+        self.assertEqual(cfg.getint("server", "port"), 8090)
+        self.assertIn("touch", cfg.getlist("input", "devices"))
+
+
+if __name__ == "__main__":
+    unittest.main()

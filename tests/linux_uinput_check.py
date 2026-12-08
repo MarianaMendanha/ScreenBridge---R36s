@@ -1,0 +1,129 @@
+"""Linux-only integration check for the uinput path (needs root + /dev/uinput).
+
+Creates the virtual devices, injects events through InputManager and reads
+them back from /dev/input/eventN exactly as an emulator would.
+Run on the console or in a privileged Linux container:
+    sudo python3 tests/linux_uinput_check.py
+"""
+
+import os
+import select
+import sys
+import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
+
+from screenbridge import config as config_mod  # noqa: E402
+from screenbridge.input import uinput as ui  # noqa: E402
+from screenbridge.input.manager import InputManager  # noqa: E402
+
+
+def read_events(fd, timeout=0.5):
+    out, end = [], time.time() + timeout
+    while time.time() < end:
+        r, _, _ = select.select([fd], [], [], 0.05)
+        if r:
+            data = os.read(fd, 24 * 64)
+            for off in range(0, len(data), ui.INPUT_EVENT.size):
+                _, _, t, c, v = ui.INPUT_EVENT.unpack_from(data, off)
+                out.append((t, c, v))
+    return out
+
+
+def ensure_nodes():
+    """Containers have no udev: create missing /dev/input/eventN from sysfs."""
+    os.makedirs("/dev/input", exist_ok=True)
+    base = "/sys/class/input"
+    for n in os.listdir(base):
+        if n.startswith("event") and not os.path.exists(f"/dev/input/{n}"):
+            with open(f"{base}/{n}/dev") as f:
+                major, minor = (int(x) for x in f.read().split(":"))
+            os.mknod(f"/dev/input/{n}", 0o600 | 0o020000, os.makedev(major, minor))
+
+
+def main():
+    ok, why = ui.uinput_available()
+    if not ok:
+        print("SKIP:", why)
+        return 0
+    cfg = config_mod.load(None, {"input": {"backend": "uinput", "devices": "touch,absmouse,mouse"},
+                                 "capture": {"backend": "drm"}})
+    mgr = InputManager(cfg)
+    print("modes:", mgr.capabilities())
+    time.sleep(0.5)  # let udev create the nodes
+    ensure_nodes()
+    devs = {d["name"]: d for d in ui.list_devices()}
+    for name in ("ScreenBridge Touchscreen", "ScreenBridge Pointer", "ScreenBridge Mouse"):
+        assert name in devs, f"{name} not found in /dev/input: {list(devs)}"
+    touch = devs["ScreenBridge Touchscreen"]
+    assert ui.BTN_TOUCH in touch["keys"] and ui.ABS_MT_POSITION_X in touch["abs"]
+    assert touch["abs"][ui.ABS_X][2] == 639, touch["abs"][ui.ABS_X]
+
+    fd = os.open(touch["path"], os.O_RDONLY | os.O_NONBLOCK)
+    mgr.handle("c1", {"kind": "touch", "action": "down", "x": 0.5, "y": 0.25})
+    mgr.handle("c1", {"kind": "touch", "action": "move", "x": 1.0, "y": 1.0})
+    ev = read_events(fd)
+    assert (ui.EV_KEY, ui.BTN_TOUCH, 1) in ev, ev
+    assert (ui.EV_ABS, ui.ABS_X, 320) in ev and (ui.EV_ABS, ui.ABS_Y, 120) in ev, ev
+    assert (ui.EV_ABS, ui.ABS_X, 639) in ev and (ui.EV_ABS, ui.ABS_Y, 479) in ev, ev
+    mgr.release_client("c1")  # disconnect must lift the finger
+    ev = read_events(fd)
+    assert (ui.EV_KEY, ui.BTN_TOUCH, 0) in ev, ev
+    os.close(fd)
+
+    mfd = os.open(devs["ScreenBridge Mouse"]["path"], os.O_RDONLY | os.O_NONBLOCK)
+    mgr.handle("c2", {"kind": "mouse", "dx": 0.1, "dy": -0.05})
+    mgr.handle("c2", {"kind": "mouse", "action": "down", "button": 0})
+    ev = read_events(mfd)
+    assert (ui.EV_REL, ui.REL_X, 64) in ev and (ui.EV_REL, ui.REL_Y, -24) in ev, ev
+    assert (ui.EV_KEY, ui.BTN_LEFT, 1) in ev, ev
+    os.close(mfd)
+    mgr.close()
+    print("PASS: uinput touchscreen + mouse events verified through evdev")
+    check_merge()
+    return 0
+
+
+def check_merge():
+    from screenbridge.input.merge import GamepadMerge
+    # A fake "physical" pad shaped like the R36S joypad.
+    axes = {c: (-1800, 1800, 16, 128) for c in (ui.ABS_X, ui.ABS_Y, ui.ABS_RX, ui.ABS_RY)}
+    phys = ui.UInputDevice("Fake R36S Gamepad", keys=(ui.BTN_SOUTH, ui.BTN_EAST, ui.BTN_START, ui.BTN_THUMBL,
+                                                      ui.BTN_THUMBR), abs_axes=axes, vendor=0x1234, product=0x5678)
+    time.sleep(0.3)
+    ensure_nodes()
+    m = GamepadMerge("Fake R36S Gamepad", ("ABS_RX", "ABS_RY"), "BTN_THUMBR", 40)
+    m.start()
+    time.sleep(0.3)
+    ensure_nodes()
+    clones = [d for d in ui.list_devices() if d["name"] == "Fake R36S Gamepad" and d["path"] != m.info["path"]]
+    assert clones, "clone not created"
+    clone = clones[0]
+    assert (clone["vendor"], clone["product"]) == (0x1234, 0x5678)
+    assert clone["abs"][ui.ABS_RX][1:3] == (-1800, 1800)
+    cfd = os.open(clone["path"], os.O_RDONLY | os.O_NONBLOCK)
+    # physical button + left stick must pass straight through
+    phys.emit([(ui.EV_KEY, ui.BTN_SOUTH, 1), (ui.EV_ABS, ui.ABS_X, 900)])
+    ev = read_events(cfd, 0.3)
+    assert (ui.EV_KEY, ui.BTN_SOUTH, 1) in ev and (ui.EV_ABS, ui.ABS_X, 900) in ev, ev
+    # remote motion drives the right stick; stylus = R3
+    for _ in range(5):
+        m.stick_motion(0.01, 0.0)
+        time.sleep(0.01)
+    m.stylus(True)
+    ev = read_events(cfd, 0.3)
+    rx = [v for t, c, v in ev if t == ui.EV_ABS and c == ui.ABS_RX]
+    assert rx and max(rx) > 300, ev
+    assert (ui.EV_KEY, ui.BTN_THUMBR, 1) in ev, ev
+    # after the remote stops, the stick returns to the physical value (0)
+    ev = read_events(cfd, 0.4)
+    rx += [v for t, c, v in ev if t == ui.EV_ABS and c == ui.ABS_RX]
+    assert rx[-1] == 0, rx
+    os.close(cfd)
+    m.close()
+    phys.close()
+    print("PASS: gamepad merge forwards physical input and injects stick + R3")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,135 @@
+"""Configuration loading (INI format, stdlib only).
+
+Lookup order (later wins):
+  1. built-in DEFAULTS
+  2. <install>/config/screenbridge.conf
+  3. /etc/screenbridge.conf
+  4. file given with --config
+  5. command-line overrides
+"""
+
+from __future__ import annotations
+
+import configparser
+import os
+from pathlib import Path
+
+DEFAULTS: dict[str, dict[str, str]] = {
+    "server": {
+        "host": "0.0.0.0",
+        "port": "8090",
+        "name": "R36S",
+        # Optional shared secret. When set, clients must pass ?token=... .
+        "token": "",
+        # Directory with the web client; empty = auto (../client/web).
+        "web_root": "",
+    },
+    "capture": {
+        # auto | drm | fbdev | synthetic
+        "backend": "auto",
+        "drm_device": "/dev/dri/card0",
+        "fb_device": "/dev/fb0",
+        # View rotation hint sent to clients: auto | 0 | 90 | 180 | 270
+        "rotation": "auto",
+        # Skip encoding/sending when the screen did not change.
+        "skip_unchanged": "true",
+    },
+    "stream": {
+        "fps": "30",
+        "quality": "70",
+        # 1.0 = native, 0.5 = half resolution (no extra deps needed).
+        "scale": "1.0",
+        # 420 (fastest, smallest) | 422 | 444 (sharpest)
+        "subsampling": "420",
+        # Frames in flight per client before we wait for an ack.
+        "max_inflight": "2",
+        # Release capture resources after N seconds without viewers.
+        "idle_release_s": "10",
+        # auto | turbojpeg | pillow
+        "encoder": "auto",
+    },
+    "input": {
+        "enabled": "true",
+        # auto | uinput | simulated | none
+        "backend": "auto",
+        # Virtual devices created at start: touch, absmouse, mouse
+        "devices": "touch,absmouse",
+        # Coordinate range of the virtual touch/pointer devices (R36S panel).
+        "display_size": "640x480",
+        # Experimental: clone the physical gamepad so the remote can drive
+        # the analog stick (L3 cursor mode). Off by default.
+        "gamepad_merge": "false",
+        "gamepad_device": "auto",
+        # Arch-R docs: in DraStic the RIGHT stick moves the stylus and R3 taps.
+        # Use ABS_X,ABS_Y / BTN_THUMBL if your setup uses the left stick (L3).
+        "stick_axes": "ABS_RX,ABS_RY",
+        "stylus_button": "BTN_THUMBR",
+        "stick_gain": "40",
+        # Extra rotation applied to touch coordinates (0/90/180/270).
+        "input_rotation": "0",
+    },
+    "system": {
+        # Positive nice = lower priority than the game.
+        "nice": "10",
+        # e.g. "3" to pin the server to CPU 3. Empty = no pinning.
+        "cpu_affinity": "",
+        "discovery": "true",
+        "discovery_port": "47800",
+    },
+}
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+def default_paths() -> list[Path]:
+    return [PROJECT_ROOT / "config" / "screenbridge.conf", Path("/etc/screenbridge.conf")]
+
+
+class Config:
+    def __init__(self, parser: configparser.ConfigParser, sources: list[str]):
+        self._p = parser
+        self.sources = sources
+
+    def get(self, section: str, key: str) -> str:
+        return self._p.get(section, key, fallback=DEFAULTS.get(section, {}).get(key, "")).strip()
+
+    def getint(self, section: str, key: str) -> int:
+        return int(float(self.get(section, key) or 0))
+
+    def getfloat(self, section: str, key: str) -> float:
+        return float(self.get(section, key) or 0)
+
+    def getbool(self, section: str, key: str) -> bool:
+        return self.get(section, key).lower() in ("1", "true", "yes", "on")
+
+    def getlist(self, section: str, key: str) -> list[str]:
+        return [x.strip() for x in self.get(section, key).split(",") if x.strip()]
+
+    def set(self, section: str, key: str, value) -> None:
+        if not self._p.has_section(section):
+            self._p.add_section(section)
+        self._p.set(section, key, str(value))
+
+    def web_root(self) -> Path:
+        root = self.get("server", "web_root")
+        return Path(root) if root else PROJECT_ROOT / "client" / "web"
+
+
+def load(path: str | None = None, overrides: dict[str, dict[str, object]] | None = None) -> Config:
+    p = configparser.ConfigParser(interpolation=None)
+    p.read_dict(DEFAULTS)
+    sources = []
+    candidates = default_paths() + ([Path(path)] if path else [])
+    env = os.environ.get("SCREENBRIDGE_CONFIG")
+    if env:
+        candidates.append(Path(env))
+    for c in candidates:
+        if c.is_file():
+            p.read(c, encoding="utf-8")
+            sources.append(str(c))
+    cfg = Config(p, sources)
+    for section, values in (overrides or {}).items():
+        for k, v in values.items():
+            if v is not None:
+                cfg.set(section, k, v)
+    return cfg

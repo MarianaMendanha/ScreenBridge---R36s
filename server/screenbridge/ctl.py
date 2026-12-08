@@ -1,0 +1,134 @@
+"""Control ScreenBridge on the console — shared by the on-screen menu and the CLI.
+
+CLI (advanced users, via SSH):
+  python3 -m screenbridge.ctl status
+  python3 -m screenbridge.ctl start | stop | restart
+  python3 -m screenbridge.ctl preset equilibrado|latencia|economia|qualidade
+  python3 -m screenbridge.ctl stylus off|r3|l3
+  python3 -m screenbridge.ctl autostart on|off
+  python3 -m screenbridge.ctl set stream.fps 25        (any key of screenbridge.conf)
+  python3 -m screenbridge.ctl config                   (print the config file path)
+"""
+
+from __future__ import annotations
+
+import json
+import socket
+import sys
+import time
+import urllib.request
+
+from . import __version__
+from . import config as config_mod
+from . import platforms, settings_store
+from .system.discovery import local_ipv4_addresses
+
+
+class Controller:
+    def __init__(self):
+        self.platform = platforms.detect()
+
+    @property
+    def port(self) -> int:
+        return config_mod.load().getint("server", "port")
+
+    def status(self) -> dict:
+        info = self.platform.server_info(self.port)
+        cfg = config_mod.load()
+        ips = local_ipv4_addresses()
+        token = cfg.get("server", "token")
+        q = f"?token={token}" if token else ""
+        return {
+            "version": __version__, "running": info is not None,
+            "clients": (info or {}).get("clients", 0),
+            "capture": ((info or {}).get("capture") or {}).get("backend"),
+            "capture_error": (info or {}).get("capture_error"),
+            "urls": [f"http://{ip}:{self.port}/{q}" for ip in ips],
+            "hostname": socket.gethostname(),
+            "profile": settings_store.current_profile(cfg),
+            "autostart": self.platform.autostart_enabled(),
+            "platform": self.platform.name,
+        }
+
+    def start(self):
+        ok, msg = self.platform.start_server()
+        for _ in range(30):  # wait until it answers
+            if self.platform.server_info(self.port):
+                return True, "Transmissão ligada"
+            time.sleep(0.1)
+        return ok, msg if not ok else "Iniciando…"
+
+    def stop(self):
+        return self.platform.stop_server()
+
+    def restart(self):
+        self.stop()
+        time.sleep(0.5)
+        return self.start()
+
+    def _post(self, path: str, body: dict) -> dict | None:
+        cfg = config_mod.load()
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json",
+                                              "X-ScreenBridge-Token": cfg.get("server", "token")})
+        try:
+            with urllib.request.urlopen(req, timeout=2) as r:
+                return json.loads(r.read())
+        except Exception:  # noqa: BLE001 - server not running
+            return None
+
+    def apply(self, preset: str | None = None, stylus: str | None = None, changes: dict | None = None):
+        """Change settings; the running server applies them (restarting if needed)."""
+        body = {k: v for k, v in (("preset", preset), ("stylus", stylus), ("set", changes)) if v}
+        if self._post("/api/config", body) is not None:
+            return True, "Aplicado"
+        merged: dict = {}
+        for name in (preset, stylus):
+            if name:
+                for sec, vals in settings_store.preset_changes(name).items():
+                    merged.setdefault(sec, {}).update(vals)
+        for sec, vals in (changes or {}).items():
+            merged.setdefault(sec, {}).update(vals)
+        settings_store.apply_changes(merged)
+        return True, "Salvo (vale na próxima vez que ligar)"
+
+    def set_autostart(self, enabled: bool):
+        return self.platform.set_autostart(enabled)
+
+
+def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    c = Controller()
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__)
+        return 0
+    cmd, args = argv[0], argv[1:]
+    if cmd == "status":
+        print(json.dumps(c.status(), indent=2, ensure_ascii=False))
+        return 0
+    if cmd == "config":
+        print(settings_store.ensure_conf())
+        return 0
+    try:
+        if cmd in ("start", "stop", "restart"):
+            ok, msg = getattr(c, cmd)()
+        elif cmd == "preset" and args:
+            ok, msg = c.apply(preset=args[0])
+        elif cmd == "stylus" and args:
+            ok, msg = c.apply(stylus=args[0])
+        elif cmd == "autostart" and args:
+            ok, msg = c.set_autostart(args[0] in ("on", "1", "true", "sim"))
+        elif cmd == "set" and len(args) == 2 and "." in args[0]:
+            sec, key = args[0].split(".", 1)
+            ok, msg = c.apply(changes={sec: {key: args[1]}})
+        else:
+            print(__doc__)
+            return 2
+    except ValueError as e:
+        ok, msg = False, str(e)
+    print(msg)
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
