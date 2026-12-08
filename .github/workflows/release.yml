@@ -1,0 +1,76 @@
+name: release
+
+# Push a tag like v0.2.0 (or run it by hand) to build the downloads:
+#   ScreenBridge-<ver>-console.zip  -> copy to the console's ports folder
+#   ScreenBridge-<ver>-pc.zip       -> launcher that needs Python
+#   ScreenBridge.exe                -> Windows launcher, no Python needed
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: sudo apt-get update && sudo apt-get install -y libturbojpeg0
+      - run: python -m unittest discover -s tests -v
+
+  zips:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python tools/build_release.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zips
+          path: dist/*.zip
+
+  windows-exe:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pyinstaller
+      - run: python tools/build_exe.py
+      - name: smoke test
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\ScreenBridge.exe -ArgumentList "--no-window","--port","47899" -PassThru
+          Start-Sleep 5
+          $r = Invoke-RestMethod http://127.0.0.1:47899/api/launcher
+          Stop-Process $p
+          if ($r.role -ne "launcher") { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-exe
+          path: dist/ScreenBridge.exe
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [zips, windows-exe]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
