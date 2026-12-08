@@ -1,0 +1,251 @@
+# Guia do ScreenBridge
+
+Veja e controle a tela do seu console portátil (R36S e parecidos) no **PC** ou no **iPad**, pela rede Wi‑Fi de casa.
+
+![Visão geral: console, Wi‑Fi, PC e iPad](docs/img/visao-geral.png)
+
+Este guia tem duas partes:
+
+- **Parte 1 — Começo rápido** (para todo mundo): copiar, abrir e usar. Não precisa saber programar.
+- **Parte 2 — Para quem quer mexer**: configurações, linha de comando e arquivo de configuração.
+
+> **Versão 0.2.** O ScreenBridge foi testado em computador e em Linux ARM igual ao do console. Ainda falta testar no R36S de verdade a captura da imagem durante os jogos. Se algo não funcionar, veja [Problemas comuns](#problemas-comuns).
+
+---
+
+## Parte 1 — Começo rápido
+
+### O que você precisa
+
+| | |
+|---|---|
+| **Console** | R36S (ou outro com chip RK3326) com **Arch‑R**, **ROCKNIX**, **AmberELEC**, **dArkOS** ou **ArkOS** |
+| **Wi‑Fi no console** | O R36S **não tem Wi‑Fi interno**: use um adaptador Wi‑Fi USB na porta OTG e conecte o console à rede de casa |
+| **PC ou iPad** | Na **mesma rede Wi‑Fi** do console |
+| **Arquivos** | `ScreenBridge-0.2.0-console.zip` (console) e, se quiser o app do PC, `ScreenBridge.exe` |
+
+### Passo 1 — Copiar para o cartão SD
+
+1. Desligue o console e coloque o cartão SD no PC.
+2. Abra a parte do cartão onde ficam os jogos. Ela tem pastas como `gba`, `nes`, `psx`… e uma pasta **`ports`**.
+3. Abra o arquivo `ScreenBridge-0.2.0-console.zip` e copie **os dois itens** de dentro dele para a pasta **`ports`**:
+
+![Pasta ports com ScreenBridge e ScreenBridge.sh](docs/img/cartao-sd.png)
+
+4. Ejete o cartão com segurança, volte com ele para o console e ligue.
+
+> Não aparece a parte dos jogos no PC? Alguns sistemas (por exemplo, o ROCKNIX com um cartão só) usam um formato que o Windows não lê. Nesse caso, use a [instalação pela rede](#instalar-pela-rede-sem-tirar-o-cartão).
+
+### Passo 2 — Abrir no console
+
+1. No menu do console, vá em **Ports** (no ArkOS/dArkOS também aparece em **Tools**).
+2. Escolha **ScreenBridge**.
+   - Na primeira vez, ele se instala sozinho (leva alguns segundos). A pasta `ScreenBridge` que você copiou é apagada depois disso, porque já foi instalada.
+3. Abre o menu do ScreenBridge, já com a **transmissão ligada**:
+
+![Menu do ScreenBridge no console](docs/img/console-menu.png)
+
+À direita aparecem o **QR code** e o **endereço** (por exemplo `192.168.1.50:8090`). Você vai usar um dos dois no PC ou no iPad.
+
+| Botão | O que faz |
+|---|---|
+| Cima / Baixo | escolhe a opção |
+| Esquerda / Direita | muda o valor (Qualidade, Stylus) |
+| **A** | seleciona |
+| **SELECT** | sai do menu (a transmissão **continua ligada**) |
+
+> Não achou o ScreenBridge em Ports? Reinicie o console ou atualize a lista de jogos pelo menu Start.
+
+Saia do menu (**SELECT** ou **Sair**) e abra o seu jogo normalmente. A transmissão continua funcionando por trás, e os controles físicos funcionam como sempre.
+
+### Passo 3a — Ver no PC
+
+**Jeito mais fácil (qualquer PC):** abra o Chrome, o Edge ou o Firefox e digite o endereço que aparece no console, por exemplo `http://192.168.1.50:8090`.
+
+![ScreenBridge no navegador do PC](docs/img/pc-browser.png)
+
+**Com o app do PC (Windows):** dê dois cliques em **`ScreenBridge.exe`**. Ele **encontra o console sozinho** na rede e abre a tela numa janela própria.
+
+![App do PC encontrando o console](docs/img/pc-app.png)
+
+> O Windows pode perguntar sobre o **firewall**: clique em **Permitir**, senão ele não acha o console. Também pode aparecer o aviso "O Windows protegeu o computador": clique em **Mais informações → Executar assim mesmo**.
+
+Sem o `.exe`? O pacote `ScreenBridge-0.2.0-pc.zip` faz a mesma coisa. Extraia e dê dois cliques em **`ScreenBridge.bat`** (Windows) ou rode `screenbridge-desktop.sh` (macOS/Linux). Ele precisa do [Python 3](https://www.python.org/downloads/): na instalação, marque "Add python.exe to PATH".
+
+#### Tela cheia no PC
+
+Clique no botão **⛶** (ou aperte **F**). A imagem ocupa o monitor inteiro e a barra some. Mexa o mouse para ver os botões no canto (▶ pausar, ⚙ configurações, ✕ sair da tela cheia). **Esc** também sai.
+
+![Tela cheia no PC](docs/img/pc-tela-cheia.png)
+
+### Passo 3b — Ver no iPad
+
+1. No console, abra **QR code e endereço** (ou use o QR do menu principal).
+
+   ![QR code no console](docs/img/console-qr.png)
+
+2. Abra a **Câmera** do iPad, aponte para o QR e toque no link que aparecer. Abre no Safari.
+3. **Para ficar como um app, em tela cheia:** no Safari, toque em **Compartilhar** (quadrado com seta) → **Adicionar à Tela de Início** → **Adicionar**. Daí em diante, abra pelo ícone **ScreenBridge**: abre direto em tela cheia, sem a barra do Safari.
+
+![ScreenBridge no iPad em tela cheia](docs/img/ipad.png)
+
+Deixe o iPad **deitado** (horizontal) para a imagem ficar maior.
+
+### Passo 4 — Ajustar a imagem para preencher a tela
+
+No ⚙ **Configurações**, em **Preenchimento da tela**:
+
+| Opção | Resultado |
+|---|---|
+| **Ajustar** (padrão) | imagem inteira, sem distorcer; pode sobrar faixa preta |
+| **Esticar** | preenche a tela toda (pode ficar um pouco "esticada") |
+| **Zoom** | preenche sem distorcer, cortando um pouco das bordas |
+| **Pixel perfeito** | nitidez máxima para jogos em pixel art (pode sobrar borda) |
+
+Marque **Entrar em tela cheia ao iniciar** para entrar em tela cheia sem apertar nada.
+
+![Configurações de imagem](docs/img/pc-settings-tela.png)
+
+### Passo 5 — Tocar e usar a stylus (jogos de DS)
+
+Os controles do console continuam funcionando normalmente. O PC e o iPad são um **jeito a mais** de controlar.
+
+| Modo (no seletor da barra) | Para quê |
+|---|---|
+| **Toque (touchscreen)** | o toque no iPad (ou clique no PC) vira toque na tela do console |
+| **Mouse absoluto** / **Mouse relativo** | ponteiro de mouse no console |
+| **Stylus do DS (analógico)** | **DraStic** (emulador de DS): move a stylus pelo analógico, como no console |
+
+**Stylus no DraStic (R36S):** no R36S, o DraStic move a stylus com o **analógico direito** e "toca" a tela com o **R3** (apertar o analógico). O ScreenBridge imita isso:
+
+1. No menu do console, em **Stylus (DS)**, escolha **Analógico direito + R3** (com Esquerda/Direita).
+
+   ![Stylus (DS) no menu do console](docs/img/console-menu-stylus.png)
+
+2. **Depois** abra o jogo de DS (a ordem importa: ligue antes de abrir o jogo).
+3. No PC ou iPad, escolha o modo **Stylus do DS (analógico)**. Arrastar move a stylus. Um toque rápido ou um clique = tocar a tela.
+
+![Modos de controle no iPad](docs/img/ipad-controles.png)
+
+> Se o seu console move a stylus com o **analógico esquerdo + L3**, escolha essa opção. **Desligado** devolve o controle 100% ao normal.
+
+### Passo 6 — Deixar sempre ligado (opcional)
+
+No menu do console, **Iniciar com o console → Sim** faz o ScreenBridge ligar sozinho sempre que o console ligar. Aí não precisa abrir o Ports antes de jogar.
+
+---
+
+## Parte 2 — Para quem quer mexer
+
+### Configurar pelo PC/iPad (seção Console)
+
+No ⚙ **Configurações → Console** dá para mudar tudo **sem tocar no console**:
+
+- **Perfil de transmissão**: *Equilibrado* (recomendado), *Latência mínima*, *Economia* (jogos pesados, poupa bateria) e *Qualidade máxima*.
+- **Stylus do DS**: desligado, analógico direito + R3 ou esquerdo + L3.
+- **Iniciar o ScreenBridge junto com o console**.
+- **Configuração avançada**: editor do arquivo de configuração completo. **Salvar e reiniciar** valida o arquivo, guarda uma cópia (`screenbridge.conf.bak`) e reinicia o servidor em ~2 s.
+
+![Seção Console nas configurações](docs/img/pc-settings-console.png)
+![Editor da configuração avançada](docs/img/pc-settings-avancado.png)
+
+As mudanças de imagem (perfil, qualidade, FPS) valem na hora. As de controle (stylus) e de servidor reiniciam o ScreenBridge sozinhas.
+
+### O arquivo de configuração
+
+| Sistema | Pasta de instalação | Arquivo |
+|---|---|---|
+| Arch‑R, ROCKNIX, AmberELEC | `/storage/screenbridge` | `/storage/screenbridge/config/screenbridge.conf` |
+| dArkOS, ArkOS | `/opt/screenbridge` | `/opt/screenbridge/config/screenbridge.conf` |
+
+O arquivo é comentado (formato INI). As opções mais úteis:
+
+| Seção / chave | Padrão | Para que serve |
+|---|---|---|
+| `[server] port` | `8090` | porta do endereço |
+| `[server] name` | `R36S` | nome que aparece no PC |
+| `[server] token` | vazio | senha de acesso (`?token=...`): use em Wi‑Fi compartilhado |
+| `[stream] fps` / `quality` / `scale` | `30` / `70` / `1.0` | fluidez, qualidade JPEG, resolução enviada |
+| `[stream] max_inflight` | `2` | `1` = menor atraso; `3` = mais fluido em Wi‑Fi ruim |
+| `[capture] backend` | `auto` | `drm` (padrão), `fbdev` ou `synthetic` (teste) |
+| `[input] devices` | `touch,absmouse` | dispositivos virtuais criados |
+| `[input] gamepad_merge` | `false` | liga a stylus pelo analógico |
+| `[input] stick_axes` / `stylus_button` | `ABS_RX,ABS_RY` / `BTN_THUMBR` | qual analógico e botão a stylus usa |
+| `[input] stick_gain` | `40` | velocidade da stylus |
+| `[system] nice` | `10` | prioridade menor que a do jogo (não tire FPS do jogo) |
+
+Uma atualização do ScreenBridge **nunca sobrescreve** o seu `screenbridge.conf`. O modelo original fica em `screenbridge.conf.default`.
+
+### Acesso por SSH
+
+Ative o SSH no console:
+
+- **Arch‑R:** Configurações → Rede → SSH.
+- **ArkOS/dArkOS:** Options → Enable Remote Services.
+- **ROCKNIX/AmberELEC:** nas configurações de rede.
+
+| Sistema | Usuário / senha padrão |
+|---|---|
+| Arch‑R | `root` / `archr` |
+| ROCKNIX | `root` / `rocknix` |
+| AmberELEC | `root` / `amberelec` |
+| dArkOS, ArkOS | `ark` / `ark` |
+
+No console (troque a pasta conforme a tabela acima):
+
+```bash
+cd /storage/screenbridge/server
+python3 -m screenbridge.ctl status            # estado, endereço, perfil
+python3 -m screenbridge.ctl start             # liga / stop desliga / restart
+python3 -m screenbridge.ctl preset latencia   # equilibrado | latencia | economia | qualidade
+python3 -m screenbridge.ctl stylus r3         # off | r3 | l3
+python3 -m screenbridge.ctl autostart on      # liga junto com o console
+python3 -m screenbridge.ctl set stream fps 25 # qualquer chave do arquivo
+python3 -m screenbridge --diagnose            # teste completo de captura, codificação e controle
+```
+
+### Instalar pela rede (sem tirar o cartão)
+
+Com o SSH ativo, no PC, dentro da pasta do projeto:
+
+```bash
+python3 scripts/deploy_from_pc.py 192.168.1.50                # Arch-R / ROCKNIX / AmberELEC
+python3 scripts/deploy_from_pc.py 192.168.1.50 --user ark     # ArkOS / dArkOS
+```
+
+No Windows dá para usar `scripts\deploy.bat 192.168.1.50`. A senha é a da tabela de SSH. Ele copia, instala e cria a entrada **Ports › ScreenBridge**.
+
+Para instalar direto no console (código-fonte):
+
+```bash
+bash scripts/install.sh            # pergunta cada passo
+bash scripts/install.sh --yes      # aceita os padrões
+bash scripts/uninstall.sh          # remove tudo (mantém nada fora da pasta de instalação)
+```
+
+### Rodar o app do PC pelo código
+
+```bash
+python3 client/desktop/screenbridge_desktop.py                         # procura o console e abre a janela
+python3 client/desktop/screenbridge_desktop.py --host 192.168.1.50:8090
+python3 tools/build_exe.py                                             # gera dist/ScreenBridge(.exe) com PyInstaller
+```
+
+O menu do console também roda no computador para testes: `python3 -m screenbridge.console_ui --window` (dentro de `server/`).
+
+---
+
+## Problemas comuns
+
+| Problema | O que fazer |
+|---|---|
+| O PC/iPad não abre o endereço | Os dois estão na **mesma rede Wi‑Fi**? Redes "convidado" costumam bloquear aparelhos entre si. Confira o endereço no menu do console. |
+| O app do PC não acha o console | Permita o app no **firewall** do Windows (rede privada) ou digite o IP em ⚙ → Console. |
+| Imagem travando ou atrasada | Perfil **Latência mínima** (rede boa) ou **Economia** (rede ruim). Deixe o roteador perto. |
+| O jogo ficou mais lento | Perfil **Economia** (20 FPS, meia resolução). A transmissão para sozinha quando ninguém está assistindo. |
+| Tela preta, mas conectado | No console: menu → **Diagnóstico**. Se a captura falhar, anote a mensagem e veja `docs/TROUBLESHOOTING.md`. |
+| A stylus não mexe no DraStic | Ligue **Stylus (DS)** **antes** de abrir o jogo e use o modo **Stylus do DS** no PC/iPad. |
+| Os controles do console pararam | Escolha **Stylus (DS) → Desligado** ou saia e entre no ScreenBridge de novo. Reiniciar o console sempre resolve. |
+| Não aparece em Ports | Reinicie o console ou atualize a lista de jogos. Confira se os dois itens estão dentro de `ports`. |
+
+Mais detalhes técnicos: [README.md](README.md), [docs/](docs/).
