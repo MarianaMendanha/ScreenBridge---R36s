@@ -31,6 +31,8 @@ DISCOVERY_REQUEST = b"SCREENBRIDGE_DISCOVER_V1"
 DISCOVERY_PORT = 47800
 HERE = Path(__file__).resolve().parent
 WEB_CANDIDATES = [HERE / "web", HERE.parent / "web"]
+if getattr(sys, "_MEIPASS", None):  # PyInstaller one-file build
+    WEB_CANDIDATES.insert(0, Path(sys._MEIPASS) / "web")
 VERSION = "0.2.0"
 
 
