@@ -56,7 +56,7 @@ class MenuApp:
             ("preset", "Qualidade", SHORT.get(st["profile"]["preset"], st["profile"]["preset"])),
             ("stylus", "Stylus (DS)", SHORT.get(st["profile"]["stylus"], st["profile"]["stylus"])),
             ("auto", "Iniciar com o console", "Sim" if st["autostart"] else "Não"),
-            ("qr", "Mostrar endereço / QR code", ""),
+            ("qr", "QR code e endereço", ""),
             ("diag", "Diagnóstico", ""),
             ("quit", "Sair", ""),
         ]
@@ -248,6 +248,7 @@ def main(argv=None) -> int:
     ap.add_argument("--screen", default="main", choices=["main", "qr", "diag"])
     ap.add_argument("--select", type=int, default=0)
     ap.add_argument("--demo", action="store_true", help="fake status (docs)")
+    ap.add_argument("--start", action="store_true", help="start streaming when the menu opens (plug and play)")
     args = ap.parse_args(argv)
     app = MenuApp(Controller(), demo=args.demo)
     canvas = Canvas(W, H)
@@ -268,6 +269,8 @@ def main(argv=None) -> int:
         print(f"Não foi possível abrir a tela: {e}\nUse a linha de comando: python3 -m screenbridge.ctl --help")
         return 1
     pads = Gamepads()
+    if args.start and not app.st["running"]:
+        app.run_bg(app.ctl.start)
     last_status = time.monotonic()
     running = True
     try:
