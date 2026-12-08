@@ -36,7 +36,9 @@ PRESET_ORDER = list(PRESETS)
 STYLUS_ORDER = list(STYLUS)
 SHORT = {"equilibrado": "Equilibrado", "latencia": "Latência mínima", "economia": "Economia",
          "qualidade": "Qualidade máx.", "personalizado": "Personalizado",
-         "off": "Desligado", "r3": "Analógico direito + R3", "l3": "Analógico esquerdo + L3"}
+         "off": "Desligado", "auto": "Automático", "r2": "Analógico dir. + R2",
+         "r3": "Analógico dir. + R3", "l3": "Analógico esq. + L3"}
+LEARN_DEMO = {"state": "button", "message": "", "result": None, "remaining": 24}
 
 
 class MenuApp:
@@ -51,6 +53,8 @@ class MenuApp:
         self.busy = False
         self.diag_lines: list[str] = []
         self.dirty = True
+        self.learn = None  # LearnSession while the "Detectar stylus" screen is open
+        self.learn_st = dict(LEARN_DEMO)
 
     @staticmethod
     def _demo_status():
@@ -65,13 +69,47 @@ class MenuApp:
         return [
             ("power", "Transmissão", "LIGADA" if st["running"] else "DESLIGADA"),
             ("preset", "Qualidade", SHORT.get(st["profile"]["preset"], st["profile"]["preset"])),
-            ("stylus", "Stylus (DS)", SHORT.get(st["profile"]["stylus"], st["profile"]["stylus"])),
+            ("stylus", "Stylus (DS)", self.stylus_value()),
+            ("detect", "Detectar stylus", "A: começar"),
             ("auto", "Iniciar com o console", "Sim" if st["autostart"] else "Não"),
             ("theme", "Tema", self.theme_label()),
             ("qr", "QR code e endereço", ""),
             ("diag", "Diagnóstico", ""),
             ("quit", "Sair", ""),
         ]
+
+    def stylus_value(self) -> str:
+        p = self.st["profile"]
+        if p["stylus"] == "personalizado":
+            return p.get("stylus_label", "Personalizado").replace("Analógico ", "An. ")
+        return SHORT.get(p["stylus"], p["stylus"])
+
+    # -- "Detectar stylus": the player shows which stick and button to use --------
+    def start_learn(self):
+        self.screen = "learn"
+        if self.demo:
+            self.learn_st = dict(LEARN_DEMO)
+            return
+        from ..input.learn import LearnSession
+        self.learn = LearnSession(timeout=30.0).start()
+        self.learn_st = self.learn.status()
+
+    def poll_learn(self):
+        """Called every loop turn while the screen is open; saves the result once."""
+        if self.screen != "learn" or not self.learn:
+            return
+        st = self.learn.status()
+        if st != self.learn_st:
+            self.learn_st = st
+            self.dirty = True
+            if st["state"] == "done":
+                from ..settings_store import learned_changes
+                self.learn = None
+                label = st["result"]["label"]
+                self.run_bg(lambda: self.ctl.apply(changes=learned_changes(st["result"])),
+                            "Stylus: " + label + " — abra o jogo depois")
+            elif st["state"] not in ("stick", "button"):
+                self.learn = None
 
     def theme_label(self) -> str:
         ui = self.st.get("ui") or {}
@@ -108,6 +146,14 @@ class MenuApp:
     # -- actions ------------------------------------------------------------------
     def act(self, action: str) -> bool:
         """Handle one input action; return False to quit."""
+        if self.screen == "learn" and self.learn_st["state"] in ("stick", "button"):
+            # the player is pressing pad buttons on purpose: only SELECT cancels
+            if action == "back" and self.learn_st["state"] == "stick":
+                if self.learn:
+                    self.learn.cancel()
+                self.screen = "main"
+                self.dirty = True
+            return True
         if self.screen != "main":
             if action in ("ok", "back"):
                 self.screen = "main"
@@ -152,6 +198,8 @@ class MenuApp:
                                 "Tema: " + self.theme_label())
             elif key == "auto" and action == "ok":
                 self.run_bg(lambda: self.ctl.set_autostart(not self.st["autostart"]))
+            elif key == "detect" and action == "ok":
+                self.start_learn()
             elif key == "qr" and action == "ok":
                 self.screen = "qr"
             elif key == "diag" and action == "ok":
@@ -202,11 +250,15 @@ class MenuApp:
             self._draw_qr_screen(c)
         elif self.screen == "diag":
             self._draw_diag(c)
+        elif self.screen == "learn":
+            self._draw_learn(c)
         else:
             self._draw_main(c)
         # footer
         c.rect(0, H - 36, W, 36, PANEL)
         hint = "↑↓ escolher   ←→ mudar   A selecionar   SELECT sair" if self.screen == "main" else "A ou SELECT: voltar"
+        if self.screen == "learn" and self.learn_st["state"] in ("stick", "button"):
+            hint = "SELECT: cancelar" if self.learn_st["state"] == "stick" else "Aguardando o botão…"
         c.text(W // 2, H - 29, hint.replace("↑↓", "Cima/Baixo").replace("←→", "Esq/Dir"), 16, MUTED, PANEL,
                align="center")
         msg, until, col = self.toast
@@ -217,7 +269,7 @@ class MenuApp:
             c.text(W // 2, H - 75, msg, 16, col, TOAST, max_w=W - 100, align="center")
 
     def _draw_main(self, c: Canvas):
-        y0, rowh, x0, wmenu = 70, 42, 16, 370
+        y0, rowh, x0, wmenu = 68, 40, 16, 370
         for i, (key, label, value) in enumerate(self.items()):
             y = y0 + i * rowh
             selected = i == self.sel
@@ -259,6 +311,37 @@ class MenuApp:
         c.text(W // 2, 404, "iPad: aponte a câmera · PC: abra no navegador" + extra, 16, MUTED, BG, max_w=W - 40,
                align="center")
 
+    def _draw_learn(self, c: Canvas):
+        st = self.learn_st
+        state = st["state"]
+        c.text(24, 72, "Detectar stylus", 20, TEXT, BG)
+        c.text(24, 100, "Faça no console o que você faz no jogo para mexer e clicar com a stylus.", 16, MUTED, BG,
+               max_w=W - 48)
+        steps = [("stick", "1. Mexa até o fim o analógico que move a stylus e solte"),
+                 ("button", "2. Aperte o botão que clica com a stylus")]
+        order = {"stick": 0, "button": 1, "done": 2}
+        at = order.get(state, -1)
+        for i, (_k, text) in enumerate(steps):
+            y = 146 + i * 56
+            done = at > i
+            current = at == i
+            bg = PANEL if current else BG
+            if current:
+                c.round_rect(16, y - 8, W - 32, 44, PANEL, 10)
+            mark = "✓" if done else "•" if current else "·"
+            col = OK if done else ACCENT if current else MUTED
+            c.text(34, y + 2, mark, 20, col, bg)
+            c.text(60, y + 4, text, 16, TEXT if (current or done) else MUTED, bg, max_w=W - 96)
+        y = 270
+        if state == "done":
+            c.text(W // 2, y, "Detectado: " + st["result"]["label"], 20, OK, BG, max_w=W - 40, align="center")
+            c.text(W // 2, y + 32, "Salvo. Abra (ou reabra) o jogo para usar.", 16, MUTED, BG, align="center")
+        elif state in ("stick", "button"):
+            c.text(W // 2, y, f"{st['remaining']} s", 20, MUTED, BG, align="center")
+        else:
+            c.text(W // 2, y, st["message"] or "Não deu certo.", 16, BAD, BG, max_w=W - 40, align="center")
+            c.text(W // 2, y + 28, "A: voltar ao menu e tentar de novo", 16, MUTED, BG, align="center")
+
     def _draw_diag(self, c: Canvas):
         c.text(24, 72, "Diagnóstico", 20, TEXT, BG)
         for i, line in enumerate(self.diag_lines[:11]):
@@ -270,7 +353,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="screenbridge.console_ui")
     ap.add_argument("--window", action="store_true", help="windowed (development)")
     ap.add_argument("--screenshot", help="render one screen to PNG and exit (docs)")
-    ap.add_argument("--screen", default="main", choices=["main", "qr", "diag"])
+    ap.add_argument("--screen", default="main", choices=["main", "qr", "diag", "learn"])
     ap.add_argument("--select", type=int, default=0)
     ap.add_argument("--demo", action="store_true", help="fake status (docs)")
     ap.add_argument("--start", action="store_true", help="start streaming when the menu opens (plug and play)")
@@ -306,6 +389,7 @@ def main(argv=None) -> int:
     try:
         while running:
             actions = disp.poll() + pads.poll(0.03)
+            app.poll_learn()
             for a in actions:
                 if a == "quit" or not app.act(a):
                     running = False

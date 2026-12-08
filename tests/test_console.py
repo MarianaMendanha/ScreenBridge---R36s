@@ -21,6 +21,7 @@ from screenbridge import settings_store as store  # noqa: E402
 from screenbridge.console_ui import __main__ as menu  # noqa: E402
 from screenbridge.console_ui import theme as themes  # noqa: E402
 from screenbridge.console_ui.render import Canvas  # noqa: E402
+from screenbridge.input import learn  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -62,7 +63,9 @@ class TestSettingsStore(TempProject):
         self.assertIn("[system]\nnice = 5", out)
 
     def test_default_profile(self):
-        self.assertEqual(store.current_profile(self.cfg()), {"preset": "equilibrado", "stylus": "off"})
+        prof = store.current_profile(self.cfg())
+        self.assertEqual((prof["preset"], prof["stylus"]), ("equilibrado", "off"))
+        self.assertIn("Desligado", prof["stylus_label"])
 
     def test_presets_round_trip(self):
         for name in store.PRESETS:
@@ -73,7 +76,15 @@ class TestSettingsStore(TempProject):
             self.assertTrue(store.apply_changes(store.preset_changes(name)), "input changes need a restart")
             self.assertEqual(store.current_profile(self.cfg())["stylus"], name)
 
-    def test_r3_matches_drastic_r36s(self):
+    def test_learned_mapping_is_custom_with_label(self):
+        store.apply_changes(store.learned_changes({"stick_axes": "ABS_Z,ABS_RZ", "stylus_button": "BTN_TL2"}))
+        prof = store.current_profile(self.cfg())
+        self.assertEqual(prof["stylus"], "personalizado")
+        self.assertEqual(prof["stylus_label"], "Analógico direito + L2")
+        store.apply_changes(store.preset_changes("r2"))
+        self.assertEqual(store.current_profile(self.cfg())["stylus"], "r2")
+
+    def test_r3_preset(self):
         store.apply_changes(store.preset_changes("r3"))
         c = self.cfg()
         self.assertTrue(c.getbool("input", "gamepad_merge"))
@@ -158,7 +169,76 @@ class TestControllerOffline(TempProject):
         with mock.patch.object(c, "_post", return_value=None):
             ok, msg = c.apply(preset="economia", stylus="r3")
         self.assertTrue(ok)
-        self.assertEqual(store.current_profile(self.cfg()), {"preset": "economia", "stylus": "r3"})
+        prof = store.current_profile(self.cfg())
+        self.assertEqual((prof["preset"], prof["stylus"], prof["stylus_label"]),
+                         ("economia", "r3", "Analógico direito + R3"))
+
+
+def fake_pad(name="R36S Gamepad", keys=(0x130, 0x131, 0x13b, 0x139, 0x13e), extra_abs=None):
+    ui = learn.ui
+    absd = {c: (0, -1800, 1800, 16, 128, 0) for c in (ui.ABS_X, ui.ABS_Y, ui.ABS_RX, ui.ABS_RY)}
+    absd.update(extra_abs or {})
+    return {"name": name, "path": "/dev/input/event9", "ev": {ui.EV_KEY, ui.EV_ABS}, "keys": set(keys), "abs": absd}
+
+
+class TestStylusLearn(unittest.TestCase):
+    def feed(self, lr, events, dev=0):
+        for t, c, v in events:
+            lr.feed(dev, t, c, v)
+
+    def test_right_stick_then_r2(self):
+        ui = learn.ui
+        lr = learn.StylusLearner([fake_pad()])
+        self.assertEqual(lr.state, "stick")
+        # small wobble of the left stick and a button press are ignored at this step
+        self.feed(lr, [(ui.EV_ABS, ui.ABS_X, 300), (ui.EV_KEY, ui.BTN_SOUTH, 1), (ui.EV_KEY, ui.BTN_SOUTH, 0)])
+        self.assertEqual(lr.state, "stick")
+        self.feed(lr, [(ui.EV_ABS, ui.ABS_RX, 1700), (ui.EV_ABS, ui.ABS_RY, -900)])
+        self.assertEqual(lr.state, "stick", "waits for the stick to be released")
+        self.feed(lr, [(ui.EV_ABS, ui.ABS_RX, 100), (ui.EV_ABS, ui.ABS_RY, 0)])
+        self.assertEqual(lr.state, "button")
+        self.feed(lr, [(ui.EV_KEY, ui.BTN_TR2, 1)])
+        self.assertEqual(lr.state, "done")
+        self.assertEqual(lr.result, {"stick_axes": "ABS_RX,ABS_RY", "stylus_button": "BTN_TR2",
+                                     "label": "Analógico direito + R2"})
+
+    def test_left_stick_unnamed_button(self):
+        ui = learn.ui
+        lr = learn.StylusLearner([fake_pad(), fake_pad("Keys")])
+        self.feed(lr, [(ui.EV_ABS, ui.ABS_Y, -1800), (ui.EV_ABS, ui.ABS_Y, 0)], dev=1)
+        self.feed(lr, [(ui.EV_KEY, 0x2c3, 1)], dev=1)
+        self.assertEqual(lr.result["stick_axes"], "ABS_X,ABS_Y")
+        self.assertEqual(lr.result["stylus_button"], "0x2c3")
+        self.assertEqual(learn.ui.code_from_name(lr.result["stylus_button"]), 0x2c3, "config can read it back")
+
+    def test_analog_trigger_is_rejected_and_not_a_stick(self):
+        ui = learn.ui
+        trig = {ui.ABS_Z: (0, 0, 255, 0, 0, 0), ui.ABS_RZ: (0, 0, 255, 0, 0, 0)}  # rest at minimum
+        lr = learn.StylusLearner([fake_pad(extra_abs=trig)])
+        self.feed(lr, [(ui.EV_ABS, ui.ABS_RZ, 255)])
+        self.assertEqual(lr.state, "stick", "a trigger is not a stick")
+        self.feed(lr, [(ui.EV_ABS, ui.ABS_RX, -1800), (ui.EV_ABS, ui.ABS_RX, 0), (ui.EV_ABS, ui.ABS_RZ, 250)])
+        self.assertEqual(lr.state, "error")
+        self.assertIn("analógico", lr.message)
+
+    def test_no_stick(self):
+        pad = fake_pad()
+        pad["abs"] = {}
+        sess = learn.LearnSession(devices=[pad])
+        self.assertEqual(sess.status()["state"], "error")
+        self.assertEqual(sess.start().wait(0.5)["state"], "error")
+
+    def test_auto_choice(self):
+        ui = learn.ui
+        d, pair, btn = learn.resolve_auto([fake_pad()])
+        self.assertEqual((pair, btn), ((ui.ABS_RX, ui.ABS_RY), ui.BTN_TR2))
+        d, pair, btn = learn.resolve_auto([fake_pad(keys=(0x130, 0x13b, 0x13e))])
+        self.assertEqual(btn, ui.BTN_THUMBR, "no R2: falls back to R3")
+        self.assertIsNone(learn.resolve_auto([fake_pad("ScreenBridge Touch")]))
+
+    def test_describe(self):
+        self.assertEqual(learn.describe("ABS_X,ABS_Y", "BTN_THUMBL"), "Analógico esquerdo + L3")
+        self.assertEqual(learn.describe("bad", "x"), "bad + x")
 
 
 class TestThemes(unittest.TestCase):
@@ -254,7 +334,7 @@ class TestMenu(unittest.TestCase):
         self.select("stylus")
         self.app.act("right")
         self.wait()
-        self.assertEqual(self.ctl.calls[-1], ("apply", None, "r3"))
+        self.assertEqual(self.ctl.calls[-1], ("apply", None, menu.STYLUS_ORDER[1]))
         self.app.act("left")
         self.wait()
         self.assertEqual(self.ctl.calls[-1], ("apply", None, "off"))
@@ -271,6 +351,41 @@ class TestMenu(unittest.TestCase):
         self.assertEqual(self.app.screen, "main")
         self.assertTrue(self.app.act("down"))
         self.assertFalse(self.app.act("back"), "back on the main screen quits")
+
+    def test_detect_stylus_screen(self):
+        class FakeSession:
+            def __init__(self):
+                self.st = {"state": "stick", "message": "", "result": None, "remaining": 30}
+                self.cancelled = False
+
+            def status(self):
+                return dict(self.st)
+
+            def cancel(self):
+                self.cancelled = True
+
+        sess = FakeSession()
+        with mock.patch("screenbridge.input.learn.LearnSession") as LS:
+            LS.return_value.start.return_value = sess
+            self.select("detect")
+            self.app.act("ok")
+        self.assertEqual(self.app.screen, "learn")
+        self.app.act("ok")  # pad buttons don't leave the screen while learning
+        self.assertEqual(self.app.screen, "learn")
+        sess.st.update(state="button")
+        self.app.poll_learn()
+        self.app.act("back")  # nor does SELECT once the stick is done
+        self.assertEqual(self.app.screen, "learn")
+        sess.st.update(state="done", result={"stick_axes": "ABS_RX,ABS_RY", "stylus_button": "BTN_TR2",
+                                             "label": "Analógico direito + R2"})
+        self.app.poll_learn()
+        self.wait()
+        self.assertEqual(self.ctl.calls[-1], ("apply", {"input": {"gamepad_merge": "true", "stick_axes": "ABS_RX,ABS_RY",
+                                                                  "stylus_button": "BTN_TR2"}}))
+        canvas = Canvas(menu.W, menu.H)
+        self.app.draw(canvas)  # result screen renders
+        self.app.act("ok")
+        self.assertEqual(self.app.screen, "main")
 
     def test_theme_cycle(self):
         self.select("theme")
