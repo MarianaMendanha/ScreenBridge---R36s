@@ -1,67 +1,110 @@
+<p align="center"><img src="client/web/logo.svg" width="96" alt="ScreenBridge"></p>
+
 # ScreenBridge
 
-**Espelhe a tela do seu R36S no PC ou iPad com baixa latência — e toque nos jogos de DS pela tela grande.**
+**Espelhe a tela do seu console portátil RK3326 (R36S e similares) no PC ou iPad, com baixa latência, e toque nos jogos de DS pela tela grande.**
 
-O R36S continua rodando o jogo e os controles físicos continuam funcionando. O ScreenBridge captura a imagem que já está sendo exibida, envia pela rede local e aceita toques/cliques como uma entrada *adicional*.
+O console continua rodando o jogo, e os controles físicos continuam funcionando. O ScreenBridge captura a imagem que já está sendo exibida, envia pela rede local e aceita toques e cliques como uma entrada *adicional*.
+
+> **Primeira vez?** Siga o **[guia passo a passo com imagens](GUIA.md)** (também em [PDF](GUIA.pdf)).
+
+<p align="center"><img src="docs/img/temas.png" alt="Os 10 temas da interface" width="900"></p>
 
 ```
- R36S (Arch-R)                                   PC (Windows) / iPad
-┌──────────────────────────────┐   Wi-Fi/USB   ┌─────────────────────────────┐
-│ jogo ─► tela (DRM/KMS)       │               │ navegador / app ScreenBridge│
-│          │ captura scanout   │  JPEG por     │   ┌───────────────────────┐ │
-│          ▼                   │  WebSocket ──►│   │   imagem do jogo      │ │
-│ ScreenBridge (Python, nice)  │               │   └───────────────────────┘ │
-│          ▲                   │ ◄── toques,   │     mouse / toque           │
-│ uinput: touch, mouse, stick  │     cliques   │                             │
-└──────────────────────────────┘               └─────────────────────────────┘
+ Console (Arch-R, ROCKNIX, AmberELEC, dArkOS, ArkOS)      PC (Windows/macOS/Linux) · iPad
+┌──────────────────────────────────┐   Wi-Fi/USB   ┌───────────────────────────────┐
+│ jogo ─► tela (DRM/KMS)           │               │ navegador · app ScreenBridge  │
+│          │ captura scanout       │  JPEG por     │   ┌───────────────────────┐   │
+│          ▼                       │  WebSocket ──►│   │   imagem do jogo      │   │
+│ ScreenBridge (Python, nice 10)   │               │   └───────────────────────┘   │
+│          ▲                       │ ◄── toques,   │     mouse / toque             │
+│ uinput: touch, mouse, stylus     │     cliques   │                               │
+│ menu no console (Ports)          │               │                               │
+└──────────────────────────────────┘               └───────────────────────────────┘
 ```
 
 ## Destaques
 
-- **Leve**: servidor em Python puro (sem pip), JPEG via libjpeg-turbo com SIMD NEON. Não roda nada quando ninguém está assistindo.
-- **Baixa latência**: captura direta do framebuffer exibido (DRM/KMS), sem filas — o cliente sempre recebe o quadro mais recente; controle de fluxo por confirmação (ack).
-- **Plug and play**: o app do PC encontra o console sozinho na rede; no iPad basta abrir o endereço no Safari.
-- **Interação**: toque/clique viram toque na tela do console (touchscreen virtual), mouse absoluto/relativo, ou o **cursor da stylus por analógico** (DraStic: analógico direito + R3).
-- **Métricas**: latência estimada, RTT, FPS, tempo de captura/codificação, banda, CPU, temperatura e bateria.
+- **Plug and play**: copie para a pasta `ports` do cartão SD e abra *Ports › ScreenBridge*. Ele se instala sozinho, liga a transmissão e mostra um **QR code** para o iPad. O app do PC encontra o console sozinho.
+- **Um código para vários sistemas**: Arch‑R, ROCKNIX, AmberELEC, dArkOS e ArkOS ([compatibilidade](docs/COMPATIBILITY.md)).
+- **Leve**: Python puro (sem pip), JPEG via libjpeg‑turbo NEON (cópia aarch64 inclusa), `nice 10`. Não captura nada quando ninguém está assistindo.
+- **Baixa latência**: captura direta do framebuffer exibido (DRM/KMS), sem filas, controle de fluxo por ack. Sempre o quadro mais novo.
+- **Interação**: toque, mouse absoluto/relativo ou **stylus do DS pelo analógico** (DraStic: analógico direito + R3).
+- **Fácil e configurável**: menu no próprio console (perfis, stylus, tema, autostart, diagnóstico), seção *No console* na página e, para quem quer mexer, `screenbridge.conf` comentado, CLI `ctl` e API HTTP.
+- **Bonito**: visual "liquid glass", 10 temas (Grafite, Rubi, Ametista, Safira, Esmeralda × escuro/claro) sincronizados entre console e página, tela cheia e app no iPad (PWA).
 
-## Início rápido
+## Instalação
 
-1. **No R36S** — ative o SSH (archr-launcher › Settings › Network › SSH).
-2. **No PC (Windows)** — instale no console com um comando (pede a senha do root, padrão `archr`):
-   ```bash
-   python scripts/deploy_from_pc.py 192.168.1.50
-   ```
-   ou dê dois cliques em `scripts/deploy.bat`.
-3. **No R36S** — abra *Ports › ScreenBridge* (liga/desliga o servidor).
-4. **No PC** — dê dois cliques em `client/desktop/ScreenBridge.bat`. **No iPad** — abra `http://IP-DO-R36S:8090/` no Safari (Compartilhar › Adicionar à Tela de Início para tela cheia).
+### No console
 
-Detalhes: [docs/INSTALLATION.md](docs/INSTALLATION.md) · [docs/USAGE.md](docs/USAGE.md)
+**Opção fácil (cartão SD):** extraia `ScreenBridge-<versão>-console.zip` dentro da pasta `ports` da partição de jogos e abra **Ports › ScreenBridge**.
 
-## Estado do projeto (v0.1 — protótipo V0 + base da V1)
+**Pela rede (SSH ativo):**
 
-| Recurso | Implementado | Testado aqui | Validação no R36S físico |
+```bash
+python3 scripts/deploy_from_pc.py 192.168.1.50              # Arch-R / ROCKNIX / AmberELEC
+python3 scripts/deploy_from_pc.py 192.168.1.50 --user ark   # ArkOS / dArkOS
+```
+
+**Manual, no console:** `bash scripts/install.sh` (`--yes`, `--service`, `--no-menu`…).
+
+### No PC / iPad
+
+| Aparelho | Como |
+|---|---|
+| Qualquer um | navegador em `http://IP-DO-CONSOLE:8090/` |
+| Windows | `ScreenBridge.exe` (sem instalar nada) ou `ScreenBridge.bat` do `-pc.zip` (Python 3) |
+| macOS / Linux | `screenbridge-desktop.sh` do `-pc.zip`, ou `python3 client/desktop/screenbridge_desktop.py` |
+| iPad | escaneie o QR do console → Safari → *Compartilhar › Adicionar à Tela de Início* |
+
+Detalhes: [docs/INSTALLATION.md](docs/INSTALLATION.md).
+
+## Configuração rápida
+
+```bash
+cd /storage/screenbridge/server        # /opt/screenbridge/server no ArkOS/dArkOS
+python3 -m screenbridge.ctl status
+python3 -m screenbridge.ctl preset economia       # equilibrado | latencia | economia | qualidade
+python3 -m screenbridge.ctl stylus r3             # off | r3 | l3
+python3 -m screenbridge.ctl theme safira light    # tema do menu e padrão da página
+python3 -m screenbridge.ctl set stream.fps 25     # qualquer chave do screenbridge.conf
+python3 -m screenbridge --diagnose
+```
+
+Tudo isso também está no menu do console e em ⚙ › *No console* na página. Referência completa: [docs/USAGE.md](docs/USAGE.md).
+
+## Gerar os pacotes
+
+```bash
+python3 tools/build_release.py        # dist/*-console.zip e *-pc.zip
+python tools/build_exe.py             # dist/ScreenBridge.exe (rodar no Windows; ou pela CI em cada tag v*)
+python3 tools/make_screenshots.py --themes && python3 tools/build_guide_pdf.py   # imagens + GUIA.pdf
+```
+
+## Estado do projeto (v0.2)
+
+| Recurso | Implementado | Testado aqui | No console real |
 |---|---|---|---|
-| Servidor HTTP/WebSocket, fluxo com ack, métricas | ✅ | ✅ testes automáticos + navegador | pendente |
-| Codificação JPEG (libturbojpeg via ctypes / Pillow) | ✅ | ✅ macOS e Linux aarch64 | medir tempo no Cortex-A35 |
-| Captura DRM/KMS (scanout, PRIME/dma-buf) | ✅ | ⚠️ só ABI (structs/ioctls) — sem GPU no ambiente de teste | **pendente — crítico** |
-| Captura /dev/fb0 (fallback) | ✅ | ⚠️ idem | pendente |
-| Interface web (iPad/PC): visualização, toque, rotação, ajustes | ✅ | ✅ navegador (Chromium) com fonte sintética | testar no Safari do iPad |
-| App do PC (descoberta automática + janela) | ✅ | ✅ macOS (lógica igual no Windows) | testar no Windows |
-| Touchscreen / mouse virtuais (uinput) | ✅ | ✅ kernel Linux aarch64 real (container) | testar com RetroArch/DraStic |
-| Cursor da stylus por analógico (gamepad merge, experimental) | ✅ | ✅ kernel real com gamepad simulado | **testar com DraStic** |
-| Instalador / Ports / serviço systemd | ✅ | ⚠️ só sintaxe | pendente |
+| Servidor HTTP/WebSocket, ack, métricas, API de configuração | ✅ | ✅ testes automáticos + navegador | pendente |
+| JPEG (libturbojpeg via ctypes, cópia aarch64 / Pillow) | ✅ | ✅ macOS e Linux aarch64 (Python 3.7 e 3.12) | medir no Cortex‑A35 |
+| Captura DRM/KMS (scanout, PRIME/dma‑buf) | ✅ | ⚠️ só ABI (structs/ioctls), sem GPU no ambiente | **pendente — crítico** |
+| Captura /dev/fb0 (alternativa) | ✅ | ⚠️ idem | pendente |
+| Interface web: temas, tela inicial, tela cheia, PWA, toque, rotação | ✅ | ✅ Chrome (PC e emulação de iPad) com fonte sintética | testar no Safari do iPad |
+| App do PC (descoberta automática + janela) | ✅ | ✅ macOS, incluindo o binário PyInstaller | testar o `.exe` no Windows |
+| Touchscreen / mouse virtuais (uinput) | ✅ | ✅ kernel Linux aarch64 real (contêiner) | testar com RetroArch/DraStic |
+| Stylus do DS por analógico (gamepad merge) | ✅ | ✅ kernel real, controle simulado | **testar com DraStic** |
+| Menu no console (SDL2, controle por evdev, temas) | ✅ | ✅ janela no macOS, evdev real em contêiner, telas renderizadas | testar em KMSDRM |
+| Instalação multi‑sistema e pacote para `ports` | ✅ | ✅ detecção (testes) e fluxo completo em contêiner "Arch‑R" | testar em cada sistema |
 
-Nada marcado como pendente deve ser considerado funcionando. Veja as limitações em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#limitações-conhecidas).
+Nada marcado como pendente deve ser considerado funcionando. Limitações em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#limitações-conhecidas).
 
 ## Documentação
 
-- [Arquitetura e decisões técnicas](docs/ARCHITECTURE.md)
-- [Instalação](docs/INSTALLATION.md)
-- [Uso e configuração](docs/USAGE.md)
-- [Desenvolvimento e testes](docs/DEVELOPMENT.md)
-- [Solução de problemas](docs/TROUBLESHOOTING.md)
-- [Roadmap](docs/ROADMAP.md)
+- [Guia para iniciantes (com imagens)](GUIA.md) · [PDF](GUIA.pdf)
+- [Instalação](docs/INSTALLATION.md) · [Uso e configuração](docs/USAGE.md) · [Compatibilidade](docs/COMPATIBILITY.md)
+- [Arquitetura e decisões técnicas](docs/ARCHITECTURE.md) · [Desenvolvimento e testes](docs/DEVELOPMENT.md)
+- [Solução de problemas](docs/TROUBLESHOOTING.md) · [Roadmap](docs/ROADMAP.md)
 
 ## Licença
 
-MIT — veja [LICENSE](LICENSE).
+MIT — veja [LICENSE](LICENSE). Inclui libjpeg‑turbo (licenças BSD/IJG/zlib, em `server/vendor/`).
