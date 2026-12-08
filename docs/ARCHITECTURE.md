@@ -156,13 +156,15 @@ Uma página só para PC, iPad e o app do PC: JS sem framework nem build.
 - **Visual**: superfícies "liquid glass" (`backdrop-filter`), 10 temas (5 cores × escuro/claro) por variáveis CSS em `data-theme`/`data-accent`, logo SVG que acompanha o tema, papel de parede com manchas de cor animadas (respeita `prefers-reduced-motion`).
 - **Tela inicial**: sem imagem, mostra o papel de parede com o logo e um dock discreto. Com *Manter a última imagem* ligado, o último quadro fica com um aviso por cima.
 - **Tema**: a página segue `[ui]` do console até a pessoa escolher um tema no aparelho (fica em `localStorage`).
-- **Tela cheia**: Fullscreen API + trava de orientação, modo imersivo como alternativa, PWA (`manifest.json`, `display: fullscreen`) para o iPad e "instalar app".
+- **Tela cheia**: Fullscreen API (sem travar a orientação), modo imersivo como alternativa, PWA (`manifest.json`, `display: fullscreen`) para o iPad e "instalar app".
 - A cada conexão, a sequência de quadros é zerada, porque um servidor reiniciado numera de novo a partir de 0.
 
 ## Limitações conhecidas
 
 - **Captura DRM não validada no hardware.** Structs e números de ioctl foram conferidos com os headers UAPI por testes automáticos, mas não houve RK3326 no ambiente. Pode falhar se: o framebuffer usar modifier tiled/AFBC (rejeitado com mensagem clara); o jogo usar *overlay* plane separado do primário (capturamos apenas o maior plane ativo, sem composição); o kernel negar handles (rodar como root).
 - **Rotação do painel**: alguns R36S/clones têm painel nativo em retrato. Use `rotation` no servidor ou a rotação no cliente.
+- **Vista da imagem** (cliente): encaixe, zoom, deslocamento e rotação por orientação da janela (`portrait`/`landscape`). O canvas é posicionado em absoluto no palco e o toque é mapeado pelo retângulo real do canvas, então zoom e deslocamento não exigem nada no servidor. Ao girar sem quadro novo (pausado), o canvas atual é girado no lugar.
+- **Gestos**: `html`/`body` fixos com `touch-action: none` e `overscroll-behavior: none`. `touchmove` é cancelado fora da lista de configurações. No navegador, uma entrada extra no histórico absorve o "voltar".
 - **Interação depende do emulador**: o ScreenBridge entrega eventos de entrada padrão do Linux; se o emulador não ler touchscreen/mouse, o toque não chega. Matriz atual (tudo **a validar**):
   - DraStic (padrão para NDS nos R36S): stylus via analógico direito + R3 → modo `stick` (gamepad merge, ligado pelo item **Stylus (DS)** do menu). Suporte do DraStic a mouse/touch via SDL: desconhecido.
   - RetroArch + melonDS / DeSmuME: núcleos aceitam ponteiro/mouse; requer `input_driver = udev` e opção do núcleo de ponteiro/mouse/touch.

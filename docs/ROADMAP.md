@@ -30,6 +30,7 @@ Legenda: ✅ feito e testado fora do console · 🔶 feito, falta validar no R36
 - 🔶 Menu no console (SDL2/KMSDRM): liga/desliga, perfis, stylus, tema, autostart, QR code, diagnóstico
 - ✅ `ctl` (CLI) e API `/api/config`; configuração avançada pela página
 - ✅ Tela cheia, modos de preenchimento, PWA (iPad: Adicionar à Tela de Início)
+- ✅ Ajustar imagem: pinça/arrastar/girar, salvo por orientação; gestos da página bloqueados
 - ✅ Novo logo, visual "liquid glass", 10 temas sincronizados entre console e página, tela inicial com papel de parede
 - ✅ Executável do PC (PyInstaller) e CI de release — o `.exe` é gerado na CI, não foi rodado em Windows real
 - ✅ Guia ilustrado (`GUIA.md` / `GUIA.pdf`)

@@ -45,11 +45,23 @@ Ligado e sem ninguém assistindo, o servidor fica dormindo: não captura nem cod
 
 Sem imagem na tela (procurando, conectando, pausado), aparece o **papel de parede do tema** com o logo grande, o estado da conexão, um botão principal (Iniciar / Parar / Reconectar / Escolher console), o botão de configurações e, discretas, as bolinhas de cor do tema.
 
-Com imagem, a barra flutuante mostra estado, console, **FPS**, **latência**, modo de controle, pausar, ⚙ e tela cheia.
+Com imagem, a barra flutuante mostra estado, console, **FPS**, **latência**, modo de controle, pausar, ⚙, **Ajustar imagem** e tela cheia.
 
-- **Tela cheia**: botão de tela cheia ou **F** (F11). Usa a Fullscreen API e trava em paisagem onde dá. Sem ela (iPhone, alguns iPads), entra no modo imersivo da página. Os controles aparecem no canto ao mexer o mouse ou tocar.
+- **Tela cheia**: botão de tela cheia ou **F** (F11). Usa a Fullscreen API e não trava a orientação: em pé ou deitado, você escolhe. Sem ela (iPhone, alguns iPads), entra no modo imersivo da página. Os controles aparecem no canto ao mexer o mouse ou tocar.
 - **Como app**: no iPad, *Adicionar à Tela de Início*; no PC, o app ScreenBridge ou "Instalar app" do Chrome/Edge (PWA). Abre direto em tela cheia.
+- **Gestos da página bloqueados**: arrastar não rola, pinça e dois toques não dão zoom (só a lista de configurações rola). No navegador, o gesto de voltar (borda do iPad, botão Voltar) não sai da página: fecha o painel aberto e continua no jogo.
 - Atalhos: **F** tela cheia · **S** configurações · **Esc** sai da tela cheia / solta o mouse.
+
+### Ajustar imagem
+
+O botão de recorte na barra (em tela cheia, no canto) abre um painel sobre a imagem. Enquanto ele está aberto, nenhum toque vai para o console.
+
+- **Arrastar** move · **pinça** ou **roda do mouse** muda o tamanho (30–400%) · **dois toques** centralizam em 100%.
+- **Inteira** (proporção, com bordas) · **Preencher** (sem distorcer, corta) · **Esticar** (tela toda) · **Pixel** (escala inteira). Escolher um encaixe volta o tamanho a 100%.
+- **↺ ↻** giram 90°. "Auto" segue a rotação do painel informada pelo console.
+- **Redefinir** volta a Inteira, Auto, 100%, centralizado.
+
+O ajuste é salvo neste aparelho, **um para a tela em pé e outro para deitada** (`sb.view.portrait` e `sb.view.landscape` no `localStorage`). Girar o iPad troca de ajuste na hora. O toque continua certo com qualquer tamanho, posição ou rotação.
 
 ### Configurações (⚙)
 
@@ -59,10 +71,10 @@ Com imagem, a barra flutuante mostra estado, console, **FPS**, **latência**, mo
 | Aparência | Escuro · Claro · Automático | modo de cor (Automático segue o sistema) |
 | | Grafite · Rubi · Ametista · Safira · Esmeralda | cor do tema |
 | | Manter a última imagem… | ao pausar/desconectar, mantém a imagem (com um aviso) em vez do papel de parede |
-| Imagem | Preenchimento | Ajustar (proporção), Esticar (tela toda), Zoom (preenche e corta), Pixel perfeito (escala inteira) |
+| Imagem | Ajustar imagem | abre o painel de ajuste (abaixo) |
 | | Entrar em tela cheia ao iniciar | |
 | | Qualidade, FPS, Resolução, Prioridade | do **servidor** (vale para todos os clientes) |
-| | Rotação, Pixels nítidos | só neste aparelho |
+| | Pixels nítidos | só neste aparelho |
 | Controle | Modo, Sensibilidade, Enviar toques | ver abaixo |
 | No console | Perfil, Stylus, Tema do console, Autostart, Reiniciar, Configuração avançada | grava no `screenbridge.conf` do console |
 | Desempenho | métricas e HUD | |

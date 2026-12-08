@@ -89,7 +89,7 @@ python3 tools/make_screenshots.py --themes && python3 tools/build_guide_pdf.py  
 | JPEG (libturbojpeg via ctypes, cópia aarch64 / Pillow) | ✅ | ✅ macOS e Linux aarch64 (Python 3.7 e 3.12) | medir no Cortex‑A35 |
 | Captura DRM/KMS (scanout, PRIME/dma‑buf) | ✅ | ⚠️ só ABI (structs/ioctls), sem GPU no ambiente | **pendente — crítico** |
 | Captura /dev/fb0 (alternativa) | ✅ | ⚠️ idem | pendente |
-| Interface web: temas, tela inicial, tela cheia, PWA, toque, rotação | ✅ | ✅ Chrome (PC e emulação de iPad) com fonte sintética | testar no Safari do iPad |
+| Interface web: temas, tela inicial, tela cheia, PWA, toque, ajustar imagem (pinça/girar) | ✅ | ✅ Chrome (PC e emulação de iPad) com fonte sintética | testar no Safari do iPad |
 | App do PC (descoberta automática + janela) | ✅ | ✅ macOS, incluindo o binário PyInstaller | testar o `.exe` no Windows |
 | Touchscreen / mouse virtuais (uinput) | ✅ | ✅ kernel Linux aarch64 real (contêiner) | testar com RetroArch/DraStic |
 | Stylus do DS por analógico (gamepad merge) | ✅ | ✅ kernel real, controle simulado | **testar com DraStic** |

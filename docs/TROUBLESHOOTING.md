@@ -42,7 +42,7 @@ sh ../scripts/diagnostics.sh       # sistema, dispositivos, rede (somente leitur
 
 ## Imagem de lado / de cabeça para baixo
 
-⚙ › Rotação (só a visualização) ou `[capture] rotation`. Se o toque também ficar girado, ajuste `[input] input_rotation`.
+**Ajustar imagem** › ↺ ↻ (só a visualização) ou `[capture] rotation`. Se o toque também ficar girado, ajuste `[input] input_rotation`.
 
 ## Latência alta ou travadas
 
@@ -75,7 +75,9 @@ sh ../scripts/diagnostics.sh       # sistema, dispositivos, rede (somente leitur
 
 - Abra como `http://IP:8090/` (não `https`).
 - Tela cheia: *Adicionar à Tela de Início* e abrir pelo ícone.
-- Zoom e rolagem acidentais são bloqueados sobre a imagem. Se acontecer fora dela, recarregue.
+- A página não rola nem dá zoom. Se o Safari ainda mostrar a barra ou sair da tela cheia com um gesto de cima para baixo, use o app da Tela de Início, que não tem esses gestos.
+- O iPad girou sozinho: ative o Bloqueio de Rotação na Central de Controle. Uma página web não consegue travar a orientação no iPad.
+- Imagem pequena com o iPad em pé: **Ajustar imagem** e pinça (o ajuste em pé fica separado do deitado).
 
 ## Tema
 
