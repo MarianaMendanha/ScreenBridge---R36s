@@ -4,7 +4,7 @@
 
 ```mermaid
 flowchart LR
-  subgraph R36S["R36S · Arch-R (servidor)"]
+  subgraph R36S["Console RK3326 · Arch-R / ROCKNIX / AmberELEC / dArkOS / ArkOS (servidor)"]
     G[Jogo / emulador] -->|page flip| K[DRM/KMS plane]
     K -->|GETPLANE + GETFB2 + PRIME mmap| C[capture/drm.py]
     C --> P[FramePump thread]
@@ -18,8 +18,11 @@ flowchart LR
     PAD[Gamepad físico] --> GM
     VT & VM & GM --> G
   end
+    M[Menu no console<br/>console_ui] -->|ctl / API| H
+    M -->|SDL2 KMSDRM| K
+  end
   subgraph Clientes
-    W[Web client<br/>client/web] 
+    W[Web client<br/>client/web]
     D[App PC<br/>client/desktop] -->|abre janela com| W
   end
   N <--> W
@@ -29,18 +32,25 @@ flowchart LR
 
 ```
 server/screenbridge/
-  app.py            servidor HTTP+WebSocket, hub de clientes, FramePump, CLI
+  app.py            servidor HTTP+WebSocket, hub de clientes, FramePump, API /api/*, CLI
   config.py         configuração INI (stdlib)
+  settings_store.py edição do screenbridge.conf preservando comentários; perfis, stylus, temas
+  platforms.py      conhecimento por sistema: pastas, menus, usuário, autostart, iniciar/parar
+  ctl.py            controle (status/start/stop/preset/stylus/theme/autostart/set) — usado pelo menu e pela CLI
   diagnose.py       sondagem de captura/encoder/entrada (--diagnose)
   capture/          drm.py (KMS scanout) · fbdev.py · synthetic.py (testes)
   streaming/        websocket.py (RFC 6455) · encoder.py · protocol.py
   input/            uinput.py · devices.py · merge.py · stick.py · simulated.py · manager.py
   system/           metrics.py · priority.py · discovery.py
-client/web/         index.html, app.js, style.css (iPad e PC)
-client/desktop/     screenbridge_desktop.py + ScreenBridge.bat (Windows)
-scripts/            install/start/stop/diagnostics/uninstall/deploy
-config/             screenbridge.conf
+  console_ui/       menu no console: display.py (SDL2/ctypes) · gamepad.py (evdev) · render.py · theme.py · qr.py · font_data.py
+server/vendor/linux-aarch64/   libturbojpeg.so.0 (libjpeg-turbo 2.0.2, glibc ≥ 2.17)
+client/web/         index.html, app.js, style.css, logo.svg, manifest.json, sw.js, icons/ (iPad e PC, PWA)
+client/desktop/     screenbridge_desktop.py + ScreenBridge.bat / screenbridge-desktop.sh
+scripts/            ScreenBridge.sh (entrada de menu) · install/uninstall/start/stop/diagnostics/deploy
+config/             screenbridge.conf.default (o screenbridge.conf do usuário nunca vem no pacote)
+tools/              build_release · build_exe · build_guide_pdf · make_screenshots · make_font
 tests/              unittest + checagem uinput para Linux
+.github/workflows/  release.yml (testes, zips, ScreenBridge.exe)
 ```
 
 Diferença em relação à estrutura sugerida: em vez de `server/capture` etc. soltos, o servidor é um pacote Python (`server/screenbridge/…`) — roda com `python3 -m screenbridge` sem instalar nada. Os clientes de PC e iPad compartilham **a mesma interface web**; o app do PC é um lançador que descobre o console e abre essa interface numa janela do Edge/Chrome sem barra de endereço.
@@ -121,14 +131,43 @@ mouse/toque remoto ───────────────┘   (eixos do 
 - Velocidade do mouse/dedo → deflexão do analógico (`input/stick.py`), com salto da zona morta. Não há posição absoluta: o emulador integra velocidade.
 - **Precisa estar ativo antes de abrir o jogo**: o grab silencia o dispositivo físico para quem já o tinha aberto. Por isso é opcional e desligado por padrão.
 
+### 6. Um código, vários sistemas
+
+Arch‑R, ROCKNIX, AmberELEC, dArkOS e ArkOS diferem só em pastas, usuário dos scripts de menu e onde ficam as units do systemd. `platforms.py` detecta o sistema (os-release, plymouth, marcadores) e expõe essas diferenças. O instalador, o launcher do menu e o `ctl` usam essa detecção. Tabela completa em [COMPATIBILITY.md](COMPATIBILITY.md).
+
+Sem systemd ativo para o serviço, `start_server` tenta uma unit transitória (`systemd-run --unit=screenbridge-live`) e, por último, um processo em nova sessão com pid em `/tmp/screenbridge.pid`.
+
+### 7. Configuração: arquivo único, três interfaces
+
+`screenbridge.conf` (INI comentado) é a fonte da verdade. O **menu do console**, a **CLI `ctl`** e a seção **No console** da página editam o mesmo arquivo:
+
+- `settings_store.update_text` altera só a linha da chave e preserva comentários e layout. `write_raw` valida o INI e guarda `.bak`.
+- Com o servidor no ar, as mudanças passam por `POST /api/config`. `[stream]` e `[ui]` valem ao vivo (são transmitidas aos clientes como `settings` / `ui`). `[server]`, `[capture]`, `[input]` e `[system]` reiniciam o servidor com `os.execv` (mesmo PID, ≈0,4 s + inicialização). Os clientes recebem `restarting` e reconectam sozinhos.
+- Perfis (`PRESETS`), modos de stylus (`STYLUS`) e temas (`THEMES`) são atalhos para conjuntos de chaves.
+
+### 8. Menu no console sem dependências
+
+`console_ui` desenha em um buffer BGRA próprio (fonte bitmap embutida com acentos compostos, QR code próprio, logo antisserrilhado por supersampling 4×4 e guardado em cache). Exibe por SDL2 via `ctypes` (KMSDRM, a mesma biblioteca que os ports usam) e lê o controle direto do evdev. Assim não depende de pygame nem de toolkit. Gira sozinho em painéis retrato. O frontend libera a tela ao abrir o port. O menu abre, liga a transmissão e pode ser fechado: o servidor continua em segundo plano.
+
+### 9. Interface web
+
+Uma página só para PC, iPad e o app do PC: JS sem framework nem build.
+
+- **Visual**: superfícies "liquid glass" (`backdrop-filter`), 10 temas (5 cores × escuro/claro) por variáveis CSS em `data-theme`/`data-accent`, logo SVG que acompanha o tema, papel de parede com manchas de cor animadas (respeita `prefers-reduced-motion`).
+- **Tela inicial**: sem imagem, mostra o papel de parede com o logo e um dock discreto. Com *Manter a última imagem* ligado, o último quadro fica com um aviso por cima.
+- **Tema**: a página segue `[ui]` do console até a pessoa escolher um tema no aparelho (fica em `localStorage`).
+- **Tela cheia**: Fullscreen API + trava de orientação, modo imersivo como alternativa, PWA (`manifest.json`, `display: fullscreen`) para o iPad e "instalar app".
+- A cada conexão, a sequência de quadros é zerada, porque um servidor reiniciado numera de novo a partir de 0.
+
 ## Limitações conhecidas
 
 - **Captura DRM não validada no hardware.** Structs e números de ioctl foram conferidos com os headers UAPI por testes automáticos, mas não houve RK3326 no ambiente. Pode falhar se: o framebuffer usar modifier tiled/AFBC (rejeitado com mensagem clara); o jogo usar *overlay* plane separado do primário (capturamos apenas o maior plane ativo, sem composição); o kernel negar handles (rodar como root).
 - **Rotação do painel**: alguns R36S/clones têm painel nativo em retrato. Use `rotation` no servidor ou a rotação no cliente.
 - **Interação depende do emulador**: o ScreenBridge entrega eventos de entrada padrão do Linux; se o emulador não ler touchscreen/mouse, o toque não chega. Matriz atual (tudo **a validar**):
-  - DraStic (padrão para NDS no Arch-R): stylus via analógico direito + R3 → modo `stick` (gamepad merge). Suporte do DraStic a mouse/touch via SDL no Arch-R: desconhecido.
+  - DraStic (padrão para NDS nos R36S): stylus via analógico direito + R3 → modo `stick` (gamepad merge, ligado pelo item **Stylus (DS)** do menu). Suporte do DraStic a mouse/touch via SDL: desconhecido.
   - RetroArch + melonDS / DeSmuME: núcleos aceitam ponteiro/mouse; requer `input_driver = udev` e opção do núcleo de ponteiro/mouse/touch.
-  - Nintendo 3DS: não há emulador 3DS documentado no Arch-R e o RK3326 é fraco para isso; fica no roadmap.
+  - Nintendo 3DS: o RK3326 é fraco para isso; fica no roadmap.
+- **Menu do console não validado no hardware**: SDL2 KMSDRM e leitura do controle foram testados em macOS (janela) e com evdev real em contêiner, não num R36S.
 - **iPad**: o Safari exige que a página seja aberta pela rede local (http). Tela cheia real via "Adicionar à Tela de Início".
 - **Segurança**: sem token, qualquer um na mesma rede pode ver a tela e enviar toques. Configure `token` em redes compartilhadas.
 - **Áudio**: fora do escopo (o som continua saindo do console).
