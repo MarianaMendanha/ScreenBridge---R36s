@@ -142,8 +142,9 @@ class TestToken(unittest.TestCase):
     def test_token_required(self):
         with ServerThread(token="s3cret") as srv:
             async def run():
-                status, _ = await ws_connect(srv.port)
+                status, rejected = await ws_connect(srv.port)
                 self.assertIn(b"403", status)
+                rejected.writer.close()
                 status, ws = await ws_connect(srv.port, "/ws?token=s3cret")
                 self.assertIn(b"101", status)
                 await ws.close()
