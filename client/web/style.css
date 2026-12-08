@@ -75,6 +75,9 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
   font: 14px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable", "Segoe UI", system-ui, Roboto, sans-serif;
   overflow: hidden; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
   -webkit-font-smoothing: antialiased; }
+/* the page itself never scrolls, zooms or bounces (iPad): only the settings list scrolls */
+html, body { position: fixed; inset: 0; width: 100%; overscroll-behavior: none; touch-action: none; -webkit-touch-callout: none; }
+.panel-body { touch-action: pan-y; }
 body { display: flex; flex-direction: column; padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
   transition: background-color .4s; }
 .muted { color: var(--muted); }
@@ -260,3 +263,26 @@ body.idle .panel { top: calc(10px + env(safe-area-inset-top)); }
 }
 .link { background: none; border: 0; padding: 4px 0 8px; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; }
 .link:hover { text-decoration: underline; }
+
+/* ---------- "Ajustar imagem" ---------- */
+#screen { position: absolute; left: 0; top: 0; }
+.btn.wide { width: 100%; justify-content: flex-start; margin: 4px 0 2px; }
+.segmented.four { grid-template-columns: repeat(4, 1fr); margin: 10px 0; }
+.adjust, .adjust-hint { position: absolute; left: 50%; transform: translateX(-50%); z-index: 6; display: none; }
+.adjust { bottom: calc(14px + env(safe-area-inset-bottom)); width: min(440px, calc(100% - 20px));
+  border-radius: 22px; padding: 12px 14px; animation: sheetin .25s ease; }
+@keyframes sheetin { from { opacity: 0; transform: translate(-50%, 12px); } }
+.adjust-hint { top: calc(12px + env(safe-area-inset-top)); border-radius: 999px; padding: 7px 14px; font-size: 12.5px;
+  white-space: nowrap; max-width: calc(100% - 20px); overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+body.adjusting:not(.idle) .adjust { display: block; }
+body.adjusting:not(.idle) .adjust-hint { display: block; }
+body.adjusting #stage { touch-action: none; cursor: grab; }
+body.adjusting #stage:active { cursor: grabbing; }
+body.adjusting #screen { cursor: inherit; outline: 2px dashed var(--accent); outline-offset: -2px; }
+body.adjusting .mini, body.adjusting .hud, body.adjusting .overlay { display: none !important; }
+.adjust-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.adjust-row { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.adjust-row.end { justify-content: flex-end; margin-top: 10px; }
+.adjust-row input[type=range] { flex: 1; min-width: 60px; }
+.adj-val { min-width: 54px; text-align: center; font-variant-numeric: tabular-nums; font-size: 13px; }
+#adj-rot { min-width: 66px; }
