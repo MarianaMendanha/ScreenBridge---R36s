@@ -168,12 +168,13 @@
     $("btn-touch").querySelector("use").setAttribute("href", on ? "#i-touch" : "#i-touch-off");
     $("btn-touch").title = on ? "Toque no console: ligado (clique para só assistir)" : "Toque no console: desligado (só assistindo)";
   }
-  function setTouch(on) { if (!on) { releaseAll(); if (pad) pad.releaseAll(); } prefs.input = on; store.set("input", on); syncTouch(); layout(); }
+  function setTouch(on) { if (!on) { releaseAll(); if (pad) pad.releaseAll(); } prefs.input = on; store.set("input", on); syncTouch(); if (pad) syncPad(); else layout(); }
 
   // ---- the console's buttons from here (pad.js): on-screen pad, keyboard, gamepad ----
   const pad = window.SBPad ? window.SBPad.create({
     stage: $("stage"), store, adjusting,
     allowed: () => !!(prefs.input && playing && ws && ws.readyState === 1),
+    inputOn: () => !!prefs.input,
     send: (m) => send({ t: "input", ...m }),
   }) : null;
   function syncPad() {
@@ -760,7 +761,11 @@
   syncTouch();
   $("in-input").addEventListener("change", () => setTouch($("in-input").checked));
   $("btn-touch").addEventListener("click", () => setTouch(!prefs.input));
-  for (const id of ["btn-pad", "mini-pad"]) $(id).addEventListener("click", () => { if (pad) { pad.toggle(); syncPad(); } });
+  for (const id of ["btn-pad", "mini-pad"]) $(id).addEventListener("click", () => {
+    if (!pad) return;
+    if (!prefs.input) { setTouch(true); if (pad.shown) return; }  // touch was off (pad hidden with it): turn it back on
+    pad.toggle(); syncPad();
+  });
   $("in-autofs").checked = prefs.autofs;
   $("in-autofs").addEventListener("change", () => { prefs.autofs = $("in-autofs").checked; store.set("autofs", prefs.autofs); });
   $("btn-play").addEventListener("click", () => {

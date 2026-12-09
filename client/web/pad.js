@@ -1,7 +1,7 @@
 /* ScreenBridge: the console's buttons from this device.
  *
  *  - On-screen pad (touch screens; on the PC too if wanted): d-pad, A B X Y,
- *    L1 L2 R1 R2, Select, Start, FN and a virtual analog stick. It lives in
+ *    L1 L2 R2 R1 (as on the console), Select, Start, FN and a virtual analog stick. It lives in
  *    space taken away from the picture (beside it when the screen is wide,
  *    under it when it is tall), never on top of it.
  *  - Keyboard: arrows for the d-pad and RetroArch's usual keys, every one of
@@ -111,8 +111,8 @@
         <button data-b="x" class="pb face">X</button><button data-b="a" class="pb face">A</button>
         <button data-b="b" class="pb face">B</button><button data-b="y" class="pb face">Y</button>
       </div>
-      <button data-b="l2" class="pb shoulder">L2</button><button data-b="l1" class="pb shoulder">L1</button>
-      <button data-b="r1" class="pb shoulder">R1</button><button data-b="r2" class="pb shoulder">R2</button>
+      <button data-b="l1" class="pb shoulder">L1</button><button data-b="l2" class="pb shoulder">L2</button>
+      <button data-b="r2" class="pb shoulder">R2</button><button data-b="r1" class="pb shoulder">R1</button>
       <button data-b="select" class="pb pill">Select</button><button data-b="fn" class="pb pill small">FN</button>
       <button data-b="start" class="pb pill">Start</button>`;
     stage.appendChild(root);
@@ -209,7 +209,8 @@
     root.addEventListener("pointerdown", (e) => { if (e.target === root) e.preventDefault(); });
 
     // ---- where it goes ----------------------------------------------------------------
-    function shown() { return supported && (prefs.show === "on" || (prefs.show === "auto" && coarse)); }
+    // Touch off (toolbar) hides the pad too: buttons that press nothing only cover the game.
+    function shown() { return supported && (!o.inputOn || o.inputOn()) && (prefs.show === "on" || (prefs.show === "auto" && coarse)); }
     // Space the picture gives up for the pad (px of the stage), {left, right, bottom}.
     function insets(st) {
       if (!shown() || o.adjusting()) return { left: 0, right: 0, bottom: 0 };
@@ -252,8 +253,9 @@
         const sY = dY + u / 2 + 12 + su / 2;
         const pY = Math.min(H - pillH / 2 - 6, (prefs.stick ? sY + su / 2 : dY + u / 2) + 12 + pillH / 2);
         const lx = S * 0.5, rx = W - S * 0.5;
-        put(B("l2"), lx - shW * 0.55, shY, shW, shH); put(B("l1"), lx + shW * 0.55, shY, shW, shH);
-        put(B("r1"), rx - shW * 0.55, shY, shW, shH); put(B("r2"), rx + shW * 0.55, shY, shW, shH);
+        // as on the console: L1 L2 · R2 R1 (L1 and R1 on the outside)
+        put(B("l1"), lx - shW * 0.55, shY, shW, shH); put(B("l2"), lx + shW * 0.55, shY, shW, shH);
+        put(B("r2"), rx - shW * 0.55, shY, shW, shH); put(B("r1"), rx + shW * 0.55, shY, shW, shH);
         put(dpad, lx, dY, u, u);
         put(face, rx, dY, u, u);
         put(stickL, lx + S * 0.06, sY, su, su);       // a little toward the screen, where the thumb rests
@@ -262,7 +264,7 @@
         put(B("start"), rx - 22, pY, pillW, pillH);
         put(B("fn"), Math.min(W - 24, rx + pillW / 2 + 4), pY, 38, pillH);
       } else {
-        // R36S: screen on top; under it L2 L1 · R1 R2, then d-pad and A B X Y side
+        // R36S: screen on top; under it L1 L2 · R2 R1, then d-pad and A B X Y side
         // by side, both sticks below them, Select / FN / Start along the bottom.
         const T = Math.min(H - ins.bottom, img.y + img.h) + 8, Bh = H - T;
         const shH = 32, shW = Math.min(W * 0.17, 72), pillH = 28, pillW = Math.min(W * 0.2, 80);
@@ -276,8 +278,8 @@
         const dY = shY + shH / 2 + 12 + extra + u / 2;
         const sY = dY + u / 2 + 10 + su / 2;
         const pY = Math.min(H - pillH / 2 - 8, (prefs.stick ? sY + su / 2 : dY + u / 2) + 14 + pillH / 2);
-        put(B("l2"), W * 0.1, shY, shW, shH); put(B("l1"), W * 0.1 + shW + 8, shY, shW, shH);
-        put(B("r1"), W * 0.9 - shW - 8, shY, shW, shH); put(B("r2"), W * 0.9, shY, shW, shH);
+        put(B("l1"), W * 0.1, shY, shW, shH); put(B("l2"), W * 0.1 + shW + 8, shY, shW, shH);
+        put(B("r2"), W * 0.9 - shW - 8, shY, shW, shH); put(B("r1"), W * 0.9, shY, shW, shH);
         put(dpad, W * 0.23, dY, u, u);
         put(face, W * 0.77, dY, u, u);
         put(stickL, W * 0.36, sY, su, su);
