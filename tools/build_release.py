@@ -4,9 +4,8 @@
   ScreenBridge-<ver>-console.zip   copy its contents into the console's "ports" folder:
                                      ScreenBridge.sh        menu entry (installs on first run)
                                      ScreenBridge/          the package
-  ScreenBridge-<ver>-console-webrtc.zip   the same plus the WebRTC library
-                                     (vendor/linux-aarch64/libdatachannel.so.0.24): frames
-                                     over WebRTC when the viewer can, WebSocket otherwise
+                                   (with the WebRTC library, vendor/linux-aarch64/
+                                   libdatachannel.so.0.24: WebRTC is a switch in the viewer)
   ScreenBridge-<ver>-pc.zip        Windows / macOS / Linux launcher (needs Python 3)
                                      ScreenBridge.bat, screenbridge-desktop.sh,
                                      screenbridge_desktop.py, web/
@@ -28,7 +27,6 @@ CONSOLE_ITEMS = ["server", "client", "config", "scripts", "docs", "tests",
 SKIP_DIRS = {"__pycache__", ".pytest_cache"}
 SKIP_FILES = {".DS_Store", "screenbridge.conf"}  # never ship a personal config
 SKIP_SUFFIX = {".pyc", ".bak"}
-WEBRTC_FILES = {"libdatachannel.so.0.24", "LICENSE-libdatachannel.txt"}  # only in the -webrtc package
 EXEC_SUFFIX = {".sh", ".py"}
 
 
@@ -52,9 +50,11 @@ def add(zf: zipfile.ZipFile, src: Path, arcname: str) -> None:
     zf.writestr(info, src.read_bytes())
 
 
-def build_console(version: str, webrtc: bool = False) -> Path:
-    out = DIST / f"ScreenBridge-{version}-console{'-webrtc' if webrtc else ''}.zip"
-    if webrtc and not (ROOT / "server/screenbridge/vendor/linux-aarch64/libdatachannel.so.0.24").is_file():
+def build_console(version: str) -> Path:
+    """One console package, WebRTC library included (until 0.2.10 there was also a
+    -console-webrtc one; updaters from then fall back to this package)."""
+    out = DIST / f"ScreenBridge-{version}-console.zip"
+    if not (ROOT / "server/screenbridge/vendor/linux-aarch64/libdatachannel.so.0.24").is_file():
         raise SystemExit("libdatachannel.so.0.24 missing: run tools/build_libdatachannel.sh")
     with zipfile.ZipFile(out, "w") as zf:
         add(zf, ROOT / "scripts" / "ScreenBridge.sh", "ScreenBridge.sh")
@@ -64,14 +64,8 @@ def build_console(version: str, webrtc: bool = False) -> Path:
                 print(f"  (missing, skipped) {item}")
                 continue
             for f in files_under(src):
-                if f.name in WEBRTC_FILES and not webrtc:
-                    continue
                 add(zf, f, "ScreenBridge/" + f.relative_to(ROOT).as_posix())
     return out
-
-
-def build_console_webrtc(version: str) -> Path:
-    return build_console(version, webrtc=True)
 
 
 def build_pc(version: str) -> Path:
@@ -92,7 +86,7 @@ def build_pc(version: str) -> Path:
 def main() -> int:
     version = (ROOT / "VERSION").read_text().strip()
     DIST.mkdir(exist_ok=True)
-    for build in (build_console, build_console_webrtc, build_pc):
+    for build in (build_console, build_pc):
         out = build(version)
         with zipfile.ZipFile(out) as zf:
             n = len(zf.namelist())

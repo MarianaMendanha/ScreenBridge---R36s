@@ -103,8 +103,9 @@ def _result(latest: str, url: str, size, sha256: str, page: str) -> dict:
 
 
 def installed_variant() -> str:
-    """"webrtc" when this install came from the -console-webrtc package (it has
-    the WebRTC library); updates then keep that package."""
+    """"webrtc" when this install has the WebRTC library. Since 0.2.11 the one
+    console package brings it; the -console-webrtc asset is still preferred
+    when a release has it (older releases), else the console package."""
     lib = Path(__file__).resolve().parent / "vendor" / "linux-aarch64" / "libdatachannel.so.0.24"
     return "webrtc" if lib.is_file() else "standard"
 
