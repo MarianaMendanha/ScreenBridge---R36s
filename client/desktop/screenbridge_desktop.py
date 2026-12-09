@@ -31,7 +31,7 @@ DISCOVERY_REQUEST = b"SCREENBRIDGE_DISCOVER_V1"
 DISCOVERY_PORT = 47800
 HERE = Path(__file__).resolve().parent
 WEB_CANDIDATES = [HERE / "web", HERE.parent / "web"]
-if getattr(sys, "_MEIPASS", None):  # PyInstaller one-file build
+if getattr(sys, "_MEIPASS", None):  # PyInstaller build (web/ is in _internal/)
     WEB_CANDIDATES.insert(0, Path(sys._MEIPASS) / "web")
 VERSION = "0.2.3"
 
@@ -99,6 +99,14 @@ def discover(timeout: float = 1.2) -> list[dict]:
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     server_version = "ScreenBridgeDesktop/" + VERSION
+    # Fixed types: on Windows Python takes them from the registry, where .js/.svg
+    # are often wrong or missing, and the browser then rejected the app icon
+    # (logo.svg) and the page's scripts.
+    extensions_map = {
+        "": "application/octet-stream", ".html": "text/html; charset=utf-8", ".js": "text/javascript",
+        ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon",
+        ".json": "application/manifest+json", ".pdf": "application/pdf",
+    }
 
     def __init__(self, request, client_address, server):
         super().__init__(request, client_address, server, directory=str(server.web_root))
@@ -163,8 +171,8 @@ def open_window(url: str) -> subprocess.Popen | None:
         profile.mkdir(parents=True, exist_ok=True)
         args = exe + [f"--app={url}", "--window-size=1100,820", f"--user-data-dir={profile}",
                       "--no-first-run", "--disable-features=Translate", "--autoplay-policy=no-user-gesture-required"]
-        try:
-            return subprocess.Popen(args)
+        try:  # the browser's own log lines (e.g. about icons) stay out of this window
+            return subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError:
             pass
     webbrowser.open(url)

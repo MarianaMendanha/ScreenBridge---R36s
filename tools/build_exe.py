@@ -19,6 +19,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+ZIP_FOLDER = "ScreenBridge-Windows"  # not "ScreenBridge": that is the console package's folder
 
 
 def version_file(version: str, path: Path) -> Path:
@@ -49,7 +50,7 @@ def zip_folder(folder: Path, out: Path) -> None:
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
         for f in sorted(folder.rglob("*")):
             if f.is_file():
-                zf.write(f, "ScreenBridge/" + f.relative_to(folder).as_posix())
+                zf.write(f, ZIP_FOLDER + "/" + f.relative_to(folder).as_posix())
 
 
 def main() -> int:
