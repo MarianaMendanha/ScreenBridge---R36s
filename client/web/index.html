@@ -50,6 +50,7 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
   <symbol id="i-rotr" viewBox="0 0 24 24"><path d="M19 9.5A7.5 7.5 0 1 0 17.4 17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M19.6 4.6v5.2h-5.2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M15.5 15.5l4 4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
   <symbol id="i-touch" viewBox="0 0 24 24"><path d="M9.5 12.5V5.8a1.6 1.6 0 0 1 3.2 0v5.4m0-1.4a1.6 1.6 0 0 1 3.2 0v1.6m0-.6a1.6 1.6 0 0 1 3.1.4v3.6a5.6 5.6 0 0 1-5.6 5.6h-.7a5 5 0 0 1-3.9-1.9l-3-3.8a1.6 1.6 0 0 1 2.4-2.1l1.3 1.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-pad" viewBox="0 0 24 24"><path d="M7.2 7.5h9.6a4.6 4.6 0 0 1 4.5 3.7l.9 4.6a2.6 2.6 0 0 1-4.5 2.2l-2-2.3H8.3l-2 2.3a2.6 2.6 0 0 1-4.5-2.2l.9-4.6a4.6 4.6 0 0 1 4.5-3.7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M7.5 10.2v3M6 11.7h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="15.6" cy="10.9" r="1.1" fill="currentColor"/><circle cx="17.6" cy="12.9" r="1.1" fill="currentColor"/></symbol>
   <symbol id="i-touch-off" viewBox="0 0 24 24"><path d="M9.5 12.5V5.8a1.6 1.6 0 0 1 3.2 0v5.4m0-1.4a1.6 1.6 0 0 1 3.2 0v1.6m0-.6a1.6 1.6 0 0 1 3.1.4v3.6a5.6 5.6 0 0 1-5.6 5.6h-.7a5 5 0 0 1-3.9-1.9l-3-3.8a1.6 1.6 0 0 1 2.4-2.1l1.3 1.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" opacity=".55"/><path d="M4 4l16 16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
 </svg>
 
@@ -65,6 +66,7 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
     <span class="chip" title="Latência estimada captura → tela (sem o atraso do monitor)"><b id="chip-lat">–</b> ms</span>
   </div>
   <button id="btn-touch" class="btn icon" title="Toque no console" aria-label="Ligar ou desligar o toque no console"><svg><use href="#i-touch"/></svg></button>
+  <button id="btn-pad" class="btn icon hidden" title="Botões na tela" aria-label="Mostrar ou esconder os botões do console na tela"><svg><use href="#i-pad"/></svg></button>
   <button id="btn-play" class="btn primary" title="Iniciar/parar transmissão"><svg><use href="#i-play"/></svg><span>Iniciar</span></button>
   <button id="btn-settings" class="btn icon" title="Configurações (S)" aria-label="Configurações"><svg><use href="#i-gear"/></svg></button>
   <button id="btn-adjust" class="btn icon" title="Ajustar imagem: tamanho, posição e rotação" aria-label="Ajustar imagem"><svg><use href="#i-adjust"/></svg></button>
@@ -81,6 +83,7 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
   <div id="toast" class="toast glass hidden" role="status"></div>
   <div id="mini" class="mini glass" aria-label="Controles em tela cheia">
     <button id="mini-play" class="btn icon ghost" title="Iniciar/parar"><svg><use href="#i-stop"/></svg></button>
+    <button id="mini-pad" class="btn icon ghost hidden" title="Botões na tela"><svg><use href="#i-pad"/></svg></button>
     <button id="mini-adjust" class="btn icon ghost" title="Ajustar imagem"><svg><use href="#i-adjust"/></svg></button>
     <button id="mini-settings" class="btn icon ghost" title="Configurações"><svg><use href="#i-gear"/></svg></button>
     <button id="mini-exit" class="btn icon ghost" title="Sair da tela cheia"><svg><use href="#i-close"/></svg></button>
@@ -200,6 +203,22 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
     </div>
   </section>
 
+  <section id="sec-pad" class="hidden">
+    <h3>Botões do console</h3>
+    <div class="group">
+      <label class="field"><span>Botões na tela</span>
+        <select id="in-pad-show"><option value="auto">Automático (em telas de toque)</option><option value="on">Sempre</option><option value="off">Nunca</option></select></label>
+      <label class="check"><span>Analógico na tela</span><input id="in-pad-stick" type="checkbox" class="switch"></label>
+      <p class="hint">Os botões ficam ao lado da imagem (tela deitada) ou embaixo dela (tela em pé), sem cobrir o jogo. Apertar aqui aperta o botão do próprio console: funciona no menu e em todos os jogos. O botão com o controle, na barra de cima, mostra e esconde.</p>
+      <label class="check"><span>Teclado aperta os botões</span><input id="in-pad-kbd" type="checkbox" class="switch"></label>
+      <p class="hint">Clique numa tecla da lista e aperte a nova (Esc cancela). Com o teclado ligado, as teclas da lista deixam de servir de atalho (S, por exemplo).</p>
+      <div id="pad-keys" class="keylist"></div>
+      <button id="pad-keys-reset" class="btn wide">Restaurar teclas padrão</button>
+      <label class="check"><span>Controle conectado neste aparelho</span><input id="in-pad-gp" type="checkbox" class="switch"></label>
+      <p class="hint"><span id="pad-gp-status"></span> Controles USB, Bluetooth ou sem fio do PC/iPad. Os botões valem pela posição: o de baixo é o B do R36S, o da direita é o A.</p>
+    </div>
+  </section>
+
   <section id="sec-console" class="hidden">
     <h3>No console</h3>
     <div class="group">
@@ -238,6 +257,7 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
 </aside>
 
 <script src="gl.js"></script>
+<script src="pad.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

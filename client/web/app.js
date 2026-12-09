@@ -168,7 +168,25 @@
     $("btn-touch").querySelector("use").setAttribute("href", on ? "#i-touch" : "#i-touch-off");
     $("btn-touch").title = on ? "Toque no console: ligado (clique para só assistir)" : "Toque no console: desligado (só assistindo)";
   }
-  function setTouch(on) { if (!on) releaseAll(); prefs.input = on; store.set("input", on); syncTouch(); }
+  function setTouch(on) { if (!on) { releaseAll(); if (pad) pad.releaseAll(); } prefs.input = on; store.set("input", on); syncTouch(); layout(); }
+
+  // ---- the console's buttons from here (pad.js): on-screen pad, keyboard, gamepad ----
+  const pad = window.SBPad ? window.SBPad.create({
+    stage: $("stage"), store, adjusting,
+    allowed: () => !!(prefs.input && playing && ws && ws.readyState === 1),
+    send: (m) => send({ t: "input", ...m }),
+  }) : null;
+  function syncPad() {
+    const ok = !!(pad && pad.supported);
+    for (const id of ["btn-pad", "mini-pad"]) {
+      $(id).classList.toggle("hidden", !ok);
+      $(id).classList.toggle("off", !(ok && pad.shown));
+      $(id).title = ok && pad.shown ? "Botões na tela: ligados (clique para esconder)" : "Botões na tela: desligados (clique para mostrar)";
+    }
+    $("sec-pad").classList.toggle("hidden", !ok);
+    layout();
+  }
+  if (pad) pad.bindSettings(syncPad);
 
   // ---- image view: fit, size, position and rotation ----------------------------
   // Kept separately for a tall screen (iPad standing, "portrait") and a wide one
@@ -197,8 +215,11 @@
     return [cw * s, ch * s];
   }
   function layout() {
-    const st = $("stage").getBoundingClientRect();
-    if (!st.width || !st.height) return;
+    const full = $("stage").getBoundingClientRect();
+    if (!full.width || !full.height) return;
+    // the on-screen pad takes its space beside or under the picture, never on it
+    const ins = pad ? pad.insets(full) : { left: 0, right: 0, bottom: 0 };
+    const st = { width: full.width - ins.left - ins.right, height: full.height - ins.bottom };
     const v = view();
     let [w, h] = fitSize(st, v);
     w *= v.zoom; h *= v.zoom;
@@ -208,8 +229,9 @@
     v.x = Math.max(-lx, Math.min(lx, v.x)); v.y = Math.max(-ly, Math.min(ly, v.y));
     canvas.style.width = Math.round(w) + "px";
     canvas.style.height = Math.round(h) + "px";
-    canvas.style.left = Math.round((st.width - w) / 2 + v.x * st.width) + "px";
+    canvas.style.left = Math.round(ins.left + (st.width - w) / 2 + v.x * st.width) + "px";
     canvas.style.top = Math.round((st.height - h) / 2 + v.y * st.height) + "px";
+    if (pad) pad.place(full);
   }
 
   // Re-fit whenever the stage changes size (toolbar shown/hidden, iPad rotated,
@@ -278,7 +300,7 @@
     };
     sock.onclose = () => {
       if (ws !== sock) return;
-      ws = null; setPlaying(false); rtcClose();
+      ws = null; setPlaying(false); rtcClose(); if (pad) pad.releaseAll();
       setStatus("bad", "Desconectado");
       overlay("Conexão perdida", "Tentando reconectar…");
       scheduleReconnect();
@@ -301,6 +323,7 @@
       $("conn-link").textContent = m.link ? `Esta tela está ligada por: ${m.link.label}` : "";
       $("version").textContent = `Servidor ScreenBridge ${m.version} em ${m.hostname}`;
       showTouch(m.input && m.input.modes);
+      if (pad) { pad.setSupported(!!(m.input && m.input.modes && m.input.modes.includes("pad"))); syncPad(); }
       rtcAvailable = !!m.webrtc; rtcMaybeStart(); renderRtc();
       applySettingsToUI(m.settings);
       if (m.capture_error) overlay("Erro de captura", m.capture_error);
@@ -673,6 +696,7 @@
   syncTouch();
   $("in-input").addEventListener("change", () => setTouch($("in-input").checked));
   $("btn-touch").addEventListener("click", () => setTouch(!prefs.input));
+  for (const id of ["btn-pad", "mini-pad"]) $(id).addEventListener("click", () => { if (pad) { pad.toggle(); syncPad(); } });
   $("in-autofs").checked = prefs.autofs;
   $("in-autofs").addEventListener("change", () => { prefs.autofs = $("in-autofs").checked; store.set("autofs", prefs.autofs); });
   $("btn-play").addEventListener("click", () => {
@@ -725,8 +749,11 @@
   document.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse") pokeMini(); });
   document.addEventListener("pointerdown", pokeMini);
   window.addEventListener("resize", () => setTimeout(() => { applyRotation(); syncAdjust(); }, 50));
+  document.addEventListener("keyup", (e) => { if (pad && !(e.target.tagName === "INPUT" || e.target.tagName === "SELECT")) pad.key(e, false); });
   document.addEventListener("keydown", (e) => {
+    if (pad && pad.capturing) { pad.key(e, true); return; }   // choosing a key in the settings
     if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+    if (pad && playing && prefs.input && pad.key(e, true)) return;  // a key of the console's buttons
     if (e.key === "f" || e.key === "F" || e.key === "F11") { e.preventDefault(); toggleFullscreen(); }
     else if (e.key === "s" || e.key === "S") $("panel").classList.toggle("hidden");
     else if (e.key === "t" || e.key === "T") setTouch(!prefs.input);
@@ -837,7 +864,8 @@
     if (on && document.body.classList.contains("idle")) return;
     document.body.classList.toggle("adjusting", on);
     $("panel").classList.add("hidden");
-    if (on) { releaseAll(); syncAdjust(); }
+    if (on) { releaseAll(); if (pad) pad.releaseAll(); syncAdjust(); }
+    layout();
   }
   function changeView(patch) {
     Object.assign(view(), patch);

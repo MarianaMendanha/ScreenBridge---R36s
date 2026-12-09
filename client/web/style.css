@@ -328,3 +328,54 @@ body.adjusting .mini, body.adjusting .hud, body.adjusting .overlay { display: no
   .adjust .segmented button { min-height: 28px; }
   .adjust-row.end { margin-top: 4px; }
 }
+
+/* ---- the console's buttons on screen (pad.js) ----------------------------------- */
+.pad { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.pad.hidden, body.idle .pad, body.adjusting .pad { display: none; }
+.pad.disabled > * { opacity: .38; }
+.pad > * { position: absolute; pointer-events: auto; touch-action: none; -webkit-user-select: none; user-select: none;
+  -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+.pb { display: flex; align-items: center; justify-content: center; margin: 0; padding: 0; border: 1px solid var(--glass-border); color: var(--text); font: 600 15px/1 -apple-system, system-ui, sans-serif;
+  background: var(--glass); -webkit-backdrop-filter: blur(14px) saturate(1.4); backdrop-filter: blur(14px) saturate(1.4);
+  box-shadow: inset 0 1px 0 var(--glass-hi), 0 4px 14px var(--shadow); overflow: hidden; cursor: pointer;
+  transition: transform .09s ease-out, background-color .12s, box-shadow .12s, color .12s; }
+.pb.on, .pad-stick.on { transform: scale(.88); background: var(--accent); color: var(--on-accent);
+  box-shadow: 0 0 0 4px var(--glow), 0 0 22px var(--glow); }
+.pb.shoulder, .pb.pill { border-radius: 999px; font-size: 13px; }
+.pb.pill.small { font-size: 12px; }
+.pad-face { pointer-events: none; }
+.pad-face .pb { position: absolute; width: 36%; height: 36%; border-radius: 50%; pointer-events: auto; font-size: 18px; }
+.pad-face [data-b="x"] { left: 32%; top: 0; }
+.pad-face [data-b="a"] { right: 0; top: 32%; }
+.pad-face [data-b="b"] { left: 32%; bottom: 0; }
+.pad-face [data-b="y"] { left: 0; top: 32%; }
+.pad-dpad i, .pad-dpad b { position: absolute; display: block; background: var(--glass); border: 1px solid var(--glass-border);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: inset 0 1px 0 var(--glass-hi);
+  transition: background-color .1s, box-shadow .1s, transform .09s; }
+.pad-dpad i[data-d="up"] { left: 34%; top: 0; width: 32%; height: 36%; border-radius: 10px 10px 4px 4px; }
+.pad-dpad i[data-d="down"] { left: 34%; bottom: 0; width: 32%; height: 36%; border-radius: 4px 4px 10px 10px; }
+.pad-dpad i[data-d="left"] { left: 0; top: 34%; width: 36%; height: 32%; border-radius: 10px 4px 4px 10px; }
+.pad-dpad i[data-d="right"] { right: 0; top: 34%; width: 36%; height: 32%; border-radius: 4px 10px 10px 4px; }
+.pad-dpad b { left: 34%; top: 34%; width: 32%; height: 32%; border-radius: 4px; border-color: transparent; }
+.pad-dpad i::after { content: ""; position: absolute; left: 50%; top: 50%; width: 0; height: 0; margin: -5px 0 0 -6px;
+  border: 6px solid transparent; opacity: .7; }
+.pad-dpad i[data-d="up"]::after { border-bottom: 8px solid currentColor; margin-top: -9px; }
+.pad-dpad i[data-d="down"]::after { border-top: 8px solid currentColor; margin-top: -1px; }
+.pad-dpad i[data-d="left"]::after { border-right: 8px solid currentColor; margin-left: -10px; margin-top: -6px; }
+.pad-dpad i[data-d="right"]::after { border-left: 8px solid currentColor; margin-left: -2px; margin-top: -6px; }
+.pad-dpad { color: var(--text); }
+.pad-dpad i.on { background: var(--accent); color: var(--on-accent); box-shadow: 0 0 0 3px var(--glow), 0 0 18px var(--glow); transform: scale(.94); }
+.pad-stick { border-radius: 50%; background: var(--glass); border: 1px solid var(--glass-border);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: inset 0 2px 10px var(--shadow); transition: box-shadow .12s; }
+.pad-stick.on { transform: none; background: var(--glass); box-shadow: inset 0 2px 10px var(--shadow), 0 0 0 3px var(--glow); }
+.pad-stick .knob { position: absolute; left: 25%; top: 25%; width: 50%; height: 50%; border-radius: 50%;
+  background: var(--accent); box-shadow: 0 4px 14px var(--shadow), inset 0 1px 0 rgba(255, 255, 255, .35);
+  transition: transform .16s cubic-bezier(.3, 1.6, .5, 1); }
+.pad-stick.on .knob { transition: none; }
+.pb .ripple, .pad-dpad .ripple { position: absolute; left: 50%; top: 50%; width: 140%; padding-top: 140%; margin: -70% 0 0 -70%;
+  border-radius: 50%; background: var(--glow); pointer-events: none; animation: pad-ripple .42s ease-out forwards; }
+@keyframes pad-ripple { from { transform: scale(.2); opacity: .9; } to { transform: scale(1); opacity: 0; } }
+.keylist { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); gap: 6px 14px; margin: 6px 0 10px; }
+.keyrow { -webkit-user-select: none; user-select: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+.keycap { min-width: 64px; flex: none; padding: 4px 10px; font: 600 12px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.keycap.wait { background: var(--accent); color: var(--on-accent); }
