@@ -116,6 +116,8 @@ Desde a 0.2.6 o PC/iPad também aperta os botões do console. O servidor escreve
 - Controle ligado no PC/iPad (Gamepad API, mapeamento padrão): botões pela posição, analógicos esquerdo e direito.
 - Mensagem: `{"t":"input","kind":"pad","button":"a","action":"down|up"}` e `{"t":"input","kind":"pad","stick":"left|right","x":-1..1,"y":-1..1}`. Botões: `a b x y l1 r1 l2 r2 select start fn l3 r3 up down left right`. Tudo é solto quando o cliente desconecta.
 - `[input] buttons = true` (padrão). Com `false` o modo `pad` não aparece.
+- **Modo controle** (tela inicial ou ⚙ › Botões do console): a transmissão para (o console não captura nada), mas a conexão continua e os botões do controle e do teclado seguem para o console. O controle é lido por um timer de 8 ms, não por quadro de animação, para continuar funcionando com a janela atrás de outras. O app do PC abre o Chrome/Edge com `--disable-backgrounding-occluded-windows`, porque o Chrome para de ler controles em página escondida. Minimizada, a janela para de ler o controle.
+- L3/R3 do controle (cliques dos analógicos) também são enviados.
 
 ### Som do jogo
 
@@ -156,6 +158,17 @@ Desligado de início. Ligue no menu do console (**PIN de acesso**) ou no PC/iPad
 - O próprio console (menu, `ctl`) nunca é perguntado. A atualização mantém o PIN e os aparelhos (`config/pairing.json`, só o dono lê; as chaves ficam guardadas como hash).
 - Num PC/iPad que já entrou, apagar os dados do site no navegador faz pedir o PIN de novo.
 
+## Saves dos jogos
+
+Botão do disquete na barra. Lista, copia e devolve saves; nada roda com um jogo aberto.
+
+- **Onde procura:** nos dois cartões (`/storage/roms`, `/storage/games-external`), nas pastas dos sistemas, até 4 níveis abaixo de cada uma, inclusive `backup/`, `saves/` e `save/` (DraStic). Arquivos `.srm .sav .dsv .eep .fla .sra .mpk .mcd .mcr .rtc .bkr`. Também procura as pastas de save do PSP (`psp/PSP/SAVEDATA` e a cópia antiga do ArkOS em `PSP/ppsspp/PSP/SAVEDATA`) e a pasta de saves do RetroArch. Pula `bios`, `media`, `nvram` e parecidas.
+- **Nome do jogo:** pela ROM com o mesmo nome (sem as tags `(USA)`, `[!]`…) ou, no PSP, pelo `PARAM.SFO` (nome do jogo e do save) e o ícone `ICON0.PNG`. A figura vem de `<sistema>/media/images/<rom>.png`.
+- **Separado da transmissão:** cada pedido roda `python3 -m screenbridge.saves` num processo à parte, com `nice 19` e disco em prioridade *idle*. Ele recusa se `/run/archr/current-game` aponta para um processo vivo, se `archr-game-save-exit` está gravando ou se há um emulador conhecido rodando.
+- **Gravar:** antes de substituir, copia o que estava lá para `save-backups/<data>` (guarda as 15 últimas), grava num arquivo temporário e troca de uma vez, mantém a data do save enviado e chama `sync`.
+- **Comparar com o PC:** cada save tem `key` (o mesmo save em qualquer cartão: `psp/<pasta>` ou `<sistema>/<arquivo>`) e `hash` (sha1 do conteúdo). O app do PC guarda cada versão em `<pasta>/<Sistema>/<Jogo>/<data>[ - detalhe]/` com um `save.json` (`key`, `hash`, origem). O mesmo hash não é guardado duas vezes.
+- **Pasta no PC:** fica em `~/.screenbridge/desktop.json` (`backup_root`). Os caminhos `/api/backup/*` e `/api/fs` do app do PC só respondem para o próprio PC (127.0.0.1).
+
 ## API HTTP (para quem quer integrar)
 
 | Método e caminho | Corpo / resposta |
@@ -171,6 +184,11 @@ Desligado de início. Ligue no menu do console (**PIN de acesso**) ou no PC/iPad
 | `POST /api/restart` | reinicia o servidor |
 | `GET /api/pairing` | `enabled`, `devices` (quantos aparelhos entraram com o PIN). O PIN não sai pela rede |
 | `POST /api/pairing` | `{"enabled": true\|false}` · `{"change_pin": true}`. Ligado, a resposta traz `key` para o aparelho que pediu continuar entrando |
+| `GET /api/saves` | `playing`, `game`, `items` (`ref`, `key`, `hash`, `game`, `system_name`, `detail`, `card_label`, `mtime`, `size`, `image`…) |
+| `GET /api/saves/image?ref=` | figura do jogo (PNG) |
+| `POST /api/saves/download` | `{"refs": [...]}` ou `{"all": true}` → `.zip` com `manifest.json`. 409 com um jogo aberto |
+| `POST /api/saves/upload?name=` | corpo: o arquivo (zip ou save solto). Resposta: `upload` e `rows` (`n`, `game`, `target`, `action` new/newer/older/same/dup/no_game) |
+| `POST /api/saves/apply` | `{"upload": ..., "picks": [n...]}` → `done`, `skipped`, `backup` |
 | `GET /ws` | WebSocket: quadros JPEG (cabeçalho de 28 bytes) + mensagens JSON |
 
 Com `token` definido, envie `X-ScreenBridge-Token` ou `?token=`. Com o PIN ligado, envie a chave do aparelho em `X-ScreenBridge-Key` ou `?key=` (no WebSocket, `/ws?key=`). Sem ela, `/api/info` responde só `{"t": "pin", ...}` e o resto responde 403. No WebSocket, `{"t": "pair", "pin": "1234", "device": "iPad"}` responde `{"t": "paired", "key": ...}` e depois o `hello`, ou `{"t": "pin", "error": "wrong", "left": n}` / `{"error": "wait", "wait": s}`.
