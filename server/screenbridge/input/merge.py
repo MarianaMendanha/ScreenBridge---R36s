@@ -316,6 +316,8 @@ class GamepadMerge:
                 if info[3] >= 2 * (hi - lo):
                     info[3] = sane
                     self._set_absinfo(a, info)
+                    # the value too: the driver only reports when its own reading changes
+                    self._emit([(EV_ABS, a, self.rest.get(a, (lo + hi) // 2))])
                     log.warning("axis %s was left held (fuzz wide open): restored", a)
             except OSError:
                 return

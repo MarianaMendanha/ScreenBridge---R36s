@@ -220,9 +220,18 @@ def check_pad():
     cfg = config_mod.load(None, {"input": {"backend": "uinput", "devices": "touch", "gamepad_merge": "true",
                                            "gamepad_device": "Fake R36S Pad", "stick_axes": "ABS_RX,ABS_RY",
                                            "stylus_button": "BTN_TR2"}, "capture": {"backend": "drm"}})
+    # a previous run was killed while holding the right stick: fuzz wide open, value pushed
+    import fcntl, struct
+    pfd = os.open(_node_of("Fake R36S Pad"), os.O_RDWR)
+    fcntl.ioctl(pfd, 0x40000000 | (24 << 16) | (ord("E") << 8) | (0xC0 + ui.ABS_RX), struct.pack("6i", 1800, -1800, 1800, 14404, 128, 0))
     mgr = InputManager(cfg)
     time.sleep(0.2)
     ensure_nodes()
+    b = bytearray(24)
+    fcntl.ioctl(pfd, 0x80000000 | (24 << 16) | (ord("E") << 8) | (0x40 + ui.ABS_RX), b)
+    v = struct.unpack("6i", b)
+    assert v[3] < 14404 and v[0] == 0, ("a stick left held must be repaired at start", v)
+    os.close(pfd)
     assert "pad" in mgr.capabilities()["modes"], mgr.capabilities()
     game = os.open(_node_of("Fake R36S Pad"), os.O_RDONLY | os.O_NONBLOCK)
     for name, code in PAD_BUTTONS.items():
