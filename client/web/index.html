@@ -167,7 +167,9 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
         <select id="in-scale"><option value="1">Nativa (640×480)</option><option value="0.75">75%</option><option value="0.5">50% (mais leve)</option></select></label>
       <label class="field"><span>Prioridade</span>
         <select id="in-inflight"><option value="1">Latência mínima</option><option value="2" selected>Equilíbrio (Wi-Fi)</option><option value="3">Fluidez</option></select></label>
-      <label class="check"><span>Pixels nítidos (sem suavização)</span><input id="in-pixel" type="checkbox" class="switch"></label>
+      <label class="field"><span>Nitidez</span>
+        <select id="in-look"><option value="sharp">Nítida (recomendado)</option><option value="smooth">Suave</option><option value="pixel">Pixels quadrados</option></select></label>
+      <p class="hint">Nítida amplia a imagem do console sem borrar e realça um pouco as cores.</p>
     </div>
   </section>
 

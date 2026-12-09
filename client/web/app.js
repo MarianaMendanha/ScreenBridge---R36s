@@ -30,7 +30,7 @@
   };
   const prefs = {
     mode: store.get("mode", "touch"), sens: store.get("sens", 1),
-    pixel: store.get("pixel", false), hud: store.get("hud", false), input: store.get("input", true),
+    look: store.get("look", store.get("pixel", false) ? "pixel" : "sharp"), hud: store.get("hud", false), input: store.get("input", true),
     autoplay: store.get("autoplay", true), autofs: store.get("autofs", false),
     appearance: store.get("appearance", "dark"), accent: store.get("accent", "ametista"), keep: store.get("keep", false),
     // false = follow the theme chosen on the console (until a theme is picked here)
@@ -46,6 +46,7 @@
   let ws = null, info = null, playing = false, wantPlay = prefs.autoplay;
   let reconnectTimer = null, backoff = 500;
   let lastDrawn = -1, fbW = 640, fbH = 480, rotation = 0;
+  let logW = 640, logH = 480, k = 1; // canvas = logical (rotated frame) size × k
   let drawn = 0, fpsShown = 0, lastFpsT = performance.now();
   let rtt = null, pingId = 0, pings = {};
   let stats = {};
@@ -200,7 +201,7 @@
   const saveView = () => store.set("view." + orient(), view());
 
   function fitSize(st, v) {
-    const cw = canvas.width, ch = canvas.height;
+    const cw = logW, ch = logH;
     if (v.fit === "stretch") return [st.width, st.height];
     let s = v.fit === "cover" ? Math.max(st.width / cw, st.height / ch) : Math.min(st.width / cw, st.height / ch);
     if (v.fit === "integer" && s >= 1) s = Math.floor(s);
@@ -248,6 +249,7 @@
       tmp.width = canvas.width; tmp.height = canvas.height;
       tmp.getContext("2d").drawImage(canvas, 0, 0);
       canvas.width = d % 180 ? tmp.height : tmp.width; canvas.height = d % 180 ? tmp.width : tmp.height;
+      if (d % 180) [logW, logH] = [logH, logW];
       rotTransform(d, canvas.width, canvas.height);
       ctx.drawImage(tmp, 0, 0);
       rotation = rot;
@@ -355,16 +357,25 @@
     }).catch(() => send({ t: "ack", seq, tc }));
   }
 
+  // "Nítida": enlarge by a whole factor without smoothing (sharp edges, no
+  // shimmer), so the browser only blurs the small remaining scale step.
+  function sharpFactor(lw) {
+    if (prefs.look !== "sharp") return 1;
+    const shown = parseFloat(canvas.style.width) || $("stage").clientWidth || lw;
+    return Math.max(1, Math.min(4, Math.ceil(shown * (window.devicePixelRatio || 1) / lw - 0.05)));
+  }
   function draw(img, w, h) {
     const rot = effectiveRotation();
-    const cw = rot % 180 ? h : w, ch = rot % 180 ? w : h;
-    if (canvas.width !== cw || canvas.height !== ch || rot !== rotation) {
-      canvas.width = cw; canvas.height = ch; rotation = rot; layout();
+    const lw = rot % 180 ? h : w, lh = rot % 180 ? w : h;
+    const kk = sharpFactor(lw);
+    if (canvas.width !== lw * kk || canvas.height !== lh * kk || rot !== rotation) {
+      canvas.width = lw * kk; canvas.height = lh * kk; rotation = rot;
+      if (lw !== logW || lh !== logH) { logW = lw; logH = lh; layout(); }
     }
-    fbW = w; fbH = h;
-    rotTransform(rot, cw, ch);
-    ctx.imageSmoothingEnabled = !prefs.pixel;
-    ctx.drawImage(img, 0, 0, w, h);
+    k = kk; fbW = w; fbH = h;
+    rotTransform(rot, canvas.width, canvas.height);
+    ctx.imageSmoothingEnabled = prefs.look === "smooth";
+    ctx.drawImage(img, 0, 0, w * k, h * k);
     drawn++;
     if (!hasFrame) hasFrame = true;
     if (playing && (msg || document.body.classList.contains("idle"))) overlay(null);
@@ -430,9 +441,13 @@
   }
   $("in-quality").addEventListener("input", () => { $("out-quality").textContent = $("in-quality").value; });
   for (const id of ["in-quality", "in-fps", "in-scale", "in-inflight"]) $(id).addEventListener("change", pushSettings);
-  $("in-pixel").checked = prefs.pixel;
-  canvas.classList.toggle("pixel", prefs.pixel);
-  $("in-pixel").addEventListener("change", () => { prefs.pixel = $("in-pixel").checked; store.set("pixel", prefs.pixel); canvas.classList.toggle("pixel", prefs.pixel); });
+  function applyLook() {
+    canvas.classList.toggle("pixel", prefs.look === "pixel");
+    canvas.classList.toggle("sharp", prefs.look === "sharp");
+    $("in-look").value = prefs.look;
+  }
+  applyLook();
+  $("in-look").addEventListener("change", () => { prefs.look = $("in-look").value; store.set("look", prefs.look); applyLook(); });
   $("in-hud").checked = prefs.hud;
   $("in-hud").addEventListener("change", () => { prefs.hud = $("in-hud").checked; store.set("hud", prefs.hud); renderStats(); });
   $("in-sens").value = prefs.sens; $("out-sens").textContent = (+prefs.sens).toFixed(1);

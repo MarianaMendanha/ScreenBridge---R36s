@@ -160,6 +160,9 @@ input.switch:disabled { opacity: .4; cursor: default; }
 #screen { display: block; background: #000; touch-action: none; image-rendering: auto; cursor: crosshair;
   border-radius: 14px; box-shadow: 0 24px 70px var(--shadow), 0 0 0 1px var(--glass-border); }
 #screen.pixel { image-rendering: pixelated; image-rendering: crisp-edges; }
+/* "Nítida": the frame is enlarged by whole pixels on the canvas (no blur), the
+   browser only smooths the last bit of scaling; a light colour/contrast lift */
+#screen.sharp { filter: contrast(1.05) saturate(1.1); }
 #screen.nocursor { cursor: none; }
 .overlay { position: absolute; inset: 0; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 28px; pointer-events: none; }
 .overlay-box { border-radius: 18px; padding: 12px 20px; text-align: center; max-width: 80%; }
