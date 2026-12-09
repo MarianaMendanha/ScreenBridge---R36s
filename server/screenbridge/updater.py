@@ -1,6 +1,10 @@
 """Update ScreenBridge from the console itself (menu > Atualização, or `ctl update`).
 
-1. check():    asks GitHub for the latest release (one small HTTPS request).
+1. check():    reads latest.json from the newest release (github.com/.../releases/
+               latest/download/latest.json: served by GitHub's download servers,
+               which have no per-IP limit), falling back to the GitHub API
+               (limited to 60 requests per hour per IP, which made some networks
+               get "403").
 2. download(): fetches ScreenBridge-<ver>-console.zip over HTTPS and checks its
                size and the SHA-256 that GitHub publishes for the file.
 3. install():  unpacks it in a temporary folder and runs the package's own
@@ -27,6 +31,7 @@ from . import config as config_mod
 
 REPO = "MarianaMendanha/ScreenBridge---R36s"
 API = "https://api.github.com/repos/{repo}/releases/latest"
+MANIFEST = "https://github.com/{repo}/releases/latest/download/latest.json"
 HEADERS = {"Accept": "application/vnd.github+json", "User-Agent": "ScreenBridge-updater"}
 
 
@@ -73,32 +78,59 @@ def _friendly(e: Exception) -> str:
         return ("não foi possível conferir o certificado do GitHub. Confira a data e a hora do console "
                 "(ligue o Wi-Fi para ele acertar sozinho) e tente de novo.")
     if isinstance(e, urllib.error.HTTPError):
+        if e.code in (403, 429):
+            return ("o GitHub recusou por excesso de consultas vindas da sua rede (erro "
+                    f"{e.code}). Espere uns minutos e tente de novo.")
         return f"o GitHub respondeu {e.code}. Tente mais tarde."
     if isinstance(e, (urllib.error.URLError, OSError)):
         return "sem internet. Conecte o Wi-Fi do console e tente de novo."
     return text
 
 
-def check(repo: str = REPO, timeout: float = 8.0, opener=None) -> dict:
-    """Latest release: {"current", "latest", "newer", "url", "size", "sha256", "page"}."""
-    opener = opener or _urlopen
-    try:
-        req = urllib.request.Request(API.format(repo=repo), headers=HEADERS)
-        with opener(req, timeout=timeout) as r:
-            rel = json.loads(r.read())
-    except Exception as e:  # noqa: BLE001
-        raise UpdateError(_friendly(e)) from e
-    latest = str(rel.get("tag_name") or "").lstrip("vV")
-    asset = next((a for a in rel.get("assets") or []
-                  if a.get("name", "").startswith("ScreenBridge-") and a["name"].endswith("-console.zip")), None)
-    if not latest or not asset:
+def _get_json(url: str, opener, timeout: float, headers=None):
+    req = urllib.request.Request(url, headers=headers or {"User-Agent": HEADERS["User-Agent"]})
+    with opener(req, timeout=timeout) as r:
+        return json.loads(r.read())
+
+
+def _result(latest: str, url: str, size, sha256: str, page: str) -> dict:
+    latest = str(latest or "").lstrip("vV")
+    if not latest or not url:
         raise UpdateError("a versão mais nova não tem o pacote do console.")
-    digest = str(asset.get("digest") or "")
     return {"current": __version__, "latest": latest,
             "newer": parse_version(latest) > parse_version(__version__),
-            "url": asset["browser_download_url"], "size": int(asset.get("size") or 0),
-            "sha256": digest.split(":", 1)[1] if digest.startswith("sha256:") else "",
-            "page": rel.get("html_url", "")}
+            "url": url, "size": int(size or 0), "sha256": (sha256 or "").lower(), "page": page or ""}
+
+
+def check_manifest(repo: str = REPO, timeout: float = 8.0, opener=None) -> dict:
+    """latest.json (written by the release workflow): version, console zip URL, size, SHA-256."""
+    m = _get_json(MANIFEST.format(repo=repo), opener or _urlopen, timeout)
+    c = m.get("console") or {}
+    return _result(m.get("version"), c.get("url"), c.get("size"), c.get("sha256"), m.get("page"))
+
+
+def check_api(repo: str = REPO, timeout: float = 8.0, opener=None) -> dict:
+    rel = _get_json(API.format(repo=repo), opener or _urlopen, timeout, HEADERS)
+    asset = next((a for a in rel.get("assets") or []
+                  if a.get("name", "").startswith("ScreenBridge-") and a["name"].endswith("-console.zip")), None)
+    if not asset:
+        raise UpdateError("a versão mais nova não tem o pacote do console.")
+    digest = str(asset.get("digest") or "")
+    return _result(rel.get("tag_name"), asset["browser_download_url"], asset.get("size"),
+                   digest.split(":", 1)[1] if digest.startswith("sha256:") else "", rel.get("html_url"))
+
+
+def check(repo: str = REPO, timeout: float = 8.0, opener=None) -> dict:
+    """Latest release: {"current", "latest", "newer", "url", "size", "sha256", "page"}."""
+    err = None
+    for fn in (check_manifest, check_api):
+        try:
+            return fn(repo, timeout, opener)
+        except UpdateError as e:
+            err = e
+        except Exception as e:  # noqa: BLE001
+            err = UpdateError(_friendly(e))
+    raise err  # the API's answer says more (e.g. rate limit) than "no latest.json"
 
 
 def download(info: dict, dest: Path, progress=lambda done, total: None, opener=None) -> Path:

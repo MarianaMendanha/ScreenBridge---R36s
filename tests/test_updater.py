@@ -39,10 +39,24 @@ class FakeResp(io.BytesIO):
         self.close()
 
 
-def opener_for(release: dict, payload: bytes):
+def manifest_for(version, payload):
+    return {"version": version, "page": "https://example/rel",
+            "console": {"name": f"ScreenBridge-{version}-console.zip", "url": "https://dl/c.zip",
+                        "size": len(payload), "sha256": hashlib.sha256(payload).hexdigest()}}
+
+
+def opener_for(release: dict, payload: bytes, manifest=None, seen=None):
     def op(req, timeout=0):
         url = req.full_url
+        if seen is not None:
+            seen.append(url)
+        if url.endswith("/latest.json"):
+            if manifest is None:
+                raise updater.urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+            return FakeResp(json.dumps(manifest).encode())
         if "api.github.com" in url:
+            if release is None:
+                raise updater.urllib.error.HTTPError(url, 403, "rate limit", {}, None)
             return FakeResp(json.dumps(release).encode())
         return FakeResp(payload)
     return op
@@ -71,6 +85,20 @@ class TestUpdater(unittest.TestCase):
         self.assertEqual(info["sha256"], hashlib.sha256(data).hexdigest())
         same = updater.check(opener=opener_for(release(updater.__version__, data), data))
         self.assertFalse(same["newer"])
+
+    def test_manifest_first_no_api_needed(self):
+        data = make_zip()
+        seen = []
+        info = updater.check(opener=opener_for(None, data, manifest_for("9.9.9", data), seen))
+        self.assertEqual((info["latest"], info["newer"]), ("9.9.9", True))
+        self.assertEqual(info["sha256"], hashlib.sha256(data).hexdigest())
+        self.assertFalse(any("api.github.com" in u for u in seen), "the rate-limited API is not used")
+        self.assertTrue(seen[0].startswith("https://github.com/") and seen[0].endswith("/releases/latest/download/latest.json"))
+
+    def test_rate_limit_message(self):
+        with self.assertRaises(updater.UpdateError) as cm:
+            updater.check(opener=opener_for(None, b""))
+        self.assertIn("excesso de consultas", str(cm.exception))
 
     def test_offline_message(self):
         def boom(req, timeout=0):

@@ -5,6 +5,7 @@ name: release
 #   ScreenBridge-<ver>-pc.zip       -> launcher that needs Python
 #   ScreenBridge-<ver>-windows.zip  -> Windows launcher folder (ScreenBridge.exe), no Python needed
 #   GUIA.pdf                        -> illustrated guide
+#   latest.json                     -> version + SHA-256 of the console zip (console updater)
 # Release notes come from docs/releases/<tag>.md (write it before tagging).
 on:
   push:
@@ -73,7 +74,7 @@ jobs:
         with:
           path: out
           merge-multiple: true
-      - run: cp GUIA.pdf out/
+      - run: cp GUIA.pdf out/ && python3 tools/make_manifest.py out/
       - uses: softprops/action-gh-release@v2
         with:
           name: ScreenBridge ${{ github.ref_name }}
