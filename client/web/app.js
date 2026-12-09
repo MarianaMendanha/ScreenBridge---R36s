@@ -229,9 +229,12 @@
     v.x = Math.max(-lx, Math.min(lx, v.x)); v.y = Math.max(-ly, Math.min(ly, v.y));
     canvas.style.width = Math.round(w) + "px";
     canvas.style.height = Math.round(h) + "px";
-    canvas.style.left = Math.round(ins.left + (st.width - w) / 2 + v.x * st.width) + "px";
-    canvas.style.top = Math.round((st.height - h) / 2 + v.y * st.height) + "px";
-    if (pad) pad.place(full);
+    // with the pad under it (tall screen) the picture sits at the top, like the R36S screen
+    const left = Math.round(ins.left + (st.width - w) / 2 + v.x * st.width);
+    const top = Math.round((ins.bottom ? Math.min(0, (st.height - h) / 2) : (st.height - h) / 2) + v.y * st.height);
+    canvas.style.left = left + "px";
+    canvas.style.top = top + "px";
+    if (pad) pad.place(full, { x: left, y: top, w, h });
   }
 
   // Re-fit whenever the stage changes size (toolbar shown/hidden, iPad rotated,

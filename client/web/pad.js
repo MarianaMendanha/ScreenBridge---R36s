@@ -58,7 +58,8 @@
     let supported = false;      // the console can press its buttons ("pad" in input modes)
     const held = new Set();     // buttons this device holds down (all sources)
     const sources = {};         // button -> Set of sources holding it (screen, key, gamepad)
-    let stickState = { x: 0, y: 0 }, stickFrom = null;
+    const sticks = { left: { x: 0, y: 0, from: null, timer: null, pending: null, last: 0 },
+      right: { x: 0, y: 0, from: null, timer: null, pending: null, last: 0 } };
 
     // ---- sending -------------------------------------------------------------------
     function press(btn, src, down) {
@@ -73,29 +74,29 @@
       if (el) el.classList.toggle("on", now);
       if (btn === "up" || btn === "down" || btn === "left" || btn === "right") paintDpad();
     }
-    let stickTimer = null, stickPending = null, stickLast = 0;
-    function stick(x, y, src) {
-      if (src !== stickFrom && stickFrom && (stickState.x || stickState.y) && !(x || y)) return; // another source owns it
-      stickFrom = (x || y) ? src : null;
+    function stick(name, x, y, src) {
+      const st = sticks[name];
+      if (src !== st.from && st.from && (st.x || st.y) && !(x || y)) return; // another source owns it
       x = Math.max(-1, Math.min(1, x)); y = Math.max(-1, Math.min(1, y));
-      if (!(x || y) && !(stickState.x || stickState.y)) return;  // already at rest
-      if (Math.abs(x - stickState.x) < 0.02 && Math.abs(y - stickState.y) < 0.02 && (x || y)) return;
-      stickState = { x, y };
-      const m = { kind: "pad", stick: "left", x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000 };
+      if (!(x || y) && !(st.x || st.y)) return;  // already at rest
+      st.from = (x || y) ? src : null;
+      if (Math.abs(x - st.x) < 0.02 && Math.abs(y - st.y) < 0.02 && (x || y)) return;
+      st.x = x; st.y = y;
+      const m = { kind: "pad", stick: name, x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000 };
       const now = performance.now();
-      if (!(x || y) || now - stickLast > 16) {
-        clearTimeout(stickTimer); stickTimer = null; stickLast = now;
+      if (!(x || y) || now - st.last > 16) {
+        clearTimeout(st.timer); st.timer = null; st.last = now;
         if (o.allowed()) o.send(m);
       } else {
-        stickPending = m;
-        if (!stickTimer) stickTimer = setTimeout(() => { stickTimer = null; stickLast = performance.now(); if (o.allowed()) o.send(stickPending); }, 16);
+        st.pending = m;
+        if (!st.timer) st.timer = setTimeout(() => { st.timer = null; st.last = performance.now(); if (o.allowed()) o.send(st.pending); }, 16);
       }
     }
     function releaseAll() {
       for (const b of [...held]) { sources[b] = new Set(["x"]); press(b, "x", false); }
-      if (stickState.x || stickState.y) { stickFrom = null; stick(0, 0, "all"); }
+      for (const n of ["left", "right"]) if (sticks[n].x || sticks[n].y) { sticks[n].from = null; stick(n, 0, 0, "all"); }
       keyStick.clear();
-      resetStickKnob();
+      for (const k of stickEls) k.reset();
     }
 
     // ---- on-screen pad ------------------------------------------------------------------
@@ -104,7 +105,8 @@
     root.className = "pad hidden";
     root.innerHTML = `
       <div class="pad-dpad" data-c="dpad"><i data-d="up"></i><i data-d="right"></i><i data-d="down"></i><i data-d="left"></i><b></b></div>
-      <div class="pad-stick" data-c="stick"><span class="knob"></span></div>
+      <div class="pad-stick" data-s="left"><span class="knob"></span></div>
+      <div class="pad-stick" data-s="right"><span class="knob"></span></div>
       <div class="pad-face" data-c="face">
         <button data-b="x" class="pb face">X</button><button data-b="a" class="pb face">A</button>
         <button data-b="b" class="pb face">B</button><button data-b="y" class="pb face">Y</button>
@@ -174,32 +176,36 @@
     dpad.addEventListener("pointerup", dpadUp);
     dpad.addEventListener("pointercancel", dpadUp);
 
-    // analog stick: drag the knob; letting go springs it back to the middle
-    const stickEl = $q(".pad-stick"), knob = $q(".pad-stick .knob");
-    let stickPid = null;
-    function stickAt(e) {
-      const r = stickEl.getBoundingClientRect();
-      const rad = r.width / 2;
-      let dx = (e.clientX - r.left - rad) / rad, dy = (e.clientY - r.top - rad) / rad;
-      const len = Math.hypot(dx, dy);
-      if (len > 1) { dx /= len; dy /= len; }
-      knob.style.transform = `translate(${dx * rad * 0.62}px, ${dy * rad * 0.62}px)`;
-      const live = Math.hypot(dx, dy) < DEAD ? [0, 0] : [dx, dy];
-      stick(live[0], live[1], "screen");
+    // analog sticks: drag the knob; letting go springs it back to the middle
+    function makeStick(el) {
+      const name = el.dataset.s, knob = el.querySelector(".knob");
+      let pid = null;
+      const at = (e) => {
+        const r = el.getBoundingClientRect();
+        const rad = r.width / 2;
+        let dx = (e.clientX - r.left - rad) / rad, dy = (e.clientY - r.top - rad) / rad;
+        const len = Math.hypot(dx, dy);
+        if (len > 1) { dx /= len; dy /= len; }
+        knob.style.transform = `translate(${dx * rad * 0.62}px, ${dy * rad * 0.62}px)`;
+        if (Math.hypot(dx, dy) < DEAD) stick(name, 0, 0, "screen"); else stick(name, dx, dy, "screen");
+      };
+      const reset = () => { knob.style.transform = ""; el.classList.remove("on"); };
+      el.addEventListener("pointerdown", (e) => {
+        e.preventDefault(); e.stopPropagation();
+        if (pid !== null) return;
+        pid = e.pointerId;
+        try { el.setPointerCapture(pid); } catch { /* ok */ }
+        el.classList.add("on"); vibrate();
+        at(e);
+      });
+      el.addEventListener("pointermove", (e) => { if (e.pointerId === pid) at(e); });
+      const end = (e) => { if (e.pointerId !== pid) return; pid = null; reset(); stick(name, 0, 0, "screen"); };
+      el.addEventListener("pointerup", end);
+      el.addEventListener("pointercancel", end);
+      return { el, reset };
     }
-    function resetStickKnob() { knob.style.transform = ""; stickEl.classList.remove("on"); }
-    stickEl.addEventListener("pointerdown", (e) => {
-      e.preventDefault(); e.stopPropagation();
-      if (stickPid !== null) return;
-      stickPid = e.pointerId;
-      try { stickEl.setPointerCapture(stickPid); } catch { /* ok */ }
-      stickEl.classList.add("on"); vibrate();
-      stickAt(e);
-    });
-    stickEl.addEventListener("pointermove", (e) => { if (e.pointerId === stickPid) stickAt(e); });
-    const stickUp = (e) => { if (e.pointerId !== stickPid) return; stickPid = null; resetStickKnob(); stick(0, 0, "screen"); };
-    stickEl.addEventListener("pointerup", stickUp);
-    stickEl.addEventListener("pointercancel", stickUp);
+    const stickEls = [...root.querySelectorAll(".pad-stick")].map(makeStick);
+    const stickL = $q('.pad-stick[data-s="left"]'), stickR = $q('.pad-stick[data-s="right"]');
     root.addEventListener("pointerdown", (e) => { if (e.target === root) e.preventDefault(); });
 
     // ---- where it goes ----------------------------------------------------------------
@@ -217,43 +223,68 @@
       el.style.width = Math.round(w) + "px"; el.style.height = Math.round(h) + "px";
       el.style.left = Math.round(cx - w / 2) + "px"; el.style.top = Math.round(cy - h / 2) + "px";
     }
-    function place(st) {
+    // img: where the picture is on the stage ({x, y, w, h}); the pad lines up with it.
+    function place(st, img) {
       const vis = shown() && !o.adjusting();
       root.classList.toggle("hidden", !vis);
       if (!vis) return;
       root.classList.toggle("disabled", !o.allowed());
-      stickEl.style.display = prefs.stick ? "" : "none";
+      for (const el of [stickL, stickR]) el.style.display = prefs.stick ? "" : "none";
       const ins = insets(st);
       const W = st.width, H = st.height;
-      const sh = (el, cx, cy, w) => put(el, cx, cy, w, Math.max(30, Math.min(40, w * 0.55)));
-      if (ins.left) {                                   // beside the picture
-        const S = ins.left, u = Math.min(S * 0.86, H * (prefs.stick ? 0.34 : 0.42));
-        const cy = H * (prefs.stick ? 0.36 : 0.48);
-        const shY = Math.max(22, cy - u / 2 - 34), sw = Math.min(S * 0.42, 74);
-        sh($q('[data-b="l2"]'), S * 0.27, shY, sw); sh($q('[data-b="l1"]'), S * 0.73, shY, sw);
-        sh($q('[data-b="r1"]'), W - S * 0.73, shY, sw); sh($q('[data-b="r2"]'), W - S * 0.27, shY, sw);
-        put(dpad, S / 2, cy, u, u);
-        put($q(".pad-face"), W - S / 2, cy, u, u);
-        const su = u * 0.8;
-        put(stickEl, S / 2, Math.min(H - 64 - su / 2, cy + u / 2 + 14 + su / 2), su, su);
-        const pw = Math.min(S * 0.5, 84), py = H - 26;
-        put($q('[data-b="select"]'), S / 2, py, pw, 30);
-        put($q('[data-b="start"]'), W - S / 2 - pw * 0.32, py, pw, 30);
-        put($q('[data-b="fn"]'), W - S / 2 + pw * 0.62, py, 40, 30);
-      } else {                                          // under the picture
-        const B = ins.bottom, top = H - B;
-        const u = Math.min(W * 0.32, (B - 60) * (prefs.stick ? 0.62 : 0.8));
-        const cy = top + 50 + u / 2, sw = Math.min(W * 0.17, 74);
-        sh($q('[data-b="l2"]'), W * 0.1, top + 22, sw); sh($q('[data-b="l1"]'), W * 0.28, top + 22, sw);
-        sh($q('[data-b="r1"]'), W * 0.72, top + 22, sw); sh($q('[data-b="r2"]'), W * 0.9, top + 22, sw);
-        put(dpad, W * 0.2, cy, u, u);
-        put($q(".pad-face"), W * 0.8, cy, u, u);
-        const su = Math.min(u * 0.78, B - (cy - top) - u / 2 - 16);
-        put(stickEl, W * 0.2 + u * 0.55, Math.min(H - su / 2 - 8, cy + u / 2 + su / 2 + 4), su, su);
-        const pw = Math.min(W * 0.16, 84);
-        put($q('[data-b="select"]'), W * 0.5, cy - 26, pw, 30);
-        put($q('[data-b="start"]'), W * 0.5, cy + 14, pw, 30);
-        put($q('[data-b="fn"]'), W * 0.5, cy + 54, 44, 30);
+      img = img || { x: ins.left, y: 0, w: W - ins.left - ins.right, h: H - ins.bottom };
+      const B = (n) => $q(`[data-b="${n}"]`);
+      const face = $q(".pad-face");
+      if (ins.left) {
+        // R36H: screen in the middle; d-pad over the left stick, A B X Y over the
+        // right one, shoulders at the top corners, Select / Start under the sticks.
+        const S = ins.left;
+        const top = Math.max(8, img.y), bot = Math.min(H - 8, img.y + img.h), span = bot - top;
+        const u = Math.max(84, Math.min(S * 0.82, span * (prefs.stick ? 0.4 : 0.5)));
+        const su = Math.min(u * 0.74, S * 0.62);
+        const shH = 32, shW = Math.min(S * 0.42, 72);
+        const pillH = 28, pillW = Math.min(S * 0.48, 78);
+        // vertical rhythm: shoulders, d-pad, stick, pills; spread over the picture's height
+        const need = shH + 10 + u + (prefs.stick ? 12 + su : 0) + 12 + pillH;
+        const y0 = top + Math.max(0, (span - need) / 2);
+        const shY = Math.max(shH / 2 + 4, y0 + shH / 2);
+        const dY = shY + shH / 2 + 10 + u / 2;
+        const sY = dY + u / 2 + 12 + su / 2;
+        const pY = Math.min(H - pillH / 2 - 6, (prefs.stick ? sY + su / 2 : dY + u / 2) + 12 + pillH / 2);
+        const lx = S * 0.5, rx = W - S * 0.5;
+        put(B("l2"), lx - shW * 0.55, shY, shW, shH); put(B("l1"), lx + shW * 0.55, shY, shW, shH);
+        put(B("r1"), rx - shW * 0.55, shY, shW, shH); put(B("r2"), rx + shW * 0.55, shY, shW, shH);
+        put(dpad, lx, dY, u, u);
+        put(face, rx, dY, u, u);
+        put(stickL, lx + S * 0.06, sY, su, su);       // a little toward the screen, where the thumb rests
+        put(stickR, rx - S * 0.06, sY, su, su);
+        put(B("select"), lx, pY, pillW, pillH);
+        put(B("start"), rx - 22, pY, pillW, pillH);
+        put(B("fn"), Math.min(W - 24, rx + pillW / 2 + 4), pY, 38, pillH);
+      } else {
+        // R36S: screen on top; under it L2 L1 · R1 R2, then d-pad and A B X Y side
+        // by side, both sticks below them, Select / FN / Start along the bottom.
+        const T = Math.min(H - ins.bottom, img.y + img.h) + 8, Bh = H - T;
+        const shH = 32, shW = Math.min(W * 0.17, 72), pillH = 28, pillW = Math.min(W * 0.2, 80);
+        const room = Bh - (shH + 12) - (pillH + 14);
+        let u = Math.min(W * 0.34, room / (prefs.stick ? 1.72 : 1.05));
+        u = Math.max(80, u);
+        const su = Math.min(u * 0.66, W * 0.24);
+        const shY = T + shH / 2;
+        const used = shH + 12 + u + (prefs.stick ? 10 + su : 0) + 14 + pillH;
+        const extra = Math.max(0, Math.min((Bh - used) / 2, 80));   // centre the rest in the free space
+        const dY = shY + shH / 2 + 12 + extra + u / 2;
+        const sY = dY + u / 2 + 10 + su / 2;
+        const pY = Math.min(H - pillH / 2 - 8, (prefs.stick ? sY + su / 2 : dY + u / 2) + 14 + pillH / 2);
+        put(B("l2"), W * 0.1, shY, shW, shH); put(B("l1"), W * 0.1 + shW + 8, shY, shW, shH);
+        put(B("r1"), W * 0.9 - shW - 8, shY, shW, shH); put(B("r2"), W * 0.9, shY, shW, shH);
+        put(dpad, W * 0.23, dY, u, u);
+        put(face, W * 0.77, dY, u, u);
+        put(stickL, W * 0.36, sY, su, su);
+        put(stickR, W * 0.64, sY, su, su);
+        put(B("select"), W * 0.5 - pillW * 0.8, pY, pillW, pillH);
+        put(B("fn"), W * 0.5, pY, 40, pillH);
+        put(B("start"), W * 0.5 + pillW * 0.8, pY, pillW, pillH);
       }
     }
 
@@ -284,7 +315,7 @@
         const x = (keyStick.has("ls_right") ? 1 : 0) - (keyStick.has("ls_left") ? 1 : 0);
         const y = (keyStick.has("ls_down") ? 1 : 0) - (keyStick.has("ls_up") ? 1 : 0);
         const n = x && y ? Math.SQRT1_2 : 1;
-        stick(x * n, y * n, "key");
+        stick("left", x * n, y * n, "key");
       } else press(action, "key", down);
       return true;
     }
@@ -299,7 +330,7 @@
       const pads = [...navigator.getGamepads()].filter(Boolean);
       if (!pads.length) return;
       const now = {};
-      let sx = 0, sy = 0;
+      let sx = 0, sy = 0, rx = 0, ry = 0;
       for (const g of pads) {
         g.buttons.forEach((bt, i) => {
           const name = GP_BUTTONS[i];
@@ -308,9 +339,12 @@
         });
         const ax = g.axes[0] || 0, ay = g.axes[1] || 0;
         if (Math.hypot(ax, ay) > DEAD && Math.abs(ax) + Math.abs(ay) > Math.abs(sx) + Math.abs(sy)) { sx = ax; sy = ay; }
+        const bx = g.axes[2] || 0, by = g.axes[3] || 0;
+        if (Math.hypot(bx, by) > DEAD && Math.abs(bx) + Math.abs(by) > Math.abs(rx) + Math.abs(ry)) { rx = bx; ry = by; }
       }
       for (const b of BUTTONS) if (!!now[b] !== !!gpPrev[b]) { press(b, "gamepad", !!now[b]); gpPrev[b] = !!now[b]; }
-      if (sx || sy || stickFrom === "gamepad") stick(sx, sy, "gamepad");
+      if (sx || sy || sticks.left.from === "gamepad") stick("left", sx, sy, "gamepad");
+      if (rx || ry || sticks.right.from === "gamepad") stick("right", rx, ry, "gamepad");
       if (!document.hidden) gpRaf = requestAnimationFrame(pollGamepads);
     }
     function gpStatus() {
@@ -325,7 +359,7 @@
     window.addEventListener("gamepaddisconnected", () => {
       gpStatus();
       for (const b of BUTTONS) if (gpPrev[b]) { press(b, "gamepad", false); gpPrev[b] = false; }
-      if (stickFrom === "gamepad") stick(0, 0, "gamepad");
+      for (const n of ["left", "right"]) if (sticks[n].from === "gamepad") stick(n, 0, 0, "gamepad");
     });
     document.addEventListener("visibilitychange", () => { if (!document.hidden && !gpRaf) gpRaf = requestAnimationFrame(pollGamepads); });
 
