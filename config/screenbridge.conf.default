@@ -57,6 +57,9 @@ input_rotation = 0
 # The experimental USB cable mode is started from the menu (Conexão) and is
 # never saved here.
 mode = wifi
+# Wi-Fi power saving off while a PC/iPad is watching (lower, steadier latency).
+# Restored when nobody watches (and on reboot). false = never touch it.
+wifi_powersave_off = true
 
 [system]
 # Lower priority than the game (0..19). Higher = more polite.

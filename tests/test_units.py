@@ -229,6 +229,54 @@ class TestAbsMouseHybrid(unittest.TestCase):
         self.assertEqual(calls[0], ("rel", "move", -2560, -1920))
 
 
+class TestWifiPowerSave(unittest.TestCase):
+    """Power saving off while watching, restored afterwards — with a fake `iw`."""
+
+    def setUp(self):
+        import tempfile
+        from unittest import mock
+        from screenbridge.system import wifi
+        self.wifi = wifi
+        self.tmp = tempfile.mkdtemp()
+        self.state = os.path.join(self.tmp, "ps")
+        with open(self.state, "w") as f:
+            f.write("on")
+        iw = os.path.join(self.tmp, "iw")
+        with open(iw, "w") as f:
+            f.write('#!/bin/sh\n[ "$4" = power_save ] || exit 1\n'
+                    'if [ "$3" = set ]; then echo "$5" > "%s"; else echo "Power save: $(cat "%s")"; fi\n'
+                    % (self.state, self.state))
+        os.chmod(iw, 0o755)
+        for patch in (mock.patch.dict(os.environ, {"PATH": self.tmp + os.pathsep + os.environ["PATH"]}),
+                      mock.patch.object(wifi, "wireless_ifaces", lambda: ["wlan0"])):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def read(self):
+        with open(self.state) as f:
+            return f.read().strip()
+
+    def test_off_while_watching_then_restored(self):
+        g = self.wifi.PowerSaveGuard(True)
+        g.watching()
+        self.assertEqual(self.read(), "off")
+        g.watching()  # second viewer: nothing more
+        g.idle()
+        self.assertEqual(self.read(), "on")
+
+    def test_leaves_it_alone_when_already_off_or_disabled(self):
+        with open(self.state, "w") as f:
+            f.write("off")
+        g = self.wifi.PowerSaveGuard(True)
+        g.watching()
+        g.idle()
+        self.assertEqual(self.read(), "off")  # was off before: not switched on afterwards
+        with open(self.state, "w") as f:
+            f.write("on")
+        self.wifi.PowerSaveGuard(False).watching()
+        self.assertEqual(self.read(), "on")
+
+
 class TestConfig(unittest.TestCase):
     def test_defaults_and_overrides(self):
         cfg = config_mod.load(None, {"stream": {"fps": 45}})

@@ -81,6 +81,9 @@ DEFAULTS: dict[str, dict[str, str]] = {
         # (USB-Ethernet adapter; also handles a direct cable with no router).
         # The USB cable mode is chosen in the menu each time and never saved.
         "mode": "wifi",
+        # Turn Wi-Fi power saving off while a PC/iPad is watching (steadier,
+        # lower latency); restored when nobody watches. false = never touch it.
+        "wifi_powersave_off": "true",
     },
     "ui": {
         # Theme of the console menu and default theme of the PC/iPad page.

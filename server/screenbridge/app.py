@@ -161,6 +161,7 @@ class FramePump(threading.Thread):
                 if self.source is not None and time.monotonic() - self.idle_since > idle_release \
                         and not app.any_streaming:
                     self._release()
+                    app.wifi_ps.idle()  # nobody watching: put Wi-Fi power saving back
                 continue
             self.idle_since = time.monotonic()
             if not self._ensure_open():
@@ -234,6 +235,8 @@ class App:
         self.stop_event: asyncio.Event | None = None
         self.restart_requested = False
         self.learn = None  # running "Detectar stylus" session (input/learn.py)
+        from .system.wifi import PowerSaveGuard
+        self.wifi_ps = PowerSaveGuard(cfg.getbool("network", "wifi_powersave_off") and sys.platform.startswith("linux"))
         from .net.manager import ConnectionManager
         self.conn = ConnectionManager(
             cfg.get("network", "mode"),
@@ -321,6 +324,8 @@ class App:
         elif t == "ping":
             c.ws.send_text(json.dumps({"t": "pong", "id": msg.get("id"), "ts": time.monotonic() * 1000.0}))
         elif t == "start":
+            if not self.any_streaming and self.loop:  # first viewer: Wi-Fi power saving off (subprocess: off-loop)
+                self.loop.run_in_executor(None, self.wifi_ps.watching)
             c.streaming = True
             self.force_frame = True
             if self.last_frame is not None and c.inflight < self.settings.max_inflight:
@@ -622,6 +627,7 @@ class App:
         self.pump.join(timeout=2)
         self.input.close()
         self.conn.close()  # undo cable addresses / USB mode
+        self.wifi_ps.idle()
         if disc:
             disc.close()
 
