@@ -47,6 +47,9 @@ display_size = 640x480
 # button by writing those events into the console's own gamepad. Nothing is
 # grabbed, so the physical controls always keep working. See docs/USAGE.md.
 gamepad_merge = false
+# Console buttons from the PC/iPad (on-screen pad, keyboard or a controller
+# connected there): pressed in the console's own gamepad, the same way.
+buttons = true
 gamepad_device = auto
 # Which stick moves the stylus and which button taps, as the emulator uses
 # them. "auto" picks from the pad: right stick + R2 (R3 if there is no R2).

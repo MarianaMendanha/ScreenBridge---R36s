@@ -79,7 +79,8 @@ class UinputBackend:
                     self.errors[name] = str(e)
                     log.warning("could not create virtual %s: %s", name, e)
         self.size = (w, h)
-        if cfg.getbool("input", "gamepad_merge"):
+        # the remote's buttons (and the stylus) are written into the console's own pad
+        if cfg.getbool("input", "gamepad_merge") or cfg.getbool("input", "buttons"):
             from .merge import GamepadMerge
             try:
                 self.merge = GamepadMerge(cfg.get("input", "gamepad_device"), cfg.getlist("input", "stick_axes"),

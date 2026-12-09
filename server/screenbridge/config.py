@@ -66,6 +66,9 @@ DEFAULTS: dict[str, dict[str, str]] = {
         # Stylus (DS): inject the stylus stick + button into the physical
         # gamepad (no grab, no clone: input/merge.py). Off by default.
         "gamepad_merge": "false",
+        # Console buttons from the PC/iPad (on-screen pad, keyboard, controller):
+        # pressed by writing into the same physical gamepad, like the stylus.
+        "buttons": "true",
         "gamepad_device": "auto",
         # "auto" = from the pad's hardware (right stick + R2, else R3); exact
         # values come from "Detectar stylus" (input/learn.py).
