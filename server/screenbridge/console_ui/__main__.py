@@ -42,7 +42,9 @@ SHORT = {"equilibrado": "Equilibrado", "latencia": "Latência mínima", "economi
          "r3": "Analógico dir. + R3", "l3": "Analógico esq. + L3"}
 LEARN_DEMO = {"state": "button", "message": "", "result": None, "remaining": 24}
 UPD_DEMO = {"state": "available", "msg": "", "stage": "", "frac": 0.0,
-            "info": {"current": __version__, "latest": "0.3.0", "newer": True, "size": 7300000}}
+            "info": {"current": __version__, "newer": True, "size": 7300000,
+                     "latest": ".".join(__version__.split(".")[:2] + [str(int(__version__.split(".")[2]) + 1)])
+                     if __version__.count(".") == 2 and __version__.split(".")[2].isdigit() else "0.9.0"}}
 CONN_LABELS = {"wifi": "Wi-Fi", "ethernet": "Cabo de rede", "usb": "Cabo USB"}
 BADGES = {"active": "EM USO", "chosen": "ESCOLHIDO", "ready": "PRONTO", "possible": "POSSÍVEL", "unavailable": "INDISPONÍVEL"}
 CONN_DEMO = {"mode": "wifi", "message": "", "peers": [], "options": [
