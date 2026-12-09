@@ -677,6 +677,12 @@ def main(argv=None) -> int:
         from .diagnose import run as run_diag
         return run_diag(cfg)
     log.info("config sources: %s", cfg.sources or ["built-in defaults"])
+    try:
+        if settings_store.upgrade_old_defaults(cfg):
+            cfg = config_mod.load(args.config, overrides)
+            log.info("Equilibrado: image quality raised from 70 to 80")
+    except (OSError, ValueError) as e:
+        log.warning("could not update the config: %s", e)
     app = App(cfg)
     try:
         asyncio.run(app.run())

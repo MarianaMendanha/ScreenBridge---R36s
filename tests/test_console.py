@@ -121,6 +121,19 @@ class TestSettingsStore(TempProject):
         self.assertEqual(bak.read_text(), before)
 
 
+class TestQualityUpgrade(TempProject):
+    def test_old_equilibrado_moves_to_80_custom_values_stay(self):
+        store.ensure_conf()
+        store.apply_changes({"stream": {"fps": "30", "quality": "70", "scale": "1.0", "subsampling": "420",
+                                        "max_inflight": "2"}})
+        self.assertTrue(store.upgrade_old_defaults(self.cfg()))
+        self.assertEqual(self.cfg().get("stream", "quality"), "80")
+        self.assertEqual(store.current_profile(self.cfg())["preset"], "equilibrado")
+        store.apply_changes({"stream": {"quality": "70", "fps": "25"}})
+        self.assertFalse(store.upgrade_old_defaults(self.cfg()))
+        self.assertEqual(self.cfg().get("stream", "quality"), "70")
+
+
 class TestPlatformDetection(unittest.TestCase):
     def detect(self, os_release="", plymouth="", which=None, dirs=()):
         files = {"/etc/os-release": os_release, "/usr/share/plymouth/themes/text.plymouth": plymouth}

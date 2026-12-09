@@ -19,7 +19,7 @@ skip_unchanged = true
 
 [stream]
 fps = 30
-quality = 70
+quality = 80
 # 1.0 native | 0.75 (needs Pillow) | 0.5 (no dependency)
 scale = 1.0
 subsampling = 420

@@ -17,7 +17,7 @@ from . import config as config_mod
 # Quality/performance presets (all keys live in [stream]).
 PRESETS = {
     "equilibrado": {"label": "Equilibrado (recomendado)",
-                    "stream": {"fps": 30, "quality": 70, "scale": 1.0, "subsampling": "420", "max_inflight": 2}},
+                    "stream": {"fps": 30, "quality": 80, "scale": 1.0, "subsampling": "420", "max_inflight": 2}},
     "latencia": {"label": "Latência mínima (rede boa / cabo)",
                  "stream": {"fps": 30, "quality": 60, "scale": 1.0, "subsampling": "420", "max_inflight": 1}},
     "economia": {"label": "Economia (jogos pesados / bateria)",
@@ -149,6 +149,16 @@ def current_ui(cfg) -> dict:
     theme, appearance = cfg.get("ui", "theme"), cfg.get("ui", "appearance")
     return {"theme": theme if theme in THEMES else "ametista",
             "appearance": appearance if appearance in APPEARANCES else "dark"}
+
+
+def upgrade_old_defaults(cfg) -> bool:
+    """0.2.2 raised Equilibrado from quality 70 to 80: move configs still on the old
+    Equilibrado along (any other value is the user's own choice and is kept)."""
+    old = {"fps": "30", "quality": "70", "scale": "1.0", "subsampling": "420", "max_inflight": "2"}
+    if all(cfg.get("stream", k) == v for k, v in old.items()):
+        apply_changes({"stream": {"quality": "80"}})
+        return True
+    return False
 
 
 def current_profile(cfg) -> dict:

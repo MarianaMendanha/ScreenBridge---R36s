@@ -36,7 +36,7 @@ DEFAULTS: dict[str, dict[str, str]] = {
     },
     "stream": {
         "fps": "30",
-        "quality": "70",
+        "quality": "80",
         # 1.0 = native, 0.5 = half resolution (no extra deps needed).
         "scale": "1.0",
         # 420 (fastest, smallest) | 422 | 444 (sharpest)
