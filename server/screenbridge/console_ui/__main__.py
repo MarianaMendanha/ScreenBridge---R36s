@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import threading
 import time
@@ -40,6 +41,8 @@ SHORT = {"equilibrado": "Equilibrado", "latencia": "Latência mínima", "economi
          "off": "Desligado", "auto": "Automático", "r2": "Analógico dir. + R2",
          "r3": "Analógico dir. + R3", "l3": "Analógico esq. + L3"}
 LEARN_DEMO = {"state": "button", "message": "", "result": None, "remaining": 24}
+UPD_DEMO = {"state": "available", "msg": "", "stage": "", "frac": 0.0,
+            "info": {"current": __version__, "latest": "0.3.0", "newer": True, "size": 7300000}}
 CONN_LABELS = {"wifi": "Wi-Fi", "ethernet": "Cabo de rede", "usb": "Cabo USB"}
 BADGES = {"active": "EM USO", "chosen": "ESCOLHIDO", "ready": "PRONTO", "possible": "POSSÍVEL", "unavailable": "INDISPONÍVEL"}
 CONN_DEMO = {"mode": "wifi", "message": "", "peers": [], "options": [
@@ -88,6 +91,9 @@ class MenuApp:
         self.conn_sel = 0
         self.conn_polling = False
         self.learn_st = dict(LEARN_DEMO)
+        # "Atualização": state of the check / download / install (updater.py)
+        self.upd = dict(UPD_DEMO) if demo else {"state": "checking", "info": None, "msg": "", "stage": "", "frac": 0.0}
+        self.reopen = False  # set after an update: the main loop restarts the menu with the new code
 
     @staticmethod
     def _demo_status():
@@ -107,10 +113,68 @@ class MenuApp:
             ("conn", "Conexão", CONN_LABELS.get((st.get("connection") or {}).get("mode", "wifi"), "Wi-Fi")),
             ("auto", "Iniciar com o console", "Sim" if st["autostart"] else "Não"),
             ("theme", "Tema", self.theme_label()),
+            ("update", "Atualização", self.update_value()),
             ("qr", "QR code e endereço", ""),
             ("diag", "Diagnóstico", ""),
             ("quit", "Sair", ""),
         ]
+
+    def update_value(self) -> str:
+        u = self.upd
+        return {"checking": "Verificando…", "none": "Em dia", "error": "Sem conexão",
+                "running": "Instalando…", "done": "Reabrindo…"}.get(
+            u["state"], f"v{(u['info'] or {}).get('latest', '?')} disponível")
+
+    # -- "Atualização": check GitHub, download, install, reopen -------------------
+    def check_update(self, quiet=True):
+        if self.demo:
+            return
+        self.upd.update(state="checking", msg="")
+        self.dirty = True
+
+        def work():
+            from .. import updater
+            try:
+                info = updater.check()
+                self.upd.update(info=info, state="available" if info["newer"] else "none")
+                if info["newer"] and quiet:
+                    self.notify(f"Nova versão {info['latest']}: veja Atualização no menu", OK)
+            except updater.UpdateError as e:
+                self.upd.update(state="error", msg=str(e))
+            self.dirty = True
+        threading.Thread(target=work, daemon=True).start()
+
+    def start_update(self):
+        info = self.upd.get("info")
+        if self.demo or not info or self.upd["state"] == "running":
+            return
+        self.upd.update(state="running", stage="Baixando", frac=0.0, msg="")
+        self.dirty = True
+        was_running = self.st.get("running")
+
+        def progress(stage, frac):
+            self.upd.update(stage=stage, frac=frac)
+            self.dirty = True
+
+        def work():
+            from .. import updater
+            try:
+                version = updater.update(info, progress)
+                if was_running:  # the server picks up the new code too
+                    self.upd.update(stage="Reiniciando a transmissão", frac=1.0)
+                    self.dirty = True
+                    self.ctl.restart()
+                self.upd.update(state="done", stage=f"Atualizado para {version}. Reabrindo…", frac=1.0)
+                self.dirty = True
+                time.sleep(1.5)
+                self.reopen = True
+            except updater.UpdateError as e:
+                self.upd.update(state="error", msg=str(e))
+                self.dirty = True
+            except Exception as e:  # noqa: BLE001
+                self.upd.update(state="error", msg=f"erro inesperado: {e}")
+                self.dirty = True
+        threading.Thread(target=work, daemon=True).start()
 
     def stylus_value(self) -> str:
         p = self.st["profile"]
@@ -259,6 +323,18 @@ class MenuApp:
                 self.screen = "main"
                 self.dirty = True
             return True
+        if self.screen == "update":
+            if self.upd["state"] in ("running", "done"):
+                return True  # nothing interrupts an update
+            if action == "ok":
+                if self.upd["state"] == "available":
+                    self.start_update()
+                else:
+                    self.check_update(quiet=False)
+            elif action == "back":
+                self.screen = "main"
+            self.dirty = True
+            return True
         if self.screen == "conn":
             n = len((self.conn or {}).get("options") or []) or 1
             if action == "up":
@@ -318,6 +394,10 @@ class MenuApp:
                 self.screen = "conn"
                 self.conn_sel = 0
                 self.poll_conn(force=True)
+            elif key == "update" and action == "ok":
+                self.screen = "update"
+                if self.upd["state"] in ("error", "none"):
+                    self.check_update(quiet=False)
             elif key == "auto" and action == "ok":
                 self.run_bg(lambda: self.ctl.set_autostart(not self.st["autostart"]))
             elif key == "detect" and action == "ok":
@@ -376,6 +456,8 @@ class MenuApp:
             self._draw_learn(c)
         elif self.screen == "conn":
             self._draw_conn(c)
+        elif self.screen == "update":
+            self._draw_update(c)
         else:
             self._draw_main(c)
         # footer
@@ -383,6 +465,9 @@ class MenuApp:
         hint = "↑↓ escolher   ←→ mudar   A selecionar   SELECT sair" if self.screen == "main" else "A ou SELECT: voltar"
         if self.screen == "conn":
             hint = "Cima/Baixo escolher   A usar   SELECT voltar"
+        if self.screen == "update":
+            hint = {"available": "A atualizar agora   SELECT voltar", "running": "Não desligue o console",
+                    "done": "Não desligue o console"}.get(self.upd["state"], "A verificar de novo   SELECT voltar")
         if self.screen == "learn" and self.learn_st["state"] in ("stick", "button"):
             hint = "SELECT: cancelar" if self.learn_st["state"] == "stick" else "Aguardando o botão…"
         c.text(W // 2, H - 29, hint.replace("↑↓", "Cima/Baixo").replace("←→", "Esq/Dir"), 16, MUTED, PANEL,
@@ -395,7 +480,7 @@ class MenuApp:
             c.text(W // 2, H - 75, msg, 16, col, TOAST, max_w=W - 100, align="center")
 
     def _draw_main(self, c: Canvas):
-        y0, rowh, x0, wmenu = 64, 37, 16, 370
+        y0, rowh, x0, wmenu = 62, 34, 16, 370
         for i, (key, label, value) in enumerate(self.items()):
             y = y0 + i * rowh
             selected = i == self.sel
@@ -403,10 +488,12 @@ class MenuApp:
             fg = DARK if selected else TEXT
             if selected:
                 c.round_rect(x0, y, wmenu, rowh - 3, ACCENT, 8)
-            c.text(x0 + 14, y + 6, label, 20, fg, bg, max_w=200)
+            c.text(x0 + 14, y + 4, label, 20, fg, bg, max_w=200)
             if value:
                 vcol = DARK if selected else (OK if value in ("LIGADA", "Sim") else ACCENT if key != "power" else MUTED)
-                c.text(x0 + wmenu - 14, y + 9, value, 16, vcol, bg, max_w=170, align="right")
+                if key == "update" and self.upd["state"] == "available" and not selected:
+                    vcol = OK
+                c.text(x0 + wmenu - 14, y + 7, value, 16, vcol, bg, max_w=170, align="right")
         # right panel
         px0, pw = 402, 222
         c.round_rect(px0, 70, pw, 330, PANEL, 12)
@@ -494,6 +581,42 @@ class MenuApp:
         if st.get("message") and not self.toast[0]:
             c.text(W // 2, H - 64, st["message"], 16, ACCENT, BG, max_w=W - 40, align="center")
 
+    def _draw_update(self, c: Canvas):
+        u, info = self.upd, self.upd.get("info") or {}
+        c.text(24, 66, "Atualização", 20, TEXT, BG)
+        c.round_rect(16, 100, W - 32, 88, PANEL, 12)
+        c.text(36, 114, "Instalada", 16, MUTED, PANEL)
+        c.text(36, 138, __version__, 30, TEXT, PANEL)
+        c.text(W // 2 + 16, 114, "Mais nova no GitHub", 16, MUTED, PANEL)
+        latest = info.get("latest") or ("…" if u["state"] == "checking" else "?")
+        c.text(W // 2 + 16, 138, latest, 30, OK if u["state"] == "available" else TEXT, PANEL)
+        y = 214
+        state = u["state"]
+        if state == "checking":
+            c.text(W // 2, y + 20, "Verificando no GitHub…", 16, MUTED, BG, align="center")
+        elif state == "none":
+            c.text(W // 2, y + 20, "Você já tem a versão mais nova.", 20, OK, BG, align="center")
+        elif state == "available":
+            mb = (info.get("size") or 0) / 1e6
+            c.text(W // 2, y + 6, f"Versão {latest} disponível ({mb:.1f} MB).", 20, TEXT, BG, align="center")
+            lines = ["Aperte A para baixar e instalar agora. Suas configurações ficam;",
+                     "no fim o ScreenBridge reabre sozinho já na versão nova."]
+            for i, line in enumerate(lines):
+                c.text(W // 2, y + 44 + i * 22, line, 16, MUTED, BG, max_w=W - 40, align="center")
+        elif state in ("running", "done"):
+            stage = u["stage"] + ("…" if state == "running" and not u["stage"].endswith("…") else "")
+            c.text(W // 2, y + 6, stage, 20, TEXT if state == "running" else OK, BG, max_w=W - 40, align="center")
+            bx, bw = 48, W - 96
+            c.round_rect(bx, y + 48, bw, 18, PANEL, 9)
+            fw = max(18, int(bw * min(1.0, u["frac"]))) if u["frac"] > 0 else 0
+            if fw:
+                c.round_rect(bx, y + 48, fw, 18, ACCENT, 9)
+            if u["stage"] == "Baixando":
+                c.text(W // 2, y + 80, f"{int(u['frac'] * 100)}%", 16, MUTED, BG, align="center")
+        else:
+            for i, line in enumerate(wrap("Não foi possível: " + (u["msg"] or "erro"), 16, W - 64, 4)):
+                c.text(W // 2, y + 6 + i * 22, line, 16, BAD, BG, align="center")
+
     def _draw_diag(self, c: Canvas):
         c.text(24, 72, "Diagnóstico", 20, TEXT, BG)
         for i, line in enumerate(self.diag_lines[:11]):
@@ -505,7 +628,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="screenbridge.console_ui")
     ap.add_argument("--window", action="store_true", help="windowed (development)")
     ap.add_argument("--screenshot", help="render one screen to PNG and exit (docs)")
-    ap.add_argument("--screen", default="main", choices=["main", "qr", "diag", "learn", "conn"])
+    ap.add_argument("--screen", default="main", choices=["main", "qr", "diag", "learn", "conn", "update"])
     ap.add_argument("--select", type=int, default=0)
     ap.add_argument("--demo", action="store_true", help="fake status (docs)")
     ap.add_argument("--start", action="store_true", help="start streaming when the menu opens (plug and play)")
@@ -535,6 +658,7 @@ def main(argv=None) -> int:
         return 1
     pads = Gamepads()
     cover.update_async(app.st.get("ui"))  # Ports cover in the current theme (only rewritten if it changed)
+    app.check_update()  # one small request to GitHub; the menu says if there is a new version
     if args.start and not app.st["running"]:
         app.run_bg(app.ctl.start)
     last_status = time.monotonic()
@@ -555,9 +679,17 @@ def main(argv=None) -> int:
                 app.dirty = False
                 app.draw(canvas)
                 disp.show(canvas)
+            if app.reopen:
+                running = False
     finally:
         pads.close()
         disp.close()
+    if app.reopen:  # after an update: start the menu again with the new code (same process, same launcher)
+        from .. import config as config_mod
+        server_dir = str(config_mod.PROJECT_ROOT / "server")
+        os.environ["PYTHONPATH"] = server_dir
+        os.chdir(server_dir)
+        os.execv(sys.executable, [sys.executable, "-m", "screenbridge.console_ui"])
     return 0
 
 

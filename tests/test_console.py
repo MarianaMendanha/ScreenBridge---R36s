@@ -441,6 +441,10 @@ class FakeCtl:
         self.calls.append(("connection", mode))
         return True, "Conexão: " + mode
 
+    def restart(self):
+        self.calls.append("restart")
+        return True, "ok"
+
     def set_autostart(self, enabled):
         self.calls.append(("autostart", enabled))
         self.st["autostart"] = enabled
@@ -462,6 +466,52 @@ class TestMenu(unittest.TestCase):
     def select(self, key):
         keys = [k for k, *_ in self.app.items()]
         self.app.sel = keys.index(key)
+
+    def until(self, cond, t=3.0):
+        end = time.monotonic() + t
+        while time.monotonic() < end and not cond():
+            time.sleep(0.02)
+        return cond()
+
+    def test_update_flow(self):
+        from screenbridge import updater
+        info = {"current": "0.2.2", "latest": "9.9.9", "newer": True, "size": 1000, "url": "u", "sha256": ""}
+        with mock.patch.object(updater, "check", return_value=info):
+            self.app.check_update()
+            self.assertTrue(self.until(lambda: self.app.upd["state"] == "available"))
+        self.assertEqual(dict((k, v) for k, _l, v in self.app.items())["update"], "v9.9.9 disponível")
+        self.ctl.st["running"] = True
+        self.app.st["running"] = True
+        self.select("update")
+        self.app.act("ok")
+        self.assertEqual(self.app.screen, "update")
+        self.app.draw(Canvas(menu.W, menu.H))
+
+        def fake_update(i, progress):
+            progress("Baixando", 0.5)
+            return "9.9.9"
+        with mock.patch.object(updater, "update", side_effect=fake_update), mock.patch.object(menu.time, "sleep"):
+            self.app.act("ok")
+            self.app.act("back")  # ignored while updating
+            self.assertTrue(self.until(lambda: self.app.reopen))
+        self.assertEqual(self.app.screen, "update")
+        self.assertEqual(self.app.upd["state"], "done")
+        self.assertIn("restart", self.ctl.calls, "server restarted with the new code")
+        self.app.draw(Canvas(menu.W, menu.H))
+
+    def test_update_error_then_retry(self):
+        from screenbridge import updater
+        with mock.patch.object(updater, "check", side_effect=updater.UpdateError("sem internet.")):
+            self.app.check_update()
+            self.assertTrue(self.until(lambda: self.app.upd["state"] == "error"))
+        self.select("update")
+        with mock.patch.object(updater, "check", return_value={"current": "0.2.2", "latest": "0.2.2",
+                                                                "newer": False, "size": 1}):
+            self.app.act("ok")  # opening the screen after an error checks again
+            self.assertTrue(self.until(lambda: self.app.upd["state"] == "none"))
+        self.app.draw(Canvas(menu.W, menu.H))
+        self.app.act("back")
+        self.assertEqual(self.app.screen, "main")
 
     def test_power_toggle(self):
         self.select("power")

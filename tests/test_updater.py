@@ -1,0 +1,129 @@
+"""Updater: GitHub check, download with SHA-256, safe unpack, installer call — no network."""
+
+import hashlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
+
+from screenbridge import updater  # noqa: E402
+
+
+def make_zip(version="9.9.9", evil=False) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("ScreenBridge.sh", "#!/bin/bash\n")
+        zf.writestr("ScreenBridge/VERSION", version + "\n")
+        zf.writestr("ScreenBridge/scripts/install.sh", "#!/bin/bash\nexit 0\n")
+        if evil:
+            zf.writestr("../../escape.txt", "x")
+    return buf.getvalue()
+
+
+class FakeResp(io.BytesIO):
+    def __init__(self, data):
+        super().__init__(data)
+        self.headers = {"Content-Length": str(len(data))}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        self.close()
+
+
+def opener_for(release: dict, payload: bytes):
+    def op(req, timeout=0):
+        url = req.full_url
+        if "api.github.com" in url:
+            return FakeResp(json.dumps(release).encode())
+        return FakeResp(payload)
+    return op
+
+
+def release(version="9.9.9", payload=b"", digest=True):
+    return {"tag_name": "v" + version, "html_url": "https://example/rel",
+            "assets": [{"name": "GUIA.pdf", "browser_download_url": "https://dl/GUIA.pdf", "size": 1},
+                       {"name": f"ScreenBridge-{version}-console.zip", "browser_download_url": "https://dl/c.zip",
+                        "size": len(payload),
+                        "digest": ("sha256:" + hashlib.sha256(payload).hexdigest()) if digest else None}]}
+
+
+class TestUpdater(unittest.TestCase):
+    def test_versions(self):
+        p = updater.parse_version
+        self.assertGreater(p("v0.2.10"), p("0.2.9"))
+        self.assertEqual(p("1.0"), (1, 0, 0))
+        self.assertGreater(p("0.3.0"), p("0.2.2"))
+
+    def test_check_finds_console_zip(self):
+        data = make_zip()
+        info = updater.check(opener=opener_for(release(payload=data), data))
+        self.assertTrue(info["newer"])
+        self.assertEqual((info["latest"], info["url"]), ("9.9.9", "https://dl/c.zip"))
+        self.assertEqual(info["sha256"], hashlib.sha256(data).hexdigest())
+        same = updater.check(opener=opener_for(release(updater.__version__, data), data))
+        self.assertFalse(same["newer"])
+
+    def test_offline_message(self):
+        def boom(req, timeout=0):
+            raise updater.urllib.error.URLError("no route")
+        with self.assertRaises(updater.UpdateError) as cm:
+            updater.check(opener=boom)
+        self.assertIn("sem internet", str(cm.exception))
+
+    def test_bad_digest_installs_nothing(self):
+        data = make_zip()
+        info = updater.check(opener=opener_for(release(payload=data), data))
+        info["sha256"] = "0" * 64
+        run = mock.Mock()
+        with self.assertRaises(updater.UpdateError) as cm:
+            updater.update(info, opener=opener_for({}, data), run=run)
+        self.assertIn("não confere", str(cm.exception))
+        run.assert_not_called()
+
+    def test_update_runs_package_installer_and_cleans_up(self):
+        data = make_zip()
+        info = updater.check(opener=opener_for(release(payload=data), data))
+        calls, stages = [], []
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            self.assertTrue(Path(cmd[1]).is_file())  # the downloaded package's install.sh
+            return mock.Mock(returncode=0, stdout="ok", stderr="")
+        prefix = Path(tempfile.mkdtemp())
+        v = updater.update(info, lambda s, f: stages.append(s), prefix=prefix, opener=opener_for({}, data), run=run)
+        self.assertEqual(v, "9.9.9")
+        self.assertEqual(calls[0][2:], ["--yes", "--no-service", "--menu", "--prefix", str(prefix)])
+        self.assertEqual(stages[0], "Baixando")
+        self.assertIn("Instalando", stages)
+        self.assertFalse(Path(calls[0][1]).exists(), "temporary folder removed")
+
+    def test_installer_failure_is_reported(self):
+        data = make_zip()
+        info = updater.check(opener=opener_for(release(payload=data), data))
+        with self.assertRaises(updater.UpdateError) as cm:
+            updater.update(info, opener=opener_for({}, data),
+                           run=lambda cmd, **kw: mock.Mock(returncode=1, stdout="", stderr="falhou"))
+        self.assertIn("versão atual continua", str(cm.exception))
+
+    def test_unpack_rejects_bad_packages(self):
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / "evil.zip").write_bytes(make_zip(evil=True))
+        with self.assertRaises(updater.UpdateError):
+            updater.unpack(tmp / "evil.zip", tmp / "x")
+        self.assertFalse((tmp.parent / "escape.txt").exists())
+        (tmp / "junk.zip").write_bytes(b"not a zip")
+        with self.assertRaises(updater.UpdateError):
+            updater.unpack(tmp / "junk.zip", tmp / "y")
+
+
+if __name__ == "__main__":
+    unittest.main()

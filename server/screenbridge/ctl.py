@@ -11,6 +11,7 @@ CLI (advanced users, via SSH):
   python3 -m screenbridge.ctl theme grafite|rubi|ametista|safira|esmeralda [dark|light]
   python3 -m screenbridge.ctl set stream.fps 25        (any key of screenbridge.conf)
   python3 -m screenbridge.ctl config                   (print the config file path)
+  python3 -m screenbridge.ctl update [check]           (install the newest release from GitHub)
 """
 
 from __future__ import annotations
@@ -164,6 +165,9 @@ def main(argv=None) -> int:
     if cmd == "status":
         print(json.dumps(c.status(), indent=2, ensure_ascii=False))
         return 0
+    if cmd == "update":  # update [check]: newest release from GitHub
+        from . import updater
+        return updater.main(args)
     if cmd == "config":
         print(settings_store.ensure_conf())
         return 0
