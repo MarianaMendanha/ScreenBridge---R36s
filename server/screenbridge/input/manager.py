@@ -57,6 +57,13 @@ class UinputBackend:
         wanted = set(cfg.getlist("input", "devices"))
         self.touchdev = self.absdev = self.mousedev = self.merge = None
         self.errors = {}
+        self.mouse_mode = "mouse" in wanted
+        # Many games/emulators (SDL, RetroArch) only read relative mice and
+        # ignore an absolute pointer. "Mouse absoluto" therefore also drives a
+        # relative mouse to the same spot (see absmouse()).
+        if "absmouse" in wanted:
+            wanted.add("mouse")
+        self.rel_pos = None  # where the relative mouse cursor is (pixels), None = unknown
         for name, ctor in (("touch", lambda: VirtualTouchscreen(w, h)), ("absmouse", lambda: VirtualAbsMouse(w, h)),
                            ("mouse", VirtualMouse)):
             if name in wanted:
@@ -83,7 +90,7 @@ class UinputBackend:
             m.append("touch")
         if self.absdev:
             m.append("absmouse")
-        if self.mousedev:
+        if self.mousedev and self.mouse_mode:
             m.append("mouse")
         if self.merge:
             m.append("stick")
@@ -94,10 +101,28 @@ class UinputBackend:
             self.touchdev.event(action, x, y)
 
     def absmouse(self, action, x, y, button=0):
+        """Put the pointer at (x, y) on both the absolute and the relative mouse.
+
+        The relative cursor is first pushed into the top-left corner (apps clamp
+        it to the screen) whenever its position is unknown or a button goes
+        down, then moved by whole pixels; the absolute event comes last, so an
+        app reading both devices also ends exactly on the spot.
+        """
+        if self.mousedev:
+            w, h = self.size
+            tx, ty = round(x * (w - 1)), round(y * (h - 1))
+            if self.rel_pos is None or action == "down":
+                self.mousedev.move(-4 * w, -4 * h)
+                self.rel_pos = (0, 0)
+            self.mousedev.move(tx - self.rel_pos[0], ty - self.rel_pos[1])
+            self.rel_pos = (tx, ty)
+            if action in ("down", "up"):
+                self.mousedev.button(button, action == "down")
         if self.absdev:
             self.absdev.event(action, x, y, button)
 
     def mouse_move(self, dx, dy):
+        self.rel_pos = None  # moved relatively: the next absolute move re-homes first
         if self.mousedev:
             self.mousedev.move(dx * self.size[0], dy * self.size[1])
 

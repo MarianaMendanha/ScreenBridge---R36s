@@ -80,10 +80,38 @@ def main():
     os.close(mfd)
     mgr.close()
     print("PASS: uinput touchscreen + mouse events verified through evdev")
+    check_absmouse_default()
     check_merge()
     check_menu_gamepad()
     check_learn()
     return 0
+
+
+def check_absmouse_default():
+    """Default devices (touch,absmouse): "Mouse absoluto" also moves a relative mouse."""
+    cfg = config_mod.load(None, {"input": {"backend": "uinput"}, "capture": {"backend": "drm"}})
+    mgr = InputManager(cfg)
+    assert "mouse" not in mgr.capabilities()["modes"], mgr.capabilities()
+    time.sleep(0.4)
+    ensure_nodes()
+    devs = {d["name"]: d for d in ui.list_devices()}
+    rel, ab = devs["ScreenBridge Mouse"], devs["ScreenBridge Pointer"]
+    rfd = os.open(rel["path"], os.O_RDONLY | os.O_NONBLOCK)
+    afd = os.open(ab["path"], os.O_RDONLY | os.O_NONBLOCK)
+    mgr.handle("c3", {"kind": "absmouse", "action": "down", "x": 0.5, "y": 0.25})
+    mgr.handle("c3", {"kind": "absmouse", "action": "move", "x": 0.75, "y": 0.5})
+    mgr.handle("c3", {"kind": "absmouse", "action": "up", "x": 0.75, "y": 0.5})
+    rev, aev = read_events(rfd), read_events(afd)
+    xs = [v for t, c, v in rev if t == ui.EV_REL and c == ui.REL_X]
+    ys = [v for t, c, v in rev if t == ui.EV_REL and c == ui.REL_Y]
+    # home to the corner, then +320/+120, then +160/+120 -> ends at (480, 240)
+    assert xs[0] <= -640 and sum(xs[1:]) == 479 and ys[0] <= -480 and sum(ys[1:]) == 240, rev
+    assert (ui.EV_KEY, ui.BTN_LEFT, 1) in rev and (ui.EV_KEY, ui.BTN_LEFT, 0) in rev, rev
+    assert (ui.EV_ABS, ui.ABS_X, 479) in aev and (ui.EV_KEY, ui.BTN_LEFT, 1) in aev, aev
+    os.close(rfd)
+    os.close(afd)
+    mgr.close()
+    print("PASS: absolute mouse drives the pointer device and a relative mouse to the same spot")
 
 
 def check_menu_gamepad():

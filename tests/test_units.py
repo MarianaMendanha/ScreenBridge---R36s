@@ -170,6 +170,65 @@ class TestInput(unittest.TestCase):
         self.assertTrue(0 <= p.x <= 1 and 0 <= p.y <= 1)
 
 
+class TestAbsMouseHybrid(unittest.TestCase):
+    """Mouse absoluto also drives a relative mouse (games that ignore absolute pointers)."""
+
+    def _backend(self, devices="touch,absmouse"):
+        from unittest import mock
+        from screenbridge.input import devices as devmod
+        from screenbridge.input.manager import UinputBackend
+        calls = []
+
+        class Fake:
+            def __init__(self, *a, name=""):
+                self.name = name
+                self.down = False
+
+            def event(self, *a):
+                calls.append((self.name, "event") + a)
+
+            def move(self, dx, dy):
+                calls.append((self.name, "move", dx, dy))
+
+            def button(self, b, pressed):
+                calls.append((self.name, "button", b, pressed))
+
+            def release_all(self):
+                pass
+
+            def close(self):
+                pass
+        cfg = config_mod.load(None, {"input": {"devices": devices, "gamepad_merge": "false"}})
+        with mock.patch.object(devmod, "VirtualTouchscreen", lambda w, h: Fake(name="touch")), \
+                mock.patch.object(devmod, "VirtualAbsMouse", lambda w, h: Fake(name="abs")), \
+                mock.patch.object(devmod, "VirtualMouse", lambda: Fake(name="rel")):
+            b = UinputBackend(cfg)
+        return b, calls
+
+    def test_default_devices(self):
+        b, calls = self._backend()
+        self.assertEqual(b.modes(), ["touch", "absmouse"])  # the helper mouse is not a mode of its own
+        b.absmouse("down", 0.5, 0.25)
+        b.absmouse("move", 0.75, 0.5)
+        b.absmouse("up", 0.75, 0.5)
+        rel = [c for c in calls if c[0] == "rel"]
+        self.assertEqual(rel[0], ("rel", "move", -2560, -1920))
+        self.assertEqual(rel[1], ("rel", "move", 320, 120))
+        self.assertEqual(rel[2], ("rel", "button", 0, True))
+        self.assertEqual(rel[3], ("rel", "move", 159, 120))
+        self.assertEqual(rel[-1], ("rel", "button", 0, False))
+        self.assertEqual(calls[-1][:3], ("abs", "event", "up"))  # absolute event last
+
+    def test_relative_moves_force_rehome(self):
+        b, calls = self._backend("touch,absmouse,mouse")
+        self.assertIn("mouse", b.modes())
+        b.absmouse("move", 0.5, 0.5)
+        b.mouse_move(0.1, 0)
+        calls.clear()
+        b.absmouse("move", 0.5, 0.5)
+        self.assertEqual(calls[0], ("rel", "move", -2560, -1920))
+
+
 class TestConfig(unittest.TestCase):
     def test_defaults_and_overrides(self):
         cfg = config_mod.load(None, {"stream": {"fps": 45}})
