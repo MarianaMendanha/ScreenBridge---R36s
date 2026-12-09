@@ -332,8 +332,9 @@
     window.addEventListener("blur", releaseAll);
 
     // ---- external controller (Gamepad API) ----------------------------------------------
-    let gpRaf = 0;
+    let gpRaf = 0, gpTimer = 0;
     const gpPrev = {};
+    const GP_PRESS = [...BUTTONS, "l3", "r3"];  // stick clicks: the R36S has them too
     function pollGamepads() {
       gpRaf = 0;
       if (!prefs.gp || !navigator.getGamepads) return;
@@ -344,7 +345,7 @@
       for (const g of pads) {
         g.buttons.forEach((bt, i) => {
           const name = GP_BUTTONS[i];
-          if (!name || name === "l3" || name === "r3") return;
+          if (!name) return;
           if (bt.pressed || bt.value > 0.5) now[name] = true;
         });
         const ax = g.axes[0] || 0, ay = g.axes[1] || 0;
@@ -352,23 +353,33 @@
         const bx = g.axes[2] || 0, by = g.axes[3] || 0;
         if (Math.hypot(bx, by) > DEAD && Math.abs(bx) + Math.abs(by) > Math.abs(rx) + Math.abs(ry)) { rx = bx; ry = by; }
       }
-      for (const b of BUTTONS) if (!!now[b] !== !!gpPrev[b]) { press(b, "gamepad", !!now[b]); gpPrev[b] = !!now[b]; }
+      for (const b of GP_PRESS) if (!!now[b] !== !!gpPrev[b]) { press(b, "gamepad", !!now[b]); gpPrev[b] = !!now[b]; }
       if (sx || sy || sticks.left.from === "gamepad") stick("left", sx, sy, "gamepad");
       if (rx || ry || sticks.right.from === "gamepad") stick("right", rx, ry, "gamepad");
-      if (!document.hidden) gpRaf = requestAnimationFrame(pollGamepads);
+      if (!document.hidden && !gpTimer) gpRaf = requestAnimationFrame(pollGamepads);
+    }
+    // Controller-only mode: the window may be in the background while you look at the
+    // console's own screen, where animation frames stop. A timer keeps reading it.
+    function gpBackground(on) {
+      clearInterval(gpTimer); gpTimer = 0;
+      if (on) gpTimer = setInterval(() => { cancelAnimationFrame(gpRaf); pollGamepads(); }, 8);
+      else if (!gpRaf) gpRaf = requestAnimationFrame(pollGamepads);
     }
     function gpStatus() {
       const el = document.getElementById("pad-gp-status");
       if (!el) return;
       const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : [];
-      el.textContent = !navigator.getGamepads ? "Este navegador não lê controles." :
+      const text = !navigator.getGamepads ? "Este navegador não lê controles." :
         pads.length ? "Conectado: " + pads.map((g) => g.id.replace(/\s*\(.*$/, "")).join(", ") + "." :
           "Nenhum controle encontrado. Ligue o controle e aperte um botão.";
+      el.textContent = text;
+      const ctl = document.getElementById("ctl-gp-status");
+      if (ctl) ctl.textContent = text;
     }
     window.addEventListener("gamepadconnected", () => { gpStatus(); if (!gpRaf) gpRaf = requestAnimationFrame(pollGamepads); });
     window.addEventListener("gamepaddisconnected", () => {
       gpStatus();
-      for (const b of BUTTONS) if (gpPrev[b]) { press(b, "gamepad", false); gpPrev[b] = false; }
+      for (const b of GP_PRESS) if (gpPrev[b]) { press(b, "gamepad", false); gpPrev[b] = false; }
       for (const n of ["left", "right"]) if (sticks[n].from === "gamepad") stick(n, 0, 0, "gamepad");
     });
     document.addEventListener("visibilitychange", () => { if (!document.hidden && !gpRaf) gpRaf = requestAnimationFrame(pollGamepads); });
@@ -415,7 +426,7 @@
     }
 
     return {
-      insets, place, key, releaseAll, bindSettings, gpStatus,
+      insets, place, key, releaseAll, bindSettings, gpStatus, gpBackground,
       setSupported(on) { supported = !!on; if (!on) releaseAll(); },
       get supported() { return supported; },
       get shown() { return shown(); },

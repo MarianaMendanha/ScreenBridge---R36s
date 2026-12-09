@@ -174,7 +174,7 @@
   // ---- the console's buttons from here (pad.js): on-screen pad, keyboard, gamepad ----
   const pad = window.SBPad ? window.SBPad.create({
     stage: $("stage"), store, adjusting,
-    allowed: () => !!(playing && ws && ws.readyState === 1),
+    allowed: () => !!((playing || ctlOnly) && ws && ws.readyState === 1),
     send: (m) => send({ t: "input", ...m }),
   }) : null;
   function syncPad() {
@@ -185,6 +185,7 @@
       $(id).title = ok && pad.shown ? "Botões na tela: ligados (clique para esconder)" : "Botões na tela: desligados (clique para mostrar)";
     }
     $("sec-pad").classList.toggle("hidden", !ok);
+    $("idle-ctl").classList.toggle("hidden", !ok);
     layout();
   }
   if (pad) pad.bindSettings(syncPad);
@@ -356,7 +357,25 @@
   }
   function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
 
-  function start() { wantPlay = true; if (askingPin) return; /* starts once the PIN is typed */ audioUnlock(); send({ t: "start" }); updateAudio(); setPlaying(true); overlay(hasFrame ? null : "Aguardando imagem…", hasFrame ? "" : "O console está preparando a captura."); }
+  // Controller only: no picture (the console captures nothing), the buttons of this
+  // device's controller/keyboard still go to the console. You look at its own screen.
+  let ctlOnly = false;
+  function setCtlOnly(on) {
+    if (on === ctlOnly) return;
+    ctlOnly = on;
+    if (pad) pad.gpBackground(on);
+    if (on) {
+      if (playing) stop();
+      $("ctl-only").classList.remove("hidden");
+      if (pad) pad.gpStatus();
+      overlay(null);
+    } else {
+      if (pad) pad.releaseAll();
+      $("ctl-only").classList.add("hidden");
+    }
+    $("in-ctl-only").checked = on;
+  }
+  function start() { if (ctlOnly) setCtlOnly(false); wantPlay = true; if (askingPin) return; /* starts once the PIN is typed */ audioUnlock(); send({ t: "start" }); updateAudio(); setPlaying(true); overlay(hasFrame ? null : "Aguardando imagem…", hasFrame ? "" : "O console está preparando a captura."); }
   function stop() { wantPlay = false; updateAudio(); send({ t: "stop" }); setPlaying(false); flushQueue(); overlay("Transmissão pausada", "Toque em Iniciar para continuar."); }
 
   function onJson(m) {
@@ -813,6 +832,10 @@
     else { start(); if (prefs.autofs && !isFullscreen()) toggleFullscreen(); }
   });
   $("mini-play").addEventListener("click", () => (playing ? stop() : start()));
+  $("in-ctl-only").addEventListener("change", () => setCtlOnly($("in-ctl-only").checked));
+  $("ctl-only-pic").addEventListener("click", () => start());
+  $("idle-ctl").addEventListener("click", () => setCtlOnly(true));
+  $("ctl-only-exit").addEventListener("click", () => setCtlOnly(false));
   $("mini-settings").addEventListener("click", () => $("panel").classList.toggle("hidden"));
   $("mini-exit").addEventListener("click", () => { if (isFullscreen()) toggleFullscreen(); else setImmersive(false); });
   $("btn-settings").addEventListener("click", () => { $("panel").classList.toggle("hidden"); $("saves-panel").classList.add("hidden"); });
@@ -862,7 +885,7 @@
   document.addEventListener("keydown", (e) => {
     if (pad && pad.capturing) { pad.key(e, true); return; }   // choosing a key in the settings
     if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
-    if (pad && playing && pad.key(e, true)) return;  // a key of the console's buttons
+    if (pad && (playing || ctlOnly) && pad.key(e, true)) return;  // a key of the console's buttons
     if (e.key === "f" || e.key === "F" || e.key === "F11") { e.preventDefault(); toggleFullscreen(); }
     else if (e.key === "s" || e.key === "S") $("panel").classList.toggle("hidden");
     else if (e.key === "t" || e.key === "T") setTouch(!prefs.input);
@@ -871,6 +894,7 @@
 
   // Pause streaming while the tab is hidden: saves console CPU and battery.
   document.addEventListener("visibilitychange", () => {
+    if (ctlOnly) return;  // controller only: keeps working in the background
     if (document.hidden) { if (playing) { send({ t: "stop" }); setPlaying(false); wantPlay = true; } }
     else if (wantPlay && ws && ws.readyState === 1) start();
   });

@@ -122,6 +122,7 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
     <p id="idle-sub" class="muted"></p>
     <div class="idle-dock glass">
       <button id="idle-main" class="btn primary"><svg><use href="#i-play"/></svg><span>Iniciar</span></button>
+      <button id="idle-ctl" class="btn ghost hidden" title="Usar o controle deste aparelho no console, sem imagem"><svg><use href="#i-pad"/></svg><span>Modo controle</span></button>
       <button id="idle-settings" class="btn icon ghost" title="Configurações" aria-label="Configurações"><svg><use href="#i-gear"/></svg></button>
     </div>
     <div class="idle-themes" id="idle-themes" aria-label="Tema"></div>
@@ -269,6 +270,8 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
       <div id="pad-keys" class="keylist"></div>
       <button id="pad-keys-reset" class="btn wide">Restaurar teclas padrão</button>
       <label class="check"><span>Controle conectado neste aparelho</span><input id="in-pad-gp" type="checkbox" class="switch"></label>
+      <label class="check"><span>Modo controle (sem imagem)</span><input id="in-ctl-only" type="checkbox" class="switch"></label>
+      <p class="hint">Use um controle do PC (Xbox, PlayStation…) no lugar dos botões do R36S, sem adaptador no console. A imagem desliga, então o console não gasta nada transmitindo. Os botões do próprio console continuam funcionando junto.</p>
       <p class="hint"><span id="pad-gp-status"></span> Controles USB, Bluetooth ou sem fio do PC/iPad. Os botões valem pela posição: o de baixo é o B do R36S, o da direita é o A.</p>
     </div>
   </section>
@@ -315,6 +318,12 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
 
 <script src="gl.js"></script>
 <script src="pad.js"></script>
+  <div id="ctl-only" class="pin hidden" role="dialog" aria-labelledby="ctl-only-title"><div class="pin-box glass ctl-box">
+    <h2 id="ctl-only-title">Modo controle</h2>
+    <div class="muted">Os botões do controle ligado neste aparelho vão para o console. A imagem fica desligada, sem pesar no console: jogue olhando a tela do R36S. Deixe esta janela aberta e sem minimizar (no app do PC ela pode ficar atrás de outras janelas).</div>
+    <div id="ctl-gp-status" class="muted small"></div>
+    <div class="row" style="justify-content:center"><button id="ctl-only-pic" class="btn primary">Ver a imagem</button><button id="ctl-only-exit" class="btn">Sair do modo controle</button></div>
+  </div></div>
   <div id="pin" class="pin hidden" role="dialog" aria-modal="true" aria-labelledby="pin-title">
     <form id="pin-form" class="pin-box glass" autocomplete="off">
       <div id="pin-title">Digite o PIN do console</div>

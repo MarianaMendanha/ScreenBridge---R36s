@@ -424,3 +424,5 @@ body.adjusting .mini, body.adjusting .hud, body.adjusting .overlay { display: no
 .dir-btn { text-align: left; font: inherit; font-size: 13px; padding: 7px 6px; border: 0; border-bottom: 1px solid var(--glass-border); background: transparent; color: inherit; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dir-btn:hover, .chip-btn:hover { background: rgba(127, 127, 127, .15); }
 .save-row .btn.save-send { font-size: 12px; padding: 5px 10px; }
+.ctl-box { display: grid; gap: 12px; text-align: center; max-width: 440px; }
+.ctl-box h2 { margin: 0; font-size: 18px; }
