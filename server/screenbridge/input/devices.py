@@ -1,7 +1,7 @@
 """Virtual input devices exposed to emulators through uinput.
 
 These are *additional* devices: the console's physical controls are never
-touched by them (only the opt-in gamepad merge mode grabs the real pad).
+touched by them (the stylus mode only adds events to the real pad, never grabs it).
 """
 
 from __future__ import annotations

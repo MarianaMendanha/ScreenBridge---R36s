@@ -152,6 +152,13 @@ def check_menu_gamepad():
     print("PASS: console menu reads D-pad, A/B, Select, stick and auto-repeat via evdev")
 
 
+def _node_of(name):
+    for d in ui.list_devices():
+        if d["name"] == name:
+            return d["path"]
+    raise AssertionError(f"{name} not found")
+
+
 def check_merge():
     from screenbridge.input.merge import GamepadMerge
     # A fake "physical" pad shaped like the R36S joypad.
@@ -161,20 +168,20 @@ def check_merge():
     time.sleep(0.3)
     ensure_nodes()
     m = GamepadMerge("Fake R36S Gamepad", ("ABS_RX", "ABS_RY"), "BTN_THUMBR", 40)
+    # a "game" that opened the pad before and after the stylus started
+    before = os.open(f"/dev/input/{os.path.basename(_node_of('Fake R36S Gamepad'))}", os.O_RDONLY | os.O_NONBLOCK)
     m.start()
-    time.sleep(0.3)
+    time.sleep(0.2)
     ensure_nodes()
-    clones = [d for d in ui.list_devices() if d["name"] == "Fake R36S Gamepad" and d["path"] != m.info["path"]]
-    assert clones, "clone not created"
-    clone = clones[0]
-    assert (clone["vendor"], clone["product"]) == (0x1234, 0x5678)
-    assert clone["abs"][ui.ABS_RX][1:3] == (-1800, 1800)
-    cfd = os.open(clone["path"], os.O_RDONLY | os.O_NONBLOCK)
-    # physical button + left stick must pass straight through
+    same = [d for d in ui.list_devices() if d["name"] == "Fake R36S Gamepad"]
+    assert len(same) == 1, f"no second pad may appear: {same}"
+    cfd = os.open(same[0]["path"], os.O_RDONLY | os.O_NONBLOCK)
+    # physical button + left stick still reach every reader (nothing is grabbed)
     phys.emit([(ui.EV_KEY, ui.BTN_SOUTH, 1), (ui.EV_ABS, ui.ABS_X, 900)])
-    ev = read_events(cfd, 0.3)
-    assert (ui.EV_KEY, ui.BTN_SOUTH, 1) in ev and (ui.EV_ABS, ui.ABS_X, 900) in ev, ev
-    # remote motion drives the right stick; stylus = R3
+    for fd in (before, cfd):
+        ev = read_events(fd, 0.3)
+        assert (ui.EV_KEY, ui.BTN_SOUTH, 1) in ev and (ui.EV_ABS, ui.ABS_X, 900) in ev, ev
+    # remote motion drives the right stick; stylus = R3 (injected into the pad itself)
     for _ in range(5):
         m.stick_motion(0.01, 0.0)
         time.sleep(0.01)
@@ -183,18 +190,24 @@ def check_merge():
     rx = [v for t, c, v in ev if t == ui.EV_ABS and c == ui.ABS_RX]
     assert rx and max(rx) > 300, ev
     assert (ui.EV_KEY, ui.BTN_THUMBR, 1) in ev, ev
-    # after the remote stops, the stick returns to the physical value (0)
+    # after the remote stops, the stick returns to rest (0)
+    m.stylus(False)
     ev = read_events(cfd, 0.4)
     rx += [v for t, c, v in ev if t == ui.EV_ABS and c == ui.ABS_RX]
     assert rx[-1] == 0, rx
-    os.close(cfd)
+    assert (ui.EV_KEY, ui.BTN_THUMBR, 0) in ev, ev
+    # physical input still works after the stylus is closed
     m.close()
+    phys.emit([(ui.EV_KEY, ui.BTN_EAST, 1)])
+    assert (ui.EV_KEY, ui.BTN_EAST, 1) in read_events(cfd, 0.2)
+    os.close(cfd)
+    os.close(before)
     phys.close()
-    print("PASS: gamepad merge forwards physical input and injects stick + R3")
+    print("PASS: stylus injects stick + R3 into the pad itself; physical buttons keep reaching the game")
 
 
 def check_learn():
-    """'Detectar stylus' on real evdev, plain and while the merge grabs the pad (reads the clone)."""
+    """'Detectar stylus' on real evdev, plain and while the stylus injector is running."""
     from screenbridge.input.learn import LearnSession
     from screenbridge.input.merge import GamepadMerge
     axes = {c: (-1800, 1800, 16, 128) for c in (ui.ABS_X, ui.ABS_Y, ui.ABS_RX, ui.ABS_RY)}
@@ -225,7 +238,7 @@ def check_learn():
     run("merged")
     m.close()
     phys.close()
-    print("PASS: Detectar stylus finds right stick + R2 on evdev (also through the merge clone); auto picks R2")
+    print("PASS: Detectar stylus finds right stick + R2 on evdev (also with the stylus running); auto picks R2")
 
 
 if __name__ == "__main__":

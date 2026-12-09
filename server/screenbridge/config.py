@@ -56,8 +56,8 @@ DEFAULTS: dict[str, dict[str, str]] = {
         "devices": "touch,absmouse",
         # Coordinate range of the virtual touch/pointer devices (R36S panel).
         "display_size": "640x480",
-        # Experimental: clone the physical gamepad so the remote can drive
-        # the analog stick (L3 cursor mode). Off by default.
+        # Stylus (DS): inject the stylus stick + button into the physical
+        # gamepad (no grab, no clone: input/merge.py). Off by default.
         "gamepad_merge": "false",
         "gamepad_device": "auto",
         # "auto" = from the pad's hardware (right stick + R2, else R3); exact

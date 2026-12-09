@@ -37,9 +37,9 @@ backend = auto
 #   mouse    = relative mouse
 devices = touch,absmouse
 display_size = 640x480
-# EXPERIMENTAL: drive the emulator's stylus cursor stick from the PC/iPad.
-# Grabs the physical gamepad and re-exposes a clone (physical input is
-# forwarded). Start ScreenBridge BEFORE launching the game. See docs/USAGE.md.
+# Stylus (DS): the PC/iPad moves the emulator's stylus stick and presses its
+# button by writing those events into the console's own gamepad. Nothing is
+# grabbed, so the physical controls always keep working. See docs/USAGE.md.
 gamepad_merge = false
 gamepad_device = auto
 # Which stick moves the stylus and which button taps, as the emulator uses

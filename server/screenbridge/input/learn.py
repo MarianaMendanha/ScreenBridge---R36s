@@ -9,9 +9,8 @@ Two ways, both reading the console's own gamepad (evdev, no grab):
   stick, lets it go, then presses the stylus click button. The axes that moved
   furthest from centre and the first new button press are the answer.
 
-When the gamepad merge is running, the physical pad is grabbed; its events
-then come out of the clone (same name), which is read instead. Nothing here
-grabs or writes to any device, so the game keeps working while it runs.
+Nothing here grabs or writes to any device, so the game keeps working while
+it runs (the stylus itself also never grabs the pad: see input/merge.py).
 """
 
 from __future__ import annotations
