@@ -24,7 +24,7 @@ Este guia tem duas partes:
 | **Console** | R36S (ou outro com chip RK3326) com **Arch‑R**, **ROCKNIX**, **AmberELEC**, **dArkOS** ou **ArkOS** |
 | **Wi‑Fi no console** | O R36S **não tem Wi‑Fi interno**: use um adaptador Wi‑Fi USB na porta OTG e conecte o console à rede de casa |
 | **PC ou iPad** | Na **mesma rede Wi‑Fi** do console |
-| **Arquivos** | `ScreenBridge-0.2.5-console.zip` (console) e, se quiser o app do PC, `ScreenBridge-0.2.5-windows.zip` |
+| **Arquivos** | `ScreenBridge-0.2.5-console.zip` (console) e, se quiser o app do PC, `ScreenBridge-0.2.5-windows.zip`. Quer testar o WebRTC? Use `ScreenBridge-0.2.5-console-webrtc.zip` no lugar do primeiro (veja abaixo) |
 
 > **Importante: Wi‑Fi ligado e na mesma rede.** O jeito padrão do ScreenBridge é pelo **Wi‑Fi** (Bluetooth não é usado). Também dá para usar cabo, com um adaptador: veja o [Passo 8](#passo-8--usar-com-cabo-opcional). Para o Wi‑Fi, antes de usar, sempre:
 >
@@ -161,17 +161,40 @@ Toque no botão **Ajustar imagem** (ícone de recorte, na barra; em tela cheia e
 
 Toque em **Pronto** para voltar a jogar. Enquanto o ajuste está aberto, os toques **não** vão para o console.
 
-**Movimento:** em ⚙ › **Imagem** › **Movimento**, **Suave** (padrão) mostra os quadros no mesmo ritmo em que o console os capturou, sem os trancos do Wi‑Fi. **Menor atraso** mostra cada quadro assim que chega.
-
-**Nitidez:** em ⚙ › **Imagem** › **Nitidez**, o padrão **Nítida** amplia a imagem do console sem borrar e realça um pouco as cores. **Suave** é a imagem amaciada de antes, e **Pixels quadrados** deixa cada pixel bem marcado.
-
 O ajuste vale para o jeito que a tela está agora: o aviso no topo do painel diz **"Salvo para a tela em pé"** ou **"Salvo para a tela deitada"**. Exemplos:
 
 - **DS com o iPad em pé:** as duas telas do DS ficam no meio da imagem do R36S, com faixas pretas dos lados. Use **Inteira** e faça a pinça até as telas do DS ocuparem a largura do iPad. As faixas pretas saem da tela.
 - **Jogo de tela larga (GBA, SNES…) com o iPad deitado:** **Inteira** ou **Preencher**.
 - **Só uma parte da tela:** diminua com a pinça e arraste a imagem para onde quiser.
 
+#### Qualidade e fluidez da imagem
+
+**Movimento:** em ⚙ › **Imagem** › **Movimento**, **Suave** (padrão) mostra os quadros no mesmo ritmo em que o console os capturou, sem os trancos do Wi‑Fi. **Menor atraso** mostra cada quadro assim que chega.
+
+**Ampliação:** em ⚙ › **Imagem** › **Ampliação**, o padrão **Nítida** amplia a imagem do console sem borrar e realça um pouco as cores. **Suave** amacia as bordas, e **Pixels quadrados** deixa cada pixel bem marcado. Os três modos abaixo rodam na placa de vídeo do PC/iPad, sem gastar nada do console:
+
+| Modo | O que faz | Melhor para |
+|---|---|---|
+| **Pixel art (xBR)** | Redesenha as bordas em escada como linhas lisas, sem misturar as cores | Jogos 2D: GBA, SNES, sprites |
+| **3D (FSR)** | Amplia seguindo as bordas e reforça a nitidez | Jogos 3D: DS, PSP, N64 |
+| **IA para desenho (Anime4K)** | Reconstrói o traço; experimental, pesa mais | Jogos com cara de desenho |
+
+![Nítida, Pixel art e IA lado a lado](docs/img/ampliacao.png)
+
+Com esses modos aparece **Limpar a compressão**, que tira os quadradinhos do JPEG (deixe ligado). Em **Cor**, **Cheia** deixa contornos coloridos finos mais limpos, com quadros uns 40% maiores.
+
+**Enviar só o que mudou** (ligado): o console manda só as faixas da tela que mudaram. Menos dados no Wi‑Fi e menos trabalho para o console.
+
 Marque **Entrar em tela cheia ao iniciar** (⚙ › Imagem) para entrar em tela cheia sem apertar nada.
+
+#### WebRTC (pacote `-console-webrtc`, experimental)
+
+O pacote `ScreenBridge-0.2.5-console-webrtc.zip` é igual ao normal e traz também a biblioteca de WebRTC. Com ele, as imagens vão por WebRTC sempre que o PC/iPad consegue. Quando o Wi‑Fi perde um pedaço, o quadro perdido é pulado em vez de segurar os seguintes, então há menos trancos. Se o WebRTC não conectar (por exemplo, iPad pela ponte do PC), tudo continua pelo WebSocket, como no pacote normal.
+
+- **Instalar ou trocar:** copie os dois itens do zip para a pasta `ports`, por cima dos que já estão lá. A configuração fica.
+- **Ver qual está em uso:** ⚙ › **Imagem** › **Imagens por WebRTC** diz "Em uso" ou o motivo de não estar. Em ⚙ › **Desempenho**, a linha **Canal das imagens** também mostra.
+- **Desligar sem trocar de pacote:** desmarque **Imagens por WebRTC**.
+- A **Atualização** pelo console mantém o pacote que estiver instalado.
 
 ### Passo 5 — Tocar na tela
 
@@ -371,6 +394,8 @@ O menu do console também roda no computador para testes: `python3 -m screenbrid
 | O menu diz "Sem conexão" em Atualização | O console precisa estar no Wi‑Fi com internet. Se a data do console estiver errada, o certificado do GitHub não é aceito: ligue o Wi‑Fi para ele acertar a hora e abra o ScreenBridge de novo. |
 | O Windows ou o antivírus diz que o `ScreenBridge.exe` não é confiável | O aviso aparece para programas sem certificado de assinatura (que é pago). Desde a 0.2.3 o app vem em pasta, sem compactação, com dados de versão, o que reduz esses alarmes. Clique em **Mais informações › Executar assim mesmo**, ou use o `-pc.zip` com Python, ou só o navegador no endereço do console. |
 | Os botões do console pararam de funcionar nos jogos | Era a stylus das versões 0.2.0 e 0.2.1. Atualize para a 0.2.2 e reinicie o console uma vez. |
+| Imagem travando com a IA ligada | A IA pesa na placa de vídeo do aparelho. O app volta sozinho para **3D (FSR)** quando percebe; se continuar, use **Pixel art** ou **Nítida**. |
+| WebRTC não conecta ("não conectou") | Normal pela ponte do PC e em algumas redes: as imagens continuam pelo WebSocket. Com a **Rede do console** ou no mesmo Wi‑Fi sem isolamento ele costuma conectar. |
 | Ao abrir o app do PC aparece "Não foi possível carregar essa extensão… icon" | É uma extensão do seu Edge com defeito (por exemplo o McAfee WebAdvisor), não o ScreenBridge. Desde a 0.2.5 a janela do app abre sem extensões. Se o aviso continuar, remova ou reinstale a extensão em `edge://extensions`. |
 | O app do PC não acha o console | Permita o app no **firewall** do Windows (rede privada) ou digite o IP em ⚙ → Console. |
 | Imagem travando ou atrasada | O ScreenBridge já desliga a economia de energia do Wi‑Fi enquanto você assiste. Se ainda atrasar: perfil **Latência mínima** (rede boa) ou **Economia** (rede ruim), e deixe o roteador perto. |

@@ -2,6 +2,7 @@ name: release
 
 # Push a tag like v0.2.0 (or run it by hand) to build the downloads:
 #   ScreenBridge-<ver>-console.zip  -> copy to the console's ports folder
+#   ScreenBridge-<ver>-console-webrtc.zip -> the same plus the WebRTC library (experimental)
 #   ScreenBridge-<ver>-pc.zip       -> launcher that needs Python
 #   ScreenBridge-<ver>-windows.zip  -> Windows launcher folder (ScreenBridge.exe), no Python needed
 #   GUIA.pdf                        -> illustrated guide

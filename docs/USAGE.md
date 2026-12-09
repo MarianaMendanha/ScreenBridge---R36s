@@ -88,7 +88,9 @@ O ajuste é salvo neste aparelho, **um para a tela em pé e outro para deitada**
 | Imagem | Ajustar imagem | abre o painel de ajuste (abaixo) |
 | | Entrar em tela cheia ao iniciar | |
 | | Qualidade, FPS, Resolução, Prioridade | do **servidor** (vale para todos os clientes) |
-| | Nitidez: Nítida (padrão: amplia por pixels inteiros e realça um pouco as cores), Suave ou Pixels quadrados | só neste aparelho |
+| | Ampliação: Nítida (padrão: amplia por pixels inteiros e realça um pouco as cores), Suave, Pixels quadrados, Pixel art (xBR), 3D (FSR) ou IA para desenho (Anime4K, experimental). Os três últimos rodam na placa de vídeo deste aparelho (WebGL2); com eles aparece *Limpar a compressão* | só neste aparelho |
+| | Cor: Normal (4:2:0) ou Cheia (4:4:4, quadros ~40% maiores) · Enviar só o que mudou na tela | do **servidor** |
+| | Imagens por WebRTC (só com o pacote `-console-webrtc`): mostra o canal em uso; desligado, tudo vai pelo WebSocket | só neste aparelho |
 | Controle | Tocar no console pela imagem (liga/desliga; também o botão da mão na barra e a tecla T) | ver abaixo |
 | No console | Perfil, Conexão, Tema do console, Autostart, Reiniciar, Configuração avançada | grava no `screenbridge.conf` do console |
 | Desempenho | métricas e HUD | |

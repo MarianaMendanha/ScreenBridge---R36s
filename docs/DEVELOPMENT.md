@@ -42,6 +42,11 @@ Linux aarch64 (o mesmo do RK3326) em Docker num Mac Apple Silicon:
 # suíte em Python 3.7 (ArkOS) e 3.12, sem instalar nada: usa a libturbojpeg do vendor
 for v in 3.7 3.12; do docker run --rm --platform linux/arm64 -v "$PWD":/sb:ro python:$v-slim \
   sh -c "cp -r /sb /w && cd /w && python3 -m unittest discover -s tests"; done
+# biblioteca WebRTC do console contra outro WebRTC (aiortc)
+docker run --rm --platform linux/arm64 -v "$PWD":/src python:3.12-slim \
+  sh -c "pip install -q aiortc && python3 /src/tests/linux_webrtc_check.py"
+# recompilar a biblioteca WebRTC (libdatachannel) para o console
+tools/build_libdatachannel.sh
 # uinput com kernel real
 docker run --rm --privileged --platform linux/arm64 -v "$PWD":/sb:ro python:3.12-slim \
   sh -c "cd /sb && python3 tests/linux_uinput_check.py"

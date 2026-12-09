@@ -38,14 +38,15 @@ server/screenbridge/
   ctl.py            controle (status/start/stop/preset/stylus/theme/autostart/set) — usado pelo menu e pela CLI
   diagnose.py       sondagem de captura/encoder/entrada (--diagnose)
   capture/          drm.py (KMS scanout) · fbdev.py · synthetic.py (testes)
-  streaming/        websocket.py (RFC 6455) · encoder.py · protocol.py
+  streaming/        websocket.py (RFC 6455) · encoder.py · protocol.py · delta.py (só as faixas que mudaram) · rtc.py (WebRTC via libdatachannel)
   input/            uinput.py · devices.py · merge.py · stick.py · simulated.py · manager.py
   system/           metrics.py · priority.py · discovery.py · wifi.py (economia de energia do Wi‑Fi desligada só enquanto alguém assiste)
   net/              conexão por cabo: links.py (sysfs) · dhcp.py (servidor DHCP mínimo) · gadget.py (modo USB) · manager.py
   cover.py          capa do Ports no tema escolhido (PNG sem dependências + edição cuidadosa do gamelist.xml)
   console_ui/       menu no console: display.py (SDL2/ctypes) · gamepad.py (evdev) · render.py · theme.py · qr.py · font_data.py
-server/vendor/linux-aarch64/   libturbojpeg.so.0 (libjpeg-turbo 2.0.2, glibc ≥ 2.17)
-client/web/         index.html, app.js, style.css, logo.svg, manifest.json, sw.js, icons/ (iPad e PC, PWA)
+server/screenbridge/vendor/linux-aarch64/   libturbojpeg.so.0 (libjpeg-turbo 2.0.2, glibc ≥ 2.17)
+                    libdatachannel.so.0.24 (só no pacote -console-webrtc; glibc ≥ 2.25)
+client/web/         index.html, app.js, gl.js (ampliação WebGL2), shaders/, style.css, logo.svg, manifest.json, sw.js, icons/ (iPad e PC, PWA)
 client/desktop/     screenbridge_desktop.py + ScreenBridge.bat / screenbridge-desktop.sh
 scripts/            ScreenBridge.sh (entrada de menu) · install/uninstall/start/stop/diagnostics/deploy
 config/             screenbridge.conf.default (o screenbridge.conf do usuário nunca vem no pacote)
@@ -55,6 +56,17 @@ tests/              unittest + checagem uinput para Linux
 ```
 
 Diferença em relação à estrutura sugerida: em vez de `server/capture` etc. soltos, o servidor é um pacote Python (`server/screenbridge/…`) — roda com `python3 -m screenbridge` sem instalar nada. Os clientes de PC e iPad compartilham **a mesma interface web**; o app do PC é um lançador que descobre o console e abre essa interface numa janela do Edge/Chrome sem barra de endereço.
+
+## Ampliação, envio parcial e WebRTC (0.2.5)
+
+**Ampliação no aparelho (client/web/gl.js).** O console manda sempre o mesmo JPEG; o PC/iPad melhora a imagem na própria placa de vídeo com WebGL2, então nada disso custa CPU do console. Passos: envio do quadro → *Limpar a compressão* (suaviza só as bordas dos blocos 8×8 do JPEG quando a diferença é pequena) → modo → recorte/rotação → canvas da tela.
+- **Pixel art (xBR‑lv2, Hyllian, MIT):** precisa dos pixels originais do jogo. `detectGrid` procura a cada 1,5 s um aumento inteiro feito pelo emulador (2×, 3×, 4×…) e desfaz esse aumento antes do xBR. Amostragem NEAREST.
+- **3D (FSR 1 EASU + RCAS, AMD, MIT, porte do libretro).**
+- **IA para desenho (Anime4K v4 Restore_CNN_M + Upscale_CNN_x2_M, MIT):** os shaders do mpv são lidos e montados em passes WebGL2; precisam de texturas de meia precisão (EXT_color_buffer_float). Se o tempo médio passar de 28 ms, o app troca sozinho para FSR e avisa.
+
+**Envio só do que mudou (streaming/delta.py).** A tela é dividida em faixas de 16 linhas comparadas byte a byte com o quadro anterior. As faixas que mudaram são codificadas como JPEGs separados ("patches"). Se mais de 70% mudou, vai o quadro inteiro. O servidor guarda o patch mais recente de cada faixa, então consegue montar a mensagem para qualquer ponto de partida (`base`): o que o aparelho já mostra. Mensagem tipo 2: `<I base><H n>` + n × `<H y><H h><I len>` + JPEGs; `base = 0xFFFFFFFF` quer dizer "tudo". O navegador compõe num OffscreenCanvas, aplica na ordem de chegada e pede `refresh` se receber um patch para uma base que não tem.
+
+**WebRTC (streaming/rtc.py, pacote `-console-webrtc`).** libdatachannel 0.24.9 (MPL‑2.0, só canais de dados, OpenSSL e C++ embutidos) via `ctypes`. O servidor oferece um canal `frames` sem ordem e sem reenvio (`maxRetransmits 0`); a sinalização (oferta/resposta/candidatos), os acks e os comandos continuam no WebSocket. Como quadros podem se perder, os patches passam a ser relativos ao último quadro **confirmado** pelo aparelho, e quadros sem confirmação são dados como perdidos depois de 150–500 ms (conforme a latência medida). Se o canal não abrir em 8 s, fechar ou o quadro não couber nele, tudo segue pelo WebSocket. A biblioteca é compilada por `tools/build_libdatachannel.sh` (Debian 10 arm64) e verificada contra o aiortc por `tests/linux_webrtc_check.py`.
 
 ## Decisões técnicas
 
