@@ -23,6 +23,25 @@ from .qr import QrCode
 from .render import Canvas, font
 
 W, H = 640, 480
+DEV_ROWS, DEV_ROWH = 11, 30  # "Aparelhos" screen
+
+
+def when(t, now=None) -> str:
+    """Wall-clock time of an event: "18:20" today, "08/12 18:20" before."""
+    if not t:
+        return "?"
+    now = now or time.time()
+    lt, ln = time.localtime(t), time.localtime(now)
+    if now - t < 60:
+        return "agora"
+    if (lt.tm_year, lt.tm_yday) == (ln.tm_year, ln.tm_yday):
+        return time.strftime("%H:%M", lt)
+    return time.strftime("%d/%m %H:%M", lt)
+
+
+def fmt_pause(s) -> str:
+    s = int(s)
+    return f"{s // 60} min" if s >= 60 else f"{s} s"
 # Palette globals, replaced by use_theme() (see theme.py).
 BG = PANEL = LINE = TEXT = MUTED = ACCENT = OK = BAD = DARK = PILL_ON = PILL_OFF = TOAST = (0, 0, 0)
 LOGO = ((0, 0, 0), (0, 0, 0))
@@ -102,6 +121,7 @@ class MenuApp:
             from .. import config as config_mod
             self.pairing = Pairing(config_mod.PROJECT_ROOT / "config" / "pairing.json")
         self.pin_sel = 0
+        self.dev_top = 0  # first line shown on the "Aparelhos" screen
 
     @staticmethod
     def _demo_status():
@@ -109,7 +129,11 @@ class MenuApp:
                 "urls": ["http://192.168.1.50:8090/"], "hostname": "r36s", "autostart": False,
                 "profile": {"preset": "equilibrado", "stylus": "off"}, "platform": "Arch R", "capture_error": None,
                 "ui": {"theme": "ametista", "appearance": "dark"}, "connection": {"mode": "wifi"},
-                "alt_port": 80, "visitors": [{"ip": "192.168.1.23", "kind": "ws", "device": "iPad", "ago": 4}]}
+                "alt_port": 80, "visitors": [{"ip": "192.168.1.23", "kind": "ws", "device": "iPad", "ago": 4}],
+                "viewers": [{"device": "iPad", "ip": "192.168.1.23", "since": int(time.time()) - 754,
+                             "watching": True, "pin": True, "app": False},
+                            {"device": "Windows", "ip": "192.168.1.40", "since": int(time.time()) - 20,
+                             "watching": False, "pin": False, "app": False}]}
 
     # -- items -------------------------------------------------------------------
     def items(self):
@@ -120,6 +144,7 @@ class MenuApp:
             ("conn", "Conexão", CONN_LABELS.get((st.get("connection") or {}).get("mode", "wifi"), "Wi-Fi")),
             ("auto", "Iniciar com o console", "Sim" if st["autostart"] else "Não"),
             ("pin", "PIN de acesso", self.pairing.pin if self.pairing.enabled else "Desligado"),
+            ("devices", "Aparelhos", self.devices_value()),
             ("theme", "Tema", self.theme_label()),
             ("update", "Atualização", self.update_value()),
             ("qr", "QR code e endereço", ""),
@@ -341,6 +366,22 @@ class MenuApp:
                 self.screen = "main"
             self.dirty = True
             return True
+        if self.screen == "devices":
+            n = len(self.device_lines())
+            if action == "up":
+                self.dev_top = max(0, self.dev_top - 1)
+            elif action == "down":
+                self.dev_top = max(0, min(n - DEV_ROWS, self.dev_top + 1))
+            elif action == "ok" and self.pairing.failures:
+                try:
+                    self.pairing.clear_failures()
+                    self.notify("Tentativas apagadas", OK)
+                except OSError as e:
+                    self.notify(f"Não deu para salvar: {e.strerror or e}", BAD)
+            elif action == "back":
+                self.screen = "main"
+            self.dirty = True
+            return True
         if self.screen != "main":
             if action in ("ok", "back"):
                 self.screen = "main"
@@ -391,6 +432,10 @@ class MenuApp:
                 self.pairing.reload()
                 self.screen = "pin"
                 self.pin_sel = 0
+            elif key == "devices" and action == "ok":
+                self.pairing.reload()
+                self.screen = "devices"
+                self.dev_top = 0
             elif key == "qr" and action == "ok":
                 self.screen = "qr"
             elif key == "diag" and action == "ok":
@@ -451,6 +496,8 @@ class MenuApp:
             self._draw_update(c)
         elif self.screen == "pin":
             self._draw_pin(c)
+        elif self.screen == "devices":
+            self._draw_devices(c)
         else:
             self._draw_main(c)
         # footer
@@ -458,6 +505,9 @@ class MenuApp:
         hint = "↑↓ escolher   ←→ mudar   A selecionar   SELECT sair" if self.screen == "main" else "A ou SELECT: voltar"
         if self.screen in ("conn", "pin"):
             hint = "Cima/Baixo escolher   A usar   SELECT voltar"
+        if self.screen == "devices":
+            hint = ("Cima/Baixo rolar   A apagar tentativas   SELECT voltar" if self.pairing.failures
+                    else "Cima/Baixo rolar   SELECT voltar")
         if self.screen == "update":
             hint = {"available": "A atualizar agora   SELECT voltar", "running": "Não desligue o console",
                     "done": "Não desligue o console"}.get(self.upd["state"], "A verificar de novo   SELECT voltar")
@@ -484,6 +534,8 @@ class MenuApp:
                 vcol = DARK if selected else (OK if value in ("LIGADA", "Sim") else ACCENT if key != "power" else MUTED)
                 if key == "update" and self.upd["state"] == "available" and not selected:
                     vcol = OK
+                if key == "devices" and self.pairing.failures and not selected:
+                    vcol = BAD
                 c.text(x0 + wmenu - 14, y + 7, value, 16, vcol, bg, max_w=170, align="right")
         # right panel
         px0, pw = 402, 222
@@ -534,6 +586,64 @@ class MenuApp:
         if self.pairing.enabled:
             line, col = f"PIN {self.pairing.pin}   ·   " + line, col
         c.text(W // 2, 404, line, 16, col, BG, max_w=W - 32, align="center")
+
+    # -- "Aparelhos": who is connected, who paired, wrong PINs -------------------------------
+    def devices_value(self) -> str:
+        n_fail = len(self.pairing.failures)
+        if n_fail:
+            return f"{n_fail} PIN errado" if n_fail == 1 else f"{n_fail} PINs errados"
+        n = len(self.st.get("viewers") or [])
+        return f"{n} conectado" if n == 1 else f"{n} conectados" if n else "Nenhum"
+
+    def device_lines(self) -> list:
+        """(kind, left text, right text): kind "head" | "row" | "bad" | "muted"."""
+        now = time.time()
+        out = []
+        viewers = self.st.get("viewers") or []
+        out.append(("head", f"Conectados agora ({len(viewers)})", ""))
+        for v in viewers:
+            state = "vendo a tela" if v.get("watching") else "esperando o PIN" if not v.get("pin") else "conectado"
+            out.append(("row", f"{v.get('device') or 'Navegador'} · {v.get('ip', '')}",
+                        f"desde {when(v.get('since'), now)} · {state}"))
+        if not viewers:
+            out.append(("muted", "Ninguém vendo a tela agora", ""))
+        p = self.pairing
+        if p.enabled or p.devices:
+            devs = p.device_list()
+            out.append(("head", f"Entraram com o PIN ({len(devs)})", ""))
+            for d in devs:
+                out.append(("row", f"{d.get('name') or 'Aparelho'} · {d.get('ip', '')}".rstrip(" ·"),
+                            f"última vez {when(d.get('last') or d.get('t'), now)}"))
+            if not devs:
+                out.append(("muted", "Nenhum ainda", ""))
+        fails = p.failures
+        out.append(("head", f"Tentativas com PIN errado ({len(fails)})", ""))
+        for f in fails:
+            right = when(f.get("t"), now) + (f" · pausa de {fmt_pause(f['pause'])}" if f.get("pause") else "")
+            out.append(("bad", f"{f.get('name') or 'Aparelho'} · {f.get('ip', '')}".rstrip(" ·"), right))
+        if not fails:
+            out.append(("muted", "Nenhuma" if p.enabled else "Nenhuma (o PIN está desligado)", ""))
+        return out
+
+    def _draw_devices(self, c: Canvas):
+        c.text(24, 66, "Aparelhos", 20, TEXT, BG)
+        lines = self.device_lines()
+        self.dev_top = max(0, min(self.dev_top, len(lines) - DEV_ROWS))
+        y = 96
+        for kind, left, right in lines[self.dev_top:self.dev_top + DEV_ROWS]:
+            if kind == "head":
+                c.rect(16, y + 26, W - 32, 1, LINE)
+                c.text(16, y + 4, left, 16, ACCENT, BG)
+            else:
+                col = BAD if kind == "bad" else MUTED if kind == "muted" else TEXT
+                c.text(28, y + 4, left, 16, col, BG, max_w=290)
+                if right:
+                    c.text(W - 16, y + 4, right, 16, MUTED, BG, max_w=W - 340, align="right")
+            y += DEV_ROWH
+        if self.dev_top > 0:
+            c.text(W - 16, 66, "▲ mais", 16, MUTED, BG, align="right")
+        if self.dev_top + DEV_ROWS < len(lines):
+            c.text(W - 16, H - 60, "▼ mais", 16, MUTED, BG, align="right")
 
     # -- "PIN de acesso" ------------------------------------------------------------------
     def pin_options(self):
@@ -670,7 +780,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="screenbridge.console_ui")
     ap.add_argument("--window", action="store_true", help="windowed (development)")
     ap.add_argument("--screenshot", help="render one screen to PNG and exit (docs)")
-    ap.add_argument("--screen", default="main", choices=["main", "qr", "diag", "conn", "update", "pin"])
+    ap.add_argument("--screen", default="main", choices=["main", "qr", "diag", "conn", "update", "pin", "devices"])
     ap.add_argument("--select", type=int, default=0)
     ap.add_argument("--demo", action="store_true", help="fake status (docs)")
     ap.add_argument("--start", action="store_true", help="start streaming when the menu opens (plug and play)")
@@ -681,6 +791,9 @@ def main(argv=None) -> int:
     app = MenuApp(Controller(), demo=args.demo)
     if args.demo and args.pin:
         app.pairing.set_enabled(True)
+        app.pairing.add_device("iPad", "192.168.1.23")
+        app.pairing.add_device("Windows", "192.168.1.31")
+        app.pairing.pair("0000" if app.pairing.pin != "0000" else "1111", "Android", "192.168.1.77")
     if args.demo and args.hotspot:
         from ..net.hotspot import IP, wifi_qr
         app.st["connection"] = {"mode": "hotspot", "hotspot": {"ssid": "ScreenBridge-3F2A", "psk": "kq7mzr4d", "ip": IP,
