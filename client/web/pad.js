@@ -247,10 +247,16 @@
         // vertical rhythm: shoulders, d-pad, stick, pills; spread over the picture's height
         const need = shH + 10 + u + (prefs.stick ? 12 + su : 0) + 12 + pillH;
         const y0 = top + Math.max(0, (span - need) / 2);
-        const shY = Math.max(shH / 2 + 4, y0 + shH / 2);
-        const dY = shY + shH / 2 + 10 + u / 2;
-        const sY = dY + u / 2 + 12 + su / 2;
+        let shY = Math.max(shH / 2 + 4, y0 + shH / 2);
+        let dY = shY + shH / 2 + 10 + u / 2;
+        let sY = dY + u / 2 + 12 + su / 2;
         const pY = Math.min(H - pillH / 2 - 6, (prefs.stick ? sY + su / 2 : dY + u / 2) + 12 + pillH / 2);
+        if (prefs.stick) {
+          // Select / Start stay; the stick sits right above the d-pad here, so what is
+          // above the pills moves up together into the free space at the top
+          const lift = Math.max(0, Math.min(16, shY - shH / 2 - top));
+          shY -= lift; dY -= lift; sY -= lift;
+        }
         const lx = S * 0.5, rx = W - S * 0.5;
         // as on the console: L1 L2 · R2 R1 (L1 and R1 on the outside)
         put(B("l1"), lx - shW * 0.55, shY, shW, shH); put(B("l2"), lx + shW * 0.55, shY, shW, shH);
@@ -275,8 +281,11 @@
         const used = shH + 12 + u + (prefs.stick ? 10 + su : 0) + 14 + pillH;
         const extra = Math.max(0, Math.min((Bh - used) / 2, 80));   // centre the rest in the free space
         const dY = shY + shH / 2 + 12 + extra + u / 2;
-        const sY = dY + u / 2 + 10 + su / 2;
+        let sY = dY + u / 2 + 10 + su / 2;
         const pY = Math.min(H - pillH / 2 - 8, (prefs.stick ? sY + su / 2 : dY + u / 2) + 14 + pillH / 2);
+        // Select / Start stay; the sticks go up between the d-pad and A B X Y (round
+        // sticks miss the d-pad's down arm), leaving a clear gap above the pills
+        sY -= Math.min(16, su * 0.2);
         put(B("l1"), W * 0.1, shY, shW, shH); put(B("l2"), W * 0.1 + shW + 8, shY, shW, shH);
         put(B("r2"), W * 0.9 - shW - 8, shY, shW, shH); put(B("r1"), W * 0.9, shY, shW, shH);
         put(dpad, W * 0.23, dY, u, u);
