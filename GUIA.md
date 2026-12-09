@@ -203,6 +203,16 @@ Os controles do console continuam funcionando normalmente. O PC e o iPad são um
 - O botão com a **mão** na barra de cima liga e desliga o toque (no PC, a tecla **T**). Desligado, você só assiste e nada vai para o console.
 - O jogo precisa aceitar toque. No DraStic (DS), use a tela de baixo como sempre.
 
+#### Botões do console pelo PC/iPad
+
+Dá para apertar **todos os botões do console** de longe: direcional, A B X Y, L1 L2 R1 R2, Select, Start, FN e os dois analógicos. Funciona no menu do console e em qualquer jogo, porque o aperto entra no próprio controle do console (os botões físicos continuam funcionando junto).
+
+- **Na tela (celular e iPad):** os botões aparecem fora da imagem, sem cobrir o jogo. Com o aparelho **deitado**, ficam dos lados da tela, como no R36H. **Em pé**, ficam embaixo da imagem, como no R36S. Cada toque dá um retorno visual (e vibra no Android). Arrastar o dedo no direcional troca de direção sem soltar; o analógico volta ao meio quando você solta.
+- O botão com o **controle** na barra de cima mostra e esconde os botões. Em ⚙ › **Botões do console** dá para escolher *Automático* (aparece em telas de toque), *Sempre* ou *Nunca*, e ligar ou desligar os analógicos na tela.
+- **Teclado (PC):** setas = direcional, **X** = A, **Z** = B, **S** = X, **A** = Y, **Q**/**W** = L1/R1, **1**/**2** = L2/R2, **Enter** = Start, **Shift direito** = Select, **Backspace** = FN. Para trocar, em ⚙ › Botões do console clique na tecla da lista e aperte a nova. Os analógicos também podem ganhar teclas.
+- **Controle no PC ou iPad:** um controle de Xbox, PlayStation, 8BitDo etc. ligado ao PC/iPad (Bluetooth, sem fio ou cabo) passa a apertar os botões do console. A tela mostra quando o controle foi reconhecido (às vezes é preciso apertar um botão nele primeiro). Os botões seguem a posição: o de baixo é o B do console, o da direita é o A.
+- Para o console não aceitar botões de longe: ⚙ › Console › Configuração avançada, `buttons = false` na seção `[input]`.
+
 ### Passo 6 — Deixar sempre ligado (opcional)
 
 No menu do console, **Iniciar com o console → Sim** faz o ScreenBridge ligar sozinho sempre que o console ligar. Aí não precisa abrir o Ports antes de jogar.

@@ -105,6 +105,16 @@ Tocar no iPad ou clicar/arrastar no PC vira toque na tela do console (touchscree
 
 Os controles físicos continuam funcionando o tempo todo.
 
+### Botões do console
+
+Desde a 0.2.6 o PC/iPad também aperta os botões do console. O servidor escreve os eventos no próprio controle do console (o mesmo nó evdev que os jogos leem, sem grab), como o stylus. Por isso funciona no menu e em todos os jogos, e os botões físicos continuam valendo.
+
+- Na tela: fora da imagem. Deitado, dos lados (formato R36H); em pé, embaixo (formato R36S). Mostrar: Automático (toque), Sempre, Nunca.
+- Teclado: padrão do RetroArch (setas, X=A, Z=B, S=X, A=Y, Q/W=L1/R1, 1/2=L2/R2, Enter=Start, Shift dir.=Select, Backspace=FN). Cada tecla pode ser trocada; fica salvo no navegador.
+- Controle ligado no PC/iPad (Gamepad API, mapeamento padrão): botões pela posição, analógicos esquerdo e direito.
+- Mensagem: `{"t":"input","kind":"pad","button":"a","action":"down|up"}` e `{"t":"input","kind":"pad","stick":"left|right","x":-1..1,"y":-1..1}`. Botões: `a b x y l1 r1 l2 r2 select start fn l3 r3 up down left right`. Tudo é solto quando o cliente desconecta.
+- `[input] buttons = true` (padrão). Com `false` o modo `pad` não aparece.
+
 ### RetroArch (melonDS / DeSmuME)
 
 Use `input_driver = udev` e, nas opções do núcleo, ponteiro do tipo *touch* ou *mouse*. O toque do PC/iPad chega como touchscreen.
