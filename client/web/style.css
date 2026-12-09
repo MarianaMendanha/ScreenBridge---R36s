@@ -246,6 +246,15 @@ body.idle #bar { display: none; }
   #btn-play span { display: none; }
   #btn-play { width: 38px; height: 38px; padding: 0; }
 }
+/* phones standing up: every button must fit (the mode list shrinks, chips go) */
+@media (max-width: 520px) {
+  #bar { gap: 5px; margin: 8px 8px 0; }
+  .chips, .spacer { display: none; }
+  #status { padding: 0 8px; }
+  #status-text { display: none; }
+  #mode-quick { flex: 1 1 auto; min-width: 0; max-width: none; }
+  #bar .btn.icon, #btn-play { flex: none; width: 36px; height: 36px; }
+}
 
 /* ---------- fullscreen / installed app: only the game ---------- */
 body.immersive #bar { display: none; }
