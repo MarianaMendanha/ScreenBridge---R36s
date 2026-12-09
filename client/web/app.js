@@ -356,7 +356,7 @@
   }
   function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
 
-  function start() { wantPlay = true; audioUnlock(); send({ t: "start" }); updateAudio(); setPlaying(true); overlay(hasFrame ? null : "Aguardando imagem…", hasFrame ? "" : "O console está preparando a captura."); }
+  function start() { wantPlay = true; if (askingPin) return; /* starts once the PIN is typed */ audioUnlock(); send({ t: "start" }); updateAudio(); setPlaying(true); overlay(hasFrame ? null : "Aguardando imagem…", hasFrame ? "" : "O console está preparando a captura."); }
   function stop() { wantPlay = false; updateAudio(); send({ t: "stop" }); setPlaying(false); flushQueue(); overlay("Transmissão pausada", "Toque em Iniciar para continuar."); }
 
   function onJson(m) {

@@ -80,15 +80,6 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
     <div id="overlay-sub" class="muted"></div>
   </div></div>
   <div id="hud" class="hud hidden"></div>
-  <div id="pin" class="pin hidden" role="dialog" aria-modal="true" aria-labelledby="pin-title">
-    <form id="pin-form" class="pin-box glass" autocomplete="off">
-      <div id="pin-title">Digite o PIN do console</div>
-      <p class="muted small">Ele aparece no console: Ports › ScreenBridge. Este aparelho só precisa digitar uma vez.</p>
-      <input id="pin-in" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="one-time-code" aria-label="PIN de 4 números">
-      <button class="btn primary" type="submit">Entrar</button>
-      <p id="pin-err" class="small" role="alert"></p>
-    </form>
-  </div>
   <div id="toast" class="toast glass hidden" role="status"></div>
   <div id="mini" class="mini glass" aria-label="Controles em tela cheia">
     <button id="mini-play" class="btn icon ghost" title="Iniciar/parar"><svg><use href="#i-stop"/></svg></button>
@@ -275,6 +266,15 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
 
 <script src="gl.js"></script>
 <script src="pad.js"></script>
+  <div id="pin" class="pin hidden" role="dialog" aria-modal="true" aria-labelledby="pin-title">
+    <form id="pin-form" class="pin-box glass" autocomplete="off">
+      <div id="pin-title">Digite o PIN do console</div>
+      <p class="muted small">Ele aparece no console: Ports › ScreenBridge. Este aparelho só precisa digitar uma vez.</p>
+      <input id="pin-in" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="one-time-code" aria-label="PIN de 4 números">
+      <button class="btn primary" type="submit">Entrar</button>
+      <p id="pin-err" class="small" role="alert"></p>
+    </form>
+  </div>
 <script src="app.js"></script>
 </body>
 </html>
