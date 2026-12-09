@@ -168,13 +168,13 @@
     $("btn-touch").querySelector("use").setAttribute("href", on ? "#i-touch" : "#i-touch-off");
     $("btn-touch").title = on ? "Toque no console: ligado (clique para só assistir)" : "Toque no console: desligado (só assistindo)";
   }
-  function setTouch(on) { if (!on) { releaseAll(); if (pad) pad.releaseAll(); } prefs.input = on; store.set("input", on); syncTouch(); if (pad) syncPad(); else layout(); }
+  // Touch on the picture only; the console's buttons (pad, keyboard, controller) have their own button.
+  function setTouch(on) { if (!on) releaseAll(); prefs.input = on; store.set("input", on); syncTouch(); }
 
   // ---- the console's buttons from here (pad.js): on-screen pad, keyboard, gamepad ----
   const pad = window.SBPad ? window.SBPad.create({
     stage: $("stage"), store, adjusting,
-    allowed: () => !!(prefs.input && playing && ws && ws.readyState === 1),
-    inputOn: () => !!prefs.input,
+    allowed: () => !!(playing && ws && ws.readyState === 1),
     send: (m) => send({ t: "input", ...m }),
   }) : null;
   function syncPad() {
@@ -762,9 +762,7 @@
   $("in-input").addEventListener("change", () => setTouch($("in-input").checked));
   $("btn-touch").addEventListener("click", () => setTouch(!prefs.input));
   for (const id of ["btn-pad", "mini-pad"]) $(id).addEventListener("click", () => {
-    if (!pad) return;
-    if (!prefs.input) { setTouch(true); if (pad.shown) return; }  // touch was off (pad hidden with it): turn it back on
-    pad.toggle(); syncPad();
+    if (pad) { pad.toggle(); syncPad(); }
   });
   $("in-autofs").checked = prefs.autofs;
   $("in-autofs").addEventListener("change", () => { prefs.autofs = $("in-autofs").checked; store.set("autofs", prefs.autofs); });
@@ -822,7 +820,7 @@
   document.addEventListener("keydown", (e) => {
     if (pad && pad.capturing) { pad.key(e, true); return; }   // choosing a key in the settings
     if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
-    if (pad && playing && prefs.input && pad.key(e, true)) return;  // a key of the console's buttons
+    if (pad && playing && pad.key(e, true)) return;  // a key of the console's buttons
     if (e.key === "f" || e.key === "F" || e.key === "F11") { e.preventDefault(); toggleFullscreen(); }
     else if (e.key === "s" || e.key === "S") $("panel").classList.toggle("hidden");
     else if (e.key === "t" || e.key === "T") setTouch(!prefs.input);

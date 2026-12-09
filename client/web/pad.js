@@ -209,8 +209,7 @@
     root.addEventListener("pointerdown", (e) => { if (e.target === root) e.preventDefault(); });
 
     // ---- where it goes ----------------------------------------------------------------
-    // Touch off (toolbar) hides the pad too: buttons that press nothing only cover the game.
-    function shown() { return supported && (!o.inputOn || o.inputOn()) && (prefs.show === "on" || (prefs.show === "auto" && coarse)); }
+    function shown() { return supported && (prefs.show === "on" || (prefs.show === "auto" && coarse)); }
     // Space the picture gives up for the pad (px of the stage), {left, right, bottom}.
     function insets(st) {
       if (!shown() || o.adjusting()) return { left: 0, right: 0, bottom: 0 };
