@@ -264,7 +264,7 @@
     ws = sock;
     sock.onopen = () => {
       backoff = 500;
-      lastDrawn = -1; lastQueued = -1; flushQueue(); // a restarted server numbers frames from 0 again
+      lastDrawn = -1; lastQueued = -1; compSeq = -1; flushQueue(); // a restarted server numbers frames from 0 again
       send({ t: "hello", client: launcher ? "desktop" : "web" });
       setStatus("ok", "Conectado");
       if (launcher) store.set("lastHost", host);
@@ -330,19 +330,70 @@
     : (blob) => new Promise((res, rej) => { const img = new Image(); const u = URL.createObjectURL(blob);
         img.onload = () => { URL.revokeObjectURL(u); res(img); }; img.onerror = rej; img.src = u; });
 
+  // Frames are a whole JPEG (kind 1) or "patches" (kind 2): only the strips of
+  // the screen that changed, to draw over the picture we already have (`comp`).
+  // Decoding runs in parallel; frames are applied strictly in arrival order.
+  const BASE_ALL = 0xFFFFFFFF;
+  let comp = null, compCtx = null, compSeq = -1, chain = Promise.resolve();
+  function compSize(w, h) {
+    if (!comp) {
+      comp = typeof OffscreenCanvas === "function" ? new OffscreenCanvas(w, h) : document.createElement("canvas");
+      compCtx = comp.getContext("2d", { alpha: false });
+    }
+    if (comp.width !== w || comp.height !== h) { comp.width = w; comp.height = h; }
+  }
   function onFrame(buf) {
     const dv = new DataView(buf);
     if (dv.getUint8(0) !== 0x53) return;
+    const kind = dv.getUint8(1);
     const seq = dv.getUint32(4, true), tc = dv.getFloat64(8, true);
     const w = dv.getUint16(24, true), h = dv.getUint16(26, true);
     const t0 = performance.now();
-    decode(new Blob([new Uint8Array(buf, 28)], { type: "image/jpeg" })).then((img) => {
-      send({ t: "ack", seq, tc, decode_ms: +(performance.now() - t0).toFixed(2) });
-      if (seq <= lastQueued) { if (img.close) img.close(); return; }
-      lastQueued = seq;
-      if (prefs.smooth) pace(img, w, h, seq, tc);
-      else present(img, w, h, seq);
-    }).catch(() => send({ t: "ack", seq, tc }));
+    let job;
+    if (kind === 2) {
+      const base = dv.getUint32(28, true), n = dv.getUint16(32, true);
+      let off = 34 + n * 8;
+      const parts = [];
+      for (let i = 0; i < n; i++) {
+        const e = 34 + i * 8, y = dv.getUint16(e, true), len = dv.getUint32(e + 4, true);
+        parts.push(decode(new Blob([new Uint8Array(buf, off, len)], { type: "image/jpeg" })).then((img) => ({ y, img })));
+        off += len;
+      }
+      job = Promise.all(parts).then((p) => ({ base, parts: p }));
+    } else {
+      job = decode(new Blob([new Uint8Array(buf, 28)], { type: "image/jpeg" })).then((img) => ({ img }));
+    }
+    const done = job.then((f) => apply(f, seq, tc, w, h, performance.now() - t0));
+    chain = chain.then(() => done).catch(() => send({ t: "ack", seq, tc, ok: false }));
+  }
+  function apply(f, seq, tc, w, h, decodeMs) {
+    const ack = (ok) => send({ t: "ack", seq, tc, decode_ms: +decodeMs.toFixed(2), ok });
+    if (seq <= compSeq) { release(f); ack(true); return; } // older than what we show (WebRTC may reorder)
+    let img;
+    if (f.img) {
+      img = f.img;
+      compSize(w, h); compCtx.drawImage(img, 0, 0); // base for the next patches
+    } else {
+      if (f.base !== BASE_ALL && (compSeq < f.base || !comp || comp.width !== w || comp.height !== h)) {
+        release(f); ack(false); send({ t: "refresh" }); return; // missed a frame: ask for the whole picture
+      }
+      compSize(w, h);
+      for (const p of f.parts) { compCtx.drawImage(p.img, 0, p.y); if (p.img.close) p.img.close(); }
+      img = comp; // snapshot below when frames wait in the smooth-motion queue
+    }
+    compSeq = seq;
+    ack(true);
+    if (seq <= lastQueued) { if (img !== comp && img.close) img.close(); return; }
+    lastQueued = seq;
+    if (img === comp && prefs.smooth && typeof createImageBitmap === "function") {
+      return createImageBitmap(comp).then((snap) => pace(snap, w, h, seq, tc));
+    }
+    if (prefs.smooth) pace(img, w, h, seq, tc);
+    else present(img, w, h, seq);
+  }
+  function release(f) {
+    if (f.img && f.img.close) f.img.close();
+    if (f.parts) for (const p of f.parts) if (p.img.close) p.img.close();
   }
   let lastQueued = -1;
   function present(img, w, h, seq) {
@@ -489,6 +540,7 @@
       ["Codificação JPEG", f(stats.encode_ms, 2, " ms")],
       ["Decodificação aqui", f(stats.client_decode_ms, 2, " ms")],
       ["Tamanho do quadro", f(stats.frame_kb, 1, " KB")],
+      ["Parte da tela reenviada", f(stats.area_pct, 0, "%")],
       ["Banda", f(stats.kbps / 1000, 2, " Mbit/s")],
       ["CPU do ScreenBridge", f(stats.server_cpu, 0, "% de 1 núcleo")],
       ["CPU total do console", f(stats.system_cpu, 0, "%")],
@@ -512,16 +564,18 @@
     if (!s) return;
     $("in-quality").value = s.quality; $("out-quality").textContent = s.quality;
     $("in-subsampling").value = s.subsampling === "444" ? "444" : "420";
+    if (typeof s.delta === "boolean") $("in-delta").checked = s.delta;
     $("in-fps").value = String(s.fps);
     $("in-scale").value = String(s.scale);
     $("in-inflight").value = String(Math.min(3, s.max_inflight));
   }
   function pushSettings() {
     send({ t: "settings", quality: +$("in-quality").value, fps: +$("in-fps").value,
-      scale: +$("in-scale").value, max_inflight: +$("in-inflight").value, subsampling: $("in-subsampling").value });
+      scale: +$("in-scale").value, max_inflight: +$("in-inflight").value, subsampling: $("in-subsampling").value,
+      delta: $("in-delta").checked });
   }
   $("in-quality").addEventListener("input", () => { $("out-quality").textContent = $("in-quality").value; });
-  for (const id of ["in-quality", "in-fps", "in-scale", "in-inflight", "in-subsampling"]) $(id).addEventListener("change", pushSettings);
+  for (const id of ["in-quality", "in-fps", "in-scale", "in-inflight", "in-subsampling", "in-delta"]) $(id).addEventListener("change", pushSettings);
   const LOOK_HINTS = {
     sharp: "Nítida amplia a imagem do console sem borrar e realça um pouco as cores.",
     smooth: "Suave amplia com borda macia (pode borrar um pouco).",
