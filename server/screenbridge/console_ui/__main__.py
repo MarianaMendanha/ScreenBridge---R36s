@@ -78,6 +78,7 @@ class MenuApp:
         self.st = self._demo_status() if demo else ctl.status()
         use_theme(self.st.get("ui"))
         self.busy = False
+        self.refreshing = False
         self.diag_lines: list[str] = []
         self.dirty = True
         self.learn = None  # LearnSession while the "Detectar stylus" screen is open
@@ -187,9 +188,15 @@ class MenuApp:
         self.dirty = True
 
     def refresh(self):
-        if not self.demo:
-            self.st = self.ctl.status()
-            use_theme(self.st.get("ui"))
+        if self.refreshing:  # the server can take ~2 s to answer while streaming: never pile up
+            return
+        self.refreshing = True
+        try:
+            if not self.demo:
+                self.st = self.ctl.status()
+                use_theme(self.st.get("ui"))
+        finally:
+            self.refreshing = False
         self.dirty = True
 
     def run_bg(self, fn, done_msg=None):
