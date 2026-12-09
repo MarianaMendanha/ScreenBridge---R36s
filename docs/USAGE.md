@@ -12,6 +12,8 @@
 | Qualidade | perfil: Equilibrado, Fluido (60 fps), Latência mínima, Economia, Qualidade máx. (←/→) |
 | Conexão | Wi‑Fi (padrão), Rede do console, Cabo de rede, Cabo USB (experimental), com selo EM USO/ESCOLHIDO/PRONTO/POSSÍVEL/INDISPONÍVEL e o motivo. **A** ativa. Veja [Conexão por cabo](#conexão-por-cabo) |
 | Iniciar com o console | autostart (systemd) |
+| PIN de acesso | mostra o PIN (4 números) quando está ligado. **A** abre: ligar/desligar e **Trocar o PIN** (esquece os aparelhos e fecha quem estiver vendo). Veja [PIN](#pin-para-ver-o-console) |
+| Aparelhos | quem está conectado agora (aparelho, IP, desde quando, vendo a tela ou esperando o PIN), quem já entrou com o PIN (última vez) e as tentativas com PIN errado (quando, IP, pausa). Em vermelho no menu quando houve PIN errado; **A** apaga as tentativas |
 | Tema | 10 temas: Grafite, Rubi, Ametista, Safira, Esmeralda × Escuro/Claro (←/→). A capa do ScreenBridge no Ports segue o tema |
 | Atualização | mostra se há versão nova no GitHub; **A** baixa (SHA-256 conferido), instala mantendo a configuração e reabre o menu. Também `python3 -m screenbridge.ctl update [check]` |
 | QR code e endereço | QR em tela cheia para o iPad |
@@ -143,6 +145,17 @@ Use `input_driver = udev` e, nas opções do núcleo, ponteiro do tipo *touch* o
 
 Servidor em primeiro plano: `python3 -m screenbridge --port 8090 --capture drm --fps 30 --quality 80 --scale 0.5 --input uinput -v`.
 
+## PIN para ver o console
+
+Desligado de início. Ligue no menu do console (**PIN de acesso**) ou no PC/iPad (⚙ › No console › **Pedir PIN para ver o console**).
+
+- Ligado, um PC/iPad novo só vê a pergunta do PIN: nada de imagem, botões, som ou configurações. Com o PIN certo, o aparelho guarda uma chave e não é perguntado de novo (a chave é por console e por navegador).
+- O PIN só aparece no console: no menu, no painel do QR code e na tela do QR. Quem liga o PIN pelo PC/iPad continua entrando.
+- Errar 5 vezes pausa as tentativas por 30 s; cada erro seguinte dobra a pausa, até 15 min.
+- **Trocar o PIN** faz todos os aparelhos digitarem de novo, e quem estiver vendo para na hora.
+- O próprio console (menu, `ctl`) nunca é perguntado. A atualização mantém o PIN e os aparelhos (`config/pairing.json`, só o dono lê; as chaves ficam guardadas como hash).
+- Num PC/iPad que já entrou, apagar os dados do site no navegador faz pedir o PIN de novo.
+
 ## API HTTP (para quem quer integrar)
 
 | Método e caminho | Corpo / resposta |
@@ -156,9 +169,11 @@ Servidor em primeiro plano: `python3 -m screenbridge --port 8090 --capture drm -
 | `POST /api/connection` | `{"mode": "wifi"\|"ethernet"\|"usb"}`. Resposta: o mesmo estado, mais `message` (resultado) e `status_message`. Status 400 com o motivo se não der |
 | `POST /api/autostart` | `{"enabled": true}` |
 | `POST /api/restart` | reinicia o servidor |
+| `GET /api/pairing` | `enabled`, `devices` (quantos aparelhos entraram com o PIN). O PIN não sai pela rede |
+| `POST /api/pairing` | `{"enabled": true\|false}` · `{"change_pin": true}`. Ligado, a resposta traz `key` para o aparelho que pediu continuar entrando |
 | `GET /ws` | WebSocket: quadros JPEG (cabeçalho de 28 bytes) + mensagens JSON |
 
-Com `token` definido, envie `X-ScreenBridge-Token` ou `?token=`.
+Com `token` definido, envie `X-ScreenBridge-Token` ou `?token=`. Com o PIN ligado, envie a chave do aparelho em `X-ScreenBridge-Key` ou `?key=` (no WebSocket, `/ws?key=`). Sem ela, `/api/info` responde só `{"t": "pin", ...}` e o resto responde 403. No WebSocket, `{"t": "pair", "pin": "1234", "device": "iPad"}` responde `{"t": "paired", "key": ...}` e depois o `hello`, ou `{"t": "pin", "error": "wrong", "left": n}` / `{"error": "wait", "wait": s}`.
 
 ## App do PC — opções
 

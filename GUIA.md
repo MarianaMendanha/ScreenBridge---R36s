@@ -221,6 +221,15 @@ Em **⚙ Configurações › Som do jogo** escolha onde o som toca:
 
 O som chega uns 60–100 ms depois da imagem; a imagem não espera por ele, então não fica mais atrasada. No iPad, toque uma vez na tela se o som não começar (o Safari só libera o som depois de um toque).
 
+### Passo 5c — PIN para ver o console (opcional)
+
+Sem PIN, qualquer um na mesma rede Wi‑Fi que abrir o endereço do console vê a tela e aperta os botões. Para evitar isso, ligue o PIN no console: **Ports › ScreenBridge › PIN de acesso › Ligar o PIN**. Você também pode ligar no PC/iPad: ⚙ › No console › **Pedir PIN para ver o console**.
+
+- O PIN tem 4 números e aparece no console: no menu, ao lado do QR code e na tela do QR code.
+- Cada PC/iPad digita o PIN uma vez; depois entra direto.
+- **Trocar o PIN** faz todo mundo digitar de novo. Use se alguém que não devia descobriu o número.
+- Em **Aparelhos** você vê quem está conectado agora e desde quando, quem já entrou com o PIN e as tentativas com PIN errado (quando e de qual endereço). Quando alguém erra o PIN, o item fica vermelho no menu.
+
 ### Passo 6 — Deixar sempre ligado (opcional)
 
 No menu do console, **Iniciar com o console → Sim** faz o ScreenBridge ligar sozinho sempre que o console ligar. Aí não precisa abrir o Ports antes de jogar.
