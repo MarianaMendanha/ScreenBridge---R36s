@@ -174,6 +174,43 @@ class TestControllerOffline(TempProject):
                          ("economia", "r3", "Analógico direito + R3"))
 
 
+class TestBusyServer(TempProject):
+    """A server busy streaming answers slowly: it must still count as running."""
+
+    def setUp(self):
+        super().setUp()
+        import socket
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(8)  # accepts connections (kernel backlog) but never answers
+        self.addCleanup(self.sock.close)
+        store.apply_changes({"server": {"port": str(self.sock.getsockname()[1])}})
+
+    def test_status_running_when_info_times_out(self):
+        c = ctl_mod.Controller()
+        t0 = time.monotonic()
+        st = c.status()
+        self.assertTrue(st["running"])
+        self.assertTrue(st["busy"])
+        self.assertLess(time.monotonic() - t0, 5)
+
+    def test_start_does_not_launch_a_second_server(self):
+        c = ctl_mod.Controller()
+        with mock.patch.object(platforms.subprocess, "Popen") as popen, \
+                mock.patch.object(platforms.subprocess, "run") as run:
+            ok, msg = c.start()
+        self.assertTrue(ok, msg)
+        popen.assert_not_called()
+        self.assertFalse([a for a in run.call_args_list if "systemd-run" in a.args[0]])
+
+    def test_off_when_nothing_listens(self):
+        self.sock.close()
+        with mock.patch.object(platforms.Platform, "unit_active", return_value=False), \
+                mock.patch.object(platforms.Platform, "pid_alive", return_value=False):
+            st = ctl_mod.Controller().status()
+        self.assertFalse(st["running"])
+
+
 def fake_pad(name="R36S Gamepad", keys=(0x130, 0x131, 0x13b, 0x139, 0x13e), extra_abs=None):
     ui = learn.ui
     absd = {c: (0, -1800, 1800, 16, 128, 0) for c in (ui.ABS_X, ui.ABS_Y, ui.ABS_RX, ui.ABS_RY)}

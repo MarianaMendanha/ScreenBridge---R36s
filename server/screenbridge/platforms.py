@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import urllib.request
@@ -91,7 +92,10 @@ class Platform:
             return False, f"falhou: {e}"
 
     # -- server control ------------------------------------------------------------
-    def server_info(self, port: int | None = None, timeout: float = 0.4) -> dict | None:
+    def server_info(self, port: int | None = None, timeout: float = 2.0) -> dict | None:
+        # While streaming during a game the console is busy and the answer can
+        # take well over half a second; a short timeout made a running server
+        # look "off" (and "Ligar" then failed because it was already running).
         port = port or config_mod.load().getint("server", "port")
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/info", timeout=timeout) as r:
@@ -99,8 +103,40 @@ class Platform:
         except Exception:  # noqa: BLE001 - not running
             return None
 
+    @staticmethod
+    def port_open(port: int, timeout: float = 0.3) -> bool:
+        """Something accepts connections on the port (the kernel answers even when the server is busy)."""
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=timeout):
+                return True
+        except OSError:
+            return False
+
+    def unit_active(self) -> bool:
+        if not self.has_systemd():
+            return False
+        for unit in (SERVICE, LIVE_UNIT):
+            r = subprocess.run(["systemctl", "is-active", unit], capture_output=True, text=True)
+            if r.stdout.strip() in ("active", "activating", "reloading"):
+                return True
+        return False
+
+    def pid_alive(self) -> bool:
+        pid = _read("/tmp/screenbridge.pid").strip()
+        if not pid.isdigit():
+            return False
+        try:
+            os.kill(int(pid), 0)
+            return "screenbridge" in _read(f"/proc/{pid}/cmdline")
+        except OSError:
+            return False
+
+    def is_running(self, port: int | None = None) -> bool:
+        port = port or config_mod.load().getint("server", "port")
+        return self.port_open(port) or self.unit_active() or self.pid_alive()
+
     def start_server(self) -> tuple[bool, str]:
-        if self.server_info():
+        if self.is_running():
             return True, "já está ligado"
         server_dir = str(config_mod.PROJECT_ROOT / "server")
         py = shutil.which("python3") or sys.executable

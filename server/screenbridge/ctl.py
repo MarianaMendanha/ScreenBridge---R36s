@@ -37,18 +37,21 @@ class Controller:
         return config_mod.load().getint("server", "port")
 
     def status(self) -> dict:
-        info = self.platform.server_info(self.port)
+        port = self.port
+        info = self.platform.server_info(port)
+        # Busy (streaming during a game) is not off: the port still accepts.
+        running = info is not None or self.platform.is_running(port)
         cfg = config_mod.load()
         conn = (info or {}).get("connection") or {"mode": cfg.get("network", "mode")}
         ips = local_ipv4_addresses(conn["mode"]) + list(conn.get("extra_ips") or [])
         token = cfg.get("server", "token")
         q = f"?token={token}" if token else ""
         return {
-            "version": __version__, "running": info is not None,
+            "version": __version__, "running": running, "busy": running and info is None,
             "clients": (info or {}).get("clients", 0),
             "capture": ((info or {}).get("capture") or {}).get("backend"),
             "capture_error": (info or {}).get("capture_error"),
-            "urls": [f"http://{ip}:{self.port}/{q}" for ip in ips],
+            "urls": [f"http://{ip}:{port}/{q}" for ip in ips],
             "hostname": socket.gethostname(),
             "profile": settings_store.current_profile(cfg),
             "ui": settings_store.current_ui(cfg),
@@ -59,11 +62,15 @@ class Controller:
 
     def start(self):
         ok, msg = self.platform.start_server()
-        for _ in range(30):  # wait until it answers
-            if self.platform.server_info(self.port):
+        if not ok and self.platform.is_running(self.port):
+            return True, "A transmissão já está ligada"  # e.g. started by the autostart service
+        if not ok:
+            return ok, msg
+        for _ in range(40):  # Python takes a few seconds to start on the console
+            if self.platform.port_open(self.port):
                 return True, "Transmissão ligada"
-            time.sleep(0.1)
-        return ok, msg if not ok else "Iniciando…"
+            time.sleep(0.2)
+        return True, "Iniciando…"
 
     def stop(self):
         return self.platform.stop_server()
