@@ -785,8 +785,10 @@
       const detail = document.createElement("div"); detail.className = "muted small"; detail.textContent = o.detail;
       row.append(top, detail);
       if (!["active", "chosen", "unavailable"].includes(o.state)) {
-        if (o.id === "usb") {
-          const n = document.createElement("div"); n.className = "small"; n.textContent = "Ative no console: menu do ScreenBridge → Conexão → Cabo USB.";
+        if (o.id === "usb" || o.id === "hotspot") {
+          const n = document.createElement("div"); n.className = "small";
+          n.textContent = o.id === "usb" ? "Ative no console: menu do ScreenBridge → Conexão → Cabo USB."
+            : "Ative no console: menu do ScreenBridge → Conexão → Rede do console. Ele mostra um QR code para o iPad/celular entrar na rede.";
           row.append(n);
         } else {
           const b = document.createElement("button"); b.className = "btn"; b.textContent = "Usar " + o.label;
