@@ -527,18 +527,13 @@ class TestMenu(unittest.TestCase):
         self.wait()
         self.assertEqual(self.ctl.calls[-1], "stop")
 
-    def test_cycle_preset_and_stylus(self):
+    def test_cycle_preset(self):
         self.select("preset")
         self.app.act("right")
         self.wait()
         self.assertEqual(self.ctl.calls[-1], ("apply", menu.PRESET_ORDER[1], None))
-        self.select("stylus")
-        self.app.act("right")
-        self.wait()
-        self.assertEqual(self.ctl.calls[-1], ("apply", None, menu.STYLUS_ORDER[1]))
-        self.app.act("left")
-        self.wait()
-        self.assertEqual(self.ctl.calls[-1], ("apply", None, "off"))
+        keys = [k for k, *_ in self.app.items()]
+        self.assertNotIn("stylus", keys, "the PC/iPad only sends touch: no stylus items on the console")
 
     def test_autostart_and_screens(self):
         self.select("auto")
@@ -591,41 +586,6 @@ class TestMenu(unittest.TestCase):
         self.assertEqual(self.app.conn["options"], [])
         self.assertIn("Ligue a transmissão", self.app.conn["message"])
         self.app.draw(menu.Canvas(menu.W, menu.H))
-
-    def test_detect_stylus_screen(self):
-        class FakeSession:
-            def __init__(self):
-                self.st = {"state": "stick", "message": "", "result": None, "remaining": 30}
-                self.cancelled = False
-
-            def status(self):
-                return dict(self.st)
-
-            def cancel(self):
-                self.cancelled = True
-
-        sess = FakeSession()
-        with mock.patch("screenbridge.input.learn.LearnSession") as LS:
-            LS.return_value.start.return_value = sess
-            self.select("detect")
-            self.app.act("ok")
-        self.assertEqual(self.app.screen, "learn")
-        self.app.act("ok")  # pad buttons don't leave the screen while learning
-        self.assertEqual(self.app.screen, "learn")
-        sess.st.update(state="button")
-        self.app.poll_learn()
-        self.app.act("back")  # nor does SELECT once the stick is done
-        self.assertEqual(self.app.screen, "learn")
-        sess.st.update(state="done", result={"stick_axes": "ABS_RX,ABS_RY", "stylus_button": "BTN_TR2",
-                                             "label": "Analógico direito + R2"})
-        self.app.poll_learn()
-        self.wait()
-        self.assertEqual(self.ctl.calls[-1], ("apply", {"input": {"gamepad_merge": "true", "stick_axes": "ABS_RX,ABS_RY",
-                                                                  "stylus_button": "BTN_TR2"}}))
-        canvas = Canvas(menu.W, menu.H)
-        self.app.draw(canvas)  # result screen renders
-        self.app.act("ok")
-        self.assertEqual(self.app.screen, "main")
 
     def wait_theme(self):
         for _ in range(100):

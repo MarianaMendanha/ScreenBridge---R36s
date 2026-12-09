@@ -123,10 +123,8 @@ def prefs_js(**kv) -> str:
 
 CONSOLE_SHOTS = [  # (file, screen, selected row, theme)
     ("console-menu", "main", 0, "ametista:dark"),
-    ("console-menu-stylus", "main", 2, "ametista:dark"),
     ("console-menu-tema", "main", 6, "safira:light"),
     ("console-update", "update", 0, "ametista:dark"),
-    ("console-stylus-detectar", "learn", 0, "ametista:dark"),
     ("console-conexao", "conn", 0, "ametista:dark"),
     ("console-qr", "qr", 0, "ametista:dark"),
     ("console-diag", "diag", 0, "ametista:dark"),
