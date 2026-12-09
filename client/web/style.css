@@ -324,3 +324,14 @@ body.adjusting .mini, body.adjusting .hud, body.adjusting .overlay { display: no
 .badge.active { color: var(--ok); background: color-mix(in srgb, var(--ok) 18%, transparent); }
 .badge.ready, .badge.chosen { color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .badge.unavailable { color: var(--bad); background: color-mix(in srgb, var(--bad) 15%, transparent); }
+
+/* phone held sideways: little height, so the adjust sheet is compact and the hint goes */
+@media (max-height: 500px) {
+  body.adjusting:not(.idle) .adjust-hint { display: none; }
+  .adjust { padding: 10px 12px; bottom: calc(8px + env(safe-area-inset-bottom)); width: min(640px, calc(100% - 20px)); }
+  .adjust .segmented { margin: 6px 0; }
+  .adjust .segmented button { padding: 5px 0; }
+  .adjust-row.end { margin-top: 4px; }
+  .adjust #seg-fit { display: inline-grid; width: calc(58% - 4px); vertical-align: middle; }
+  .adjust #seg-region { display: inline-grid; width: 42%; vertical-align: middle; }
+}

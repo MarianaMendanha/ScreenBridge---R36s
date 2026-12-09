@@ -433,11 +433,19 @@
     pctx.imageSmoothingEnabled = false;
     pctx.drawImage(img, sx, sy, sw, sh, 0, 0, 160, 120);
     const px = pctx.getImageData(0, 0, 160, 120).data;
+    // background = the colour of the four corners (black or the emulator's border);
+    // corners that differ mean the screen fills the area: nothing to trim
+    const at = (x, y) => (y * 160 + x) * 4;
+    const near = (i, j) => Math.abs(px[i] - px[j]) + Math.abs(px[i + 1] - px[j + 1]) + Math.abs(px[i + 2] - px[j + 2]) <= 36;
+    const bg = at(0, 0);
+    if (![at(159, 0), at(0, 119), at(159, 119)].every((c) => near(c, bg))) return;
+    // a column/row is part of the screen when a fair share of it differs from the
+    // background: small marks outside the screen (FPS counter, icons) don't count
+    const cols = new Uint16Array(160), rows = new Uint16Array(120);
+    for (let y = 0; y < 120; y++) for (let x = 0; x < 160; x++) if (!near(at(x, y), bg)) { cols[x]++; rows[y]++; }
     let x0 = 160, y0 = 120, x1 = -1, y1 = -1;
-    for (let y = 0; y < 120; y++) for (let x = 0; x < 160; x++) {
-      const i = (y * 160 + x) * 4;
-      if (px[i] + px[i + 1] + px[i + 2] > 60) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-    }
+    for (let x = 0; x < 160; x++) if (cols[x] >= 12) { if (x < x0) x0 = x; x1 = x; }
+    for (let y = 0; y < 120; y++) if (rows[y] >= 16) { if (y < y0) y0 = y; y1 = y; }
     if (x1 < 0 || (x1 - x0 + 1) * (y1 - y0 + 1) < 160 * 120 * 0.15) return; // too dark to tell
     const b = [x0 / 160, y0 / 120, (x1 + 1) / 160, (y1 + 1) / 120];
     const nt = trim ? [Math.min(trim[0], b[0]), Math.min(trim[1], b[1]), Math.max(trim[2], b[2]), Math.max(trim[3], b[3])] : b;
