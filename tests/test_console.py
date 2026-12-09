@@ -287,6 +287,26 @@ class TestCover(unittest.TestCase):
         self.assertIn("mantido", out[0])
         self.assertEqual(self.gl.read_text(), own)
 
+    def test_prebuilt_covers_are_used(self):
+        from screenbridge.console_ui import theme as themes
+        self.assertEqual(len(list(self.cover.PREBUILT.glob("*.png"))), len(themes.ORDER))
+        with mock.patch.object(self.cover, "render", side_effect=AssertionError("must not draw")):
+            self.cover.update({"theme": "esmeralda", "appearance": "light"}, [self.dir])
+        png = (self.dir / "images" / "ScreenBridge-image.png").read_bytes()
+        self.assertEqual(png, (self.cover.PREBUILT / "esmeralda-light.png").read_bytes())
+
+    def test_async_updates_collapse(self):
+        seen = []
+        with mock.patch.object(self.cover, "update", side_effect=lambda ui: (seen.append(ui), time.sleep(0.05))):
+            for t in ("rubi", "safira", "esmeralda"):
+                self.cover.update_async({"theme": t})
+            for _ in range(50):
+                if not self.cover._latest:
+                    break
+                time.sleep(0.02)
+        self.assertEqual(seen[-1], {"theme": "esmeralda"})
+        self.assertLessEqual(len(seen), 2)
+
     def test_broken_gamelist_is_left_alone(self):
         self.gl.write_text("<gameList><game>")
         out = self.cover.update({"theme": "rubi"}, [self.dir])
@@ -553,17 +573,28 @@ class TestMenu(unittest.TestCase):
         self.app.act("ok")
         self.assertEqual(self.app.screen, "main")
 
+    def wait_theme(self):
+        for _ in range(100):
+            if not self.app.theme_saver:
+                return
+            time.sleep(0.02)
+
     def test_theme_cycle(self):
         self.select("theme")
-        self.app.act("right")
-        self.wait()
-        self.assertEqual(self.ctl.calls[-1], ("apply", {"ui": {"theme": "safira", "appearance": "dark"}}))
-        self.assertEqual(menu.ACCENT, themes.palette("dark", "safira")["ACCENT"], "palette switched at once")
-        for _ in range(9):
+        with mock.patch.object(menu.cover, "update_async") as cov:
             self.app.act("right")
-            self.wait()
+            self.assertEqual(menu.ACCENT, themes.palette("dark", "safira")["ACCENT"], "palette switched at once")
+            self.wait_theme()
+            self.assertEqual(self.ctl.calls[-1], ("apply", {"ui": {"theme": "safira", "appearance": "dark"}}))
+            n = len(self.ctl.calls)
+            for _ in range(9):  # fast presses: no waiting, one save at the end
+                self.app.act("right")
+            self.assertFalse(self.app.busy, "menu never blocks while cycling themes")
+            self.wait_theme()
         self.assertEqual(self.app.st["ui"], {"theme": "ametista", "appearance": "dark"}, "10 steps = full cycle")
         self.assertIn("Ametista", self.app.theme_label())
+        self.assertEqual(self.ctl.calls[n:], [("apply", {"ui": {"theme": "ametista", "appearance": "dark"}})])
+        self.assertEqual(cov.call_count, 10)
 
     def test_navigation_wraps(self):
         n = len(self.app.items())

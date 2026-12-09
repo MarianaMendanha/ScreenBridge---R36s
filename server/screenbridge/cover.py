@@ -19,6 +19,7 @@ import os
 import re
 import struct
 import sys
+import threading
 import zlib
 from pathlib import Path
 from xml.etree import ElementTree
@@ -28,6 +29,9 @@ IMAGE = "ScreenBridge-image.png"
 REL_IMAGE = "./images/" + IMAGE
 MARK = "ScreenBridge"  # <developer> of entries we created (removed on uninstall)
 W, H = 400, 300
+# Ready-made covers for the 10 themes ship in the package (python3 -m screenbridge.cover build):
+# changing the theme only copies a small file instead of drawing the logo on the console's CPU.
+PREBUILT = Path(__file__).resolve().parent / "covers"
 
 
 def render(ui: dict):
@@ -77,7 +81,8 @@ def write_image(folder: Path, ui: dict) -> bool:
         pass
     path.parent.mkdir(exist_ok=True)
     tmp = path.with_suffix(".tmp")
-    tmp.write_bytes(png_bytes(render(ui), key))
+    ready = PREBUILT / f"{ui.get('theme', 'ametista')}-{ui.get('appearance', 'dark')}.png"
+    tmp.write_bytes(ready.read_bytes() if ready.is_file() else png_bytes(render(ui), key))
     os.replace(tmp, path)
     return True
 
@@ -202,14 +207,45 @@ def remove(dirs=None) -> list[str]:
     return done
 
 
+_latest: list = []  # newest theme waiting for the background worker
+_lock = threading.Lock()
+
+
 def update_async(ui: dict | None = None) -> None:
-    import threading
-    threading.Thread(target=update, args=(ui,), daemon=True).start()
+    """Refresh in the background; quick theme changes collapse into one update (newest wins)."""
+    with _lock:
+        busy = bool(_latest)
+        _latest[:] = [ui]
+    if not busy:
+        threading.Thread(target=_worker, daemon=True).start()
+
+
+def _worker() -> None:
+    while True:
+        with _lock:
+            ui = _latest[0]
+        update(ui)
+        with _lock:
+            if _latest[0] is ui:
+                _latest.clear()
+                return
+
+
+def build(out: Path = PREBUILT) -> list[str]:
+    """Write the 10 ready-made covers (development; they ship in the package)."""
+    from .console_ui import theme as themes
+    out.mkdir(exist_ok=True)
+    done = []
+    for appearance, theme in themes.ORDER:
+        ui = {"theme": theme, "appearance": appearance}
+        (out / f"{theme}-{appearance}.png").write_bytes(png_bytes(render(ui), _theme_key(ui)))
+        done.append(f"{theme}-{appearance}.png")
+    return done
 
 
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    out = remove() if argv[:1] == ["remove"] else update()
+    out = remove() if argv[:1] == ["remove"] else build() if argv[:1] == ["build"] else update()
     print("\n".join(out) or "Nenhuma pasta Ports com o ScreenBridge.sh encontrada.")
     return 0
 

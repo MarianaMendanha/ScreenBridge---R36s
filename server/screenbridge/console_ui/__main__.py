@@ -79,6 +79,8 @@ class MenuApp:
         use_theme(self.st.get("ui"))
         self.busy = False
         self.refreshing = False
+        self.theme_saver = False
+        self.theme_pending = None
         self.diag_lines: list[str] = []
         self.dirty = True
         self.learn = None  # LearnSession while the "Detectar stylus" screen is open
@@ -199,6 +201,35 @@ class MenuApp:
             self.refreshing = False
         self.dirty = True
 
+    def save_theme(self, ui: dict):
+        """Save the theme without blocking the menu: quick presses collapse into one
+        save, made 0.4 s after the last change (the screen already shows the new theme)."""
+        self.theme_pending = (ui, time.monotonic())
+        self.notify("Tema: " + self.theme_label(), OK)
+        if self.theme_saver:
+            return
+        self.theme_saver = True
+
+        def work():
+            ui_now = None
+            try:
+                while True:
+                    ui_now, t = self.theme_pending
+                    wait = 0.4 - (time.monotonic() - t)
+                    if wait > 0:
+                        time.sleep(wait)
+                        continue
+                    self.ctl.apply(changes={"ui": ui_now})
+                    if self.theme_pending[0] is ui_now:
+                        break
+            except Exception as e:  # noqa: BLE001
+                self.notify(f"Erro ao salvar o tema: {e}", BAD)
+            finally:
+                self.theme_saver = False
+                if self.theme_pending[0] is not ui_now:  # changed again right at the end
+                    self.save_theme(self.theme_pending[0])
+        threading.Thread(target=work, daemon=True).start()
+
     def run_bg(self, fn, done_msg=None):
         """Run slow actions off the UI loop so the screen keeps responding."""
         if self.busy:
@@ -280,11 +311,9 @@ class MenuApp:
                 self.st["ui"] = {"theme": name, "appearance": appearance}
                 use_theme(self.st["ui"])
                 if not self.demo:
-                    def save_theme(ui={"theme": name, "appearance": appearance}):
-                        r = self.ctl.apply(changes={"ui": ui})
-                        cover.update(ui)  # the Ports cover follows the theme
-                        return r
-                    self.run_bg(save_theme, "Tema: " + self.theme_label())
+                    ui = {"theme": name, "appearance": appearance}
+                    cover.update_async(ui)  # Ports cover: a file copy in the background, newest theme wins
+                    self.save_theme(ui)
             elif key == "conn" and action == "ok":
                 self.screen = "conn"
                 self.conn_sel = 0
