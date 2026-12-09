@@ -86,6 +86,20 @@ class TestEndToEnd(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError):
             urllib.request.urlopen(base + "/../../server/screenbridge/app.py")
 
+    def test_https_attempt_is_refused_at_once(self):
+        """Safari tries https:// first: closing right away lets it fall back to http://."""
+        import ssl
+        ctx = ssl.create_default_context()
+        ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+        t0 = time.monotonic()
+        with socket.create_connection(("127.0.0.1", self.srv.port), timeout=8) as s:
+            with self.assertRaises((ssl.SSLError, OSError)):
+                ctx.wrap_socket(s, server_hostname="127.0.0.1")
+        self.assertLess(time.monotonic() - t0, 1.0)
+        # and plain http keeps working afterwards
+        html = urllib.request.urlopen(f"http://127.0.0.1:{self.srv.port}/").read()
+        self.assertIn(b"ScreenBridge", html)
+
     def test_stream_ack_settings_input(self):
         async def run():
             status, ws = await ws_connect(self.srv.port)

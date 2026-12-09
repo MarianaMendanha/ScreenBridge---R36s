@@ -388,7 +388,17 @@ class App:
             except OSError:
                 pass
         try:
-            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=10)
+            first = await asyncio.wait_for(reader.readexactly(1), timeout=10)
+            if first == b"\x16":
+                # TLS handshake: Safari on iPhone/iPad (and some browsers) first try
+                # https://. Waiting for an HTTP request here made it hang ~10 s and
+                # report "the server stopped responding"; closing at once makes it
+                # fall back to http:// straight away.
+                log.info("HTTPS attempt from %s: closed so the browser uses http://",
+                         writer.get_extra_info("peername"))
+                writer.close()
+                return
+            head = first + await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=10)
         except Exception:
             writer.close()
             return
