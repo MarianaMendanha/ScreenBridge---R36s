@@ -9,3 +9,4 @@ build/
 *.spec
 config/pairing.json
 config/.audio-muted
+/save-backups/
