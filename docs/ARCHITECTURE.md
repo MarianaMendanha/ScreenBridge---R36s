@@ -14,9 +14,8 @@ flowchart LR
     H --> I[input/manager.py]
     I -->|uinput| VT[Touchscreen virtual]
     I -->|uinput| VM[Mouse abs/rel virtual]
-    I -->|grab + clone| GM[Gamepad merge<br/>analógico + botão]
-    PAD[Gamepad físico] --> GM
-    VT & VM & GM --> G
+    I -->|escreve eventos no controle| PAD[Gamepad físico<br/>stylus: analógico + botão]
+    VT & VM & PAD --> G
   end
     M[Menu no console<br/>console_ui] -->|ctl / API| H
     M -->|SDL2 KMSDRM| K
@@ -117,7 +116,7 @@ O RTT vem de `ping`/`pong` a cada segundo. Não inclui o atraso de varredura do 
 | `touch` | `ScreenBridge Touchscreen` (uinput, ST + MT slot 0, `INPUT_PROP_DIRECT`, faixa 0–639 × 0–479) | udev classifica como touchscreen; RetroArch (driver udev) e apps SDL2 com suporte a toque |
 | `absmouse` | `ScreenBridge Pointer` (ABS_X/Y + botões) **e** `ScreenBridge Mouse` (REL) | o ponteiro absoluto para quem lê posição; o relativo é levado ao mesmo ponto (empurrado ao canto quando a posição é desconhecida ou num clique, depois movido em pixels inteiros) para apps que só leem mouse relativo. O evento absoluto vai por último, então quem lê os dois termina no ponto certo |
 | `mouse` | `ScreenBridge Mouse` (REL_X/Y) | qualquer app que leia mouse |
-| `stick` | **clone do gamepad físico** (gamepad merge, experimental) | emuladores que movem a stylus pelo analógico (DraStic): analógico e botão **detectados** ou automáticos |
+| `stick` | **o próprio gamepad físico** (eventos do analógico e do botão escritos no nó evdev dele, sem grab) | emuladores que movem a stylus pelo analógico (DraStic): analógico e botão **detectados** ou automáticos |
 
 Coordenadas são normalizadas (0–1) em relação ao framebuffer capturado; o cliente desfaz a rotação da visualização antes de enviar. Toques/botões pendentes de um cliente são soltos quando ele desconecta.
 
@@ -126,13 +125,14 @@ Coordenadas são normalizadas (0–1) em relação ao framebuffer capturado; o c
 O DraStic move o cursor com o analógico do **jogador 1**. Um segundo gamepad virtual seria o jogador 2 e seria ignorado. Por isso:
 
 ```
-gamepad físico ──EVIOCGRAB──► ScreenBridge ──► clone (mesmo nome/VID/PID/eixos) ──► emulador
-mouse/toque remoto ───────────────┘   (eixos do stick + botão da stylus injetados)
+gamepad físico ────────────────────────────────────────► emulador (lê normalmente)
+mouse/toque remoto ──► ScreenBridge ──write(/dev/input/eventN)──┘  (eixos do stick + botão da stylus)
 ```
 
 - Eventos físicos são repassados imediatamente (sem fila). Enquanto o remoto se move, os eixos configurados vêm do remoto; parando por 60 ms, voltam ao valor físico.
 - Velocidade do mouse/dedo → deflexão do analógico (`input/stick.py`), com salto da zona morta. Não há posição absoluta: o emulador integra velocidade.
-- **Precisa estar ativo antes de abrir o jogo**: o grab silencia o dispositivo físico para quem já o tinha aberto. Por isso é opcional e desligado por padrão.
+- **Sem grab e sem clone.** Até a 0.2.1 o físico era "grabado" e um clone virtual com o mesmo nome era criado. Só que o jogo abre o primeiro controle com aquele nome, que é o físico, e um dispositivo grabado não entrega nada a mais ninguém: nenhum botão funcionava nos jogos. Escrever no nó evdev do controle (`input_inject_event` no kernel) entrega os eventos a todos os leitores, como se fossem do hardware. Os controles físicos funcionam sempre, mesmo se o ScreenBridge travar, e não importa se o jogo abriu antes ou depois.
+- O kernel só aceita códigos que o controle tem: se o botão escolhido não existir nele, o toque é ignorado (aparece um aviso no log).
 
 ### 6. Um código, vários sistemas
 
@@ -157,7 +157,7 @@ Ler a configuração do emulador seria frágil: o formato do `drastic.cfg` não 
   - `stick`: o eixo que passa de 70% do curso define o par de eixos, e o passo termina quando o par volta a menos de 30%;
   - `button`: o primeiro `EV_KEY` com valor 1 define o botão;
   - gatilhos analógicos (eixo em repouso numa ponta) são recusados com uma mensagem.
-- A detecção não faz grab. Com o merge ativo, o físico está "grabado" e os eventos são lidos do clone, que tem o mesmo nome. O jogo continua recebendo tudo.
+- A detecção não faz grab nem escreve nada: lê o controle físico diretamente. O jogo continua recebendo tudo.
 - Onde roda:
   - `LearnSession` (thread, 30 s) é usada pelo servidor (`POST/GET /api/stylus/learn`): ao terminar, ele salva com `learned_changes` e reinicia após 1,5 s;
   - pelo menu do console, no próprio processo;

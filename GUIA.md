@@ -24,7 +24,7 @@ Este guia tem duas partes:
 | **Console** | R36S (ou outro com chip RK3326) com **Arch‑R**, **ROCKNIX**, **AmberELEC**, **dArkOS** ou **ArkOS** |
 | **Wi‑Fi no console** | O R36S **não tem Wi‑Fi interno**: use um adaptador Wi‑Fi USB na porta OTG e conecte o console à rede de casa |
 | **PC ou iPad** | Na **mesma rede Wi‑Fi** do console |
-| **Arquivos** | `ScreenBridge-0.2.1-console.zip` (console) e, se quiser o app do PC, `ScreenBridge.exe` |
+| **Arquivos** | `ScreenBridge-0.2.2-console.zip` (console) e, se quiser o app do PC, `ScreenBridge.exe` |
 
 > **Importante: Wi‑Fi ligado e na mesma rede.** O jeito padrão do ScreenBridge é pelo **Wi‑Fi** (Bluetooth não é usado). Também dá para usar cabo, com um adaptador: veja o [Passo 8](#passo-8--usar-com-cabo-opcional). Para o Wi‑Fi, antes de usar, sempre:
 >
@@ -37,7 +37,7 @@ Este guia tem duas partes:
 
 1. Desligue o console e coloque o cartão SD no PC.
 2. Abra a parte do cartão onde ficam os jogos. Ela tem pastas como `gba`, `nes`, `psx`… e uma pasta **`ports`**.
-3. Abra o arquivo `ScreenBridge-0.2.1-console.zip` e copie **os dois itens** de dentro dele para a pasta **`ports`**:
+3. Abra o arquivo `ScreenBridge-0.2.2-console.zip` e copie **os dois itens** de dentro dele para a pasta **`ports`**:
 
 ![Pasta ports com ScreenBridge e ScreenBridge.sh](docs/img/cartao-sd.png)
 
@@ -91,7 +91,7 @@ Primeiro aparece a tela inicial com o logo. O botão **Iniciar** mostra a tela d
 
 > O Windows pode perguntar sobre o **firewall**: clique em **Permitir**, senão ele não acha o console. Também pode aparecer o aviso "O Windows protegeu o computador": clique em **Mais informações → Executar assim mesmo**.
 
-Sem o `.exe`? O pacote `ScreenBridge-0.2.1-pc.zip` faz a mesma coisa. Extraia e dê dois cliques em **`ScreenBridge.bat`** (Windows) ou rode `screenbridge-desktop.sh` (macOS/Linux). Ele precisa do [Python 3](https://www.python.org/downloads/): na instalação, marque "Add python.exe to PATH".
+Sem o `.exe`? O pacote `ScreenBridge-0.2.2-pc.zip` faz a mesma coisa. Extraia e dê dois cliques em **`ScreenBridge.bat`** (Windows) ou rode `screenbridge-desktop.sh` (macOS/Linux). Ele precisa do [Python 3](https://www.python.org/downloads/): na instalação, marque "Add python.exe to PATH".
 
 #### Tela cheia no PC
 
@@ -101,7 +101,9 @@ Clique no botão de **tela cheia** (os quatro cantinhos, no fim da barra) ou ape
 
 ### Passo 3b — Ver no iPad
 
-Confira antes: em **Ajustes › Wi‑Fi**, o iPad está conectado no **mesmo Wi‑Fi** do console. Com o iPad só nos dados móveis (4G/5G), não funciona.
+Confira antes: em **Ajustes › Wi‑Fi**, o iPad está conectado no **mesmo Wi‑Fi** do console. Com o iPad só nos dados móveis (4G/5G), não funciona. Também funciona no **iPhone**, do mesmo jeito.
+
+> Se o Safari disser que **o servidor parou de responder**: atualize para a versão 0.2.2 (o Safari tentava abrir com `https` e ficava esperando). Se ainda assim não abrir, desligue a VPN do aparelho e veja se o roteador tem **isolamento de clientes** ligado (veja *Problemas comuns*).
 
 1. No console, abra **QR code e endereço** (ou use o QR do menu principal).
 
@@ -138,6 +140,8 @@ Toque no botão **Ajustar imagem** (ícone de recorte, na barra; em tela cheia e
 | **Redefinir** | volta ao padrão |
 
 Toque em **Pronto** para voltar a jogar. Enquanto o ajuste está aberto, os toques **não** vão para o console.
+
+**Nitidez:** em ⚙ › **Imagem** › **Nitidez**, o padrão **Nítida** amplia a imagem do console sem borrar e realça um pouco as cores. **Suave** é a imagem amaciada de antes, e **Pixels quadrados** deixa cada pixel bem marcado.
 
 O ajuste vale para o jeito que a tela está agora: o aviso no topo do painel diz **"Salvo para a tela em pé"** ou **"Salvo para a tela deitada"**. Exemplos:
 
@@ -179,7 +183,7 @@ Também dá para escolher direto: **Analógico direito + R2**, **+ R3** ou **Ana
 
 Depois de escolher ou detectar:
 
-1. **Depois** abra o jogo de DS (a ordem importa: ligue a stylus antes de abrir o jogo).
+1. Abra o jogo de DS. Os controles do console continuam funcionando normalmente com a stylus ligada.
 2. No PC ou iPad, escolha o modo **Stylus do DS (analógico)**. Arrastar move a stylus. Um toque rápido ou um clique = tocar a tela.
 
 ![Modos de controle no iPad](docs/img/ipad-controles.png)
@@ -282,7 +286,7 @@ O arquivo é comentado (formato INI). As opções mais úteis:
 | `[server] port` | `8090` | porta do endereço |
 | `[server] name` | `R36S` | nome que aparece no PC |
 | `[server] token` | vazio | senha de acesso (`?token=...`): use em Wi‑Fi compartilhado |
-| `[stream] fps` / `quality` / `scale` | `30` / `70` / `1.0` | fluidez, qualidade JPEG, resolução enviada |
+| `[stream] fps` / `quality` / `scale` | `30` / `80` / `1.0` | fluidez, qualidade JPEG, resolução enviada |
 | `[stream] max_inflight` | `2` | `1` = menor atraso; `3` = mais fluido em Wi‑Fi ruim |
 | `[capture] backend` | `auto` | `drm` (padrão), `fbdev` ou `synthetic` (teste) |
 | `[input] devices` | `touch,absmouse` | dispositivos virtuais criados |
@@ -362,6 +366,8 @@ O menu do console também roda no computador para testes: `python3 -m screenbrid
 |---|---|
 | Menu do console mostra "Sem rede Wi‑Fi" | Conecte o adaptador Wi‑Fi USB, ligue o Wi‑Fi nas configurações de rede do sistema e conecte na rede de casa. Depois abra o ScreenBridge de novo. |
 | O PC/iPad não abre o endereço | Os dois estão na **mesma rede Wi‑Fi**? Redes "convidado" costumam bloquear aparelhos entre si. Confira o endereço no menu do console. |
+| iPhone/iPad: "o servidor parou de responder" | Atualize para a 0.2.2. Depois: digite com `http://` na frente, desligue a VPN do aparelho e desative o **isolamento de clientes** (ou "isolamento de AP") no roteador. Se o PC no cabo abre e os aparelhos no Wi‑Fi não, é isso. |
+| Os botões do console pararam de funcionar nos jogos | Era a stylus das versões 0.2.0 e 0.2.1. Atualize para a 0.2.2 e reinicie o console uma vez. |
 | O app do PC não acha o console | Permita o app no **firewall** do Windows (rede privada) ou digite o IP em ⚙ → Console. |
 | Imagem travando ou atrasada | O ScreenBridge já desliga a economia de energia do Wi‑Fi enquanto você assiste. Se ainda atrasar: perfil **Latência mínima** (rede boa) ou **Economia** (rede ruim), e deixe o roteador perto. |
 | O menu mostra DESLIGADO, mas a imagem continua no PC/iPad | Corrigido na versão 0.2.1 (o console ocupado demorava a responder). Atualize o ScreenBridge. |

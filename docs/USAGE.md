@@ -91,7 +91,7 @@ O ajuste é salvo neste aparelho, **um para a tela em pé e outro para deitada**
 | Imagem | Ajustar imagem | abre o painel de ajuste (abaixo) |
 | | Entrar em tela cheia ao iniciar | |
 | | Qualidade, FPS, Resolução, Prioridade | do **servidor** (vale para todos os clientes) |
-| | Pixels nítidos | só neste aparelho |
+| | Nitidez: Nítida (padrão: amplia por pixels inteiros e realça um pouco as cores), Suave ou Pixels quadrados | só neste aparelho |
 | Controle | Modo, Sensibilidade, Enviar toques | ver abaixo |
 | No console | Perfil, Stylus, Tema do console, Autostart, Reiniciar, Configuração avançada | grava no `screenbridge.conf` do console |
 | Desempenho | métricas e HUD | |
@@ -107,7 +107,7 @@ Preferências de aparência, imagem e controle ficam no navegador (`localStorage
 | **Toque (touchscreen)** | clicar/arrastar | tocar/arrastar | touchscreen virtual (ST + MT) |
 | **Mouse absoluto** | o ponteiro segue o mouse | tocar = clicar no ponto | mouse absoluto virtual **e** um mouse relativo levado ao mesmo ponto (para jogos que só leem mouse comum) |
 | **Mouse relativo** | clique para capturar o mouse (Esc solta) | arrastar move; toque rápido = clique | mouse relativo virtual |
-| **Stylus do DS (analógico)** | mover o mouse move a stylus; botão = botão da stylus (R2/R3…) | arrastar move; toque rápido = botão da stylus | analógico + botão do clone do gamepad |
+| **Stylus do DS (analógico)** | mover o mouse move a stylus; botão = botão da stylus (R2/R3…) | arrastar move; toque rápido = botão da stylus | analógico + botão escritos no próprio controle do gamepad |
 | **Somente visualizar** | — | — | nada é enviado |
 
 Os controles físicos continuam funcionando o tempo todo.
@@ -117,7 +117,7 @@ Os controles físicos continuam funcionando o tempo todo.
 O DraStic move a stylus com um analógico e toca com um botão. Nos R36S costuma ser o **analógico direito** com **R2** ou **R3**, conforme o sistema e a versão. Para controlar pelo PC/iPad:
 
 1. Menu do console › **Detectar stylus** (ou ⚙ › No console › *Detectar no console*, ou `ctl stylus detect`): mexa o analógico da stylus até o fim, solte, e aperte o botão de clique. Alternativa: **Stylus (DS)** › *Automático* (direito + R2, ou R3 se não houver R2), ou escolha direto.
-2. **Depois** abra o jogo. O clone do controle precisa existir antes do emulador abrir.
+2. Abra o jogo (antes ou depois de ligar, tanto faz: desde a 0.2.2 nada é preso nem clonado, os eventos vão para o próprio controle).
 3. No PC/iPad, escolha o modo **Stylus do DS (analógico)**. Velocidade: `[input] stick_gain` (console) e Sensibilidade (aparelho).
 
 Gatilhos analógicos não servem como botão de clique (a detecção avisa). Detalhes em [ARCHITECTURE.md](ARCHITECTURE.md#gamepad-merge-cursor-da-stylus-por-analógico).
@@ -140,7 +140,7 @@ Use `input_driver = udev` e, nas opções do núcleo, ponteiro do tipo *touch* o
 | `[network]` | `mode` (`wifi`/`ethernet`; o modo USB nunca é salvo) |
 | `[ui]` | `theme` (`grafite`/`rubi`/`ametista`/`safira`/`esmeralda`), `appearance` (`dark`/`light`) |
 
-Servidor em primeiro plano: `python3 -m screenbridge --port 8090 --capture drm --fps 30 --quality 70 --scale 0.5 --input uinput -v`.
+Servidor em primeiro plano: `python3 -m screenbridge --port 8090 --capture drm --fps 30 --quality 80 --scale 0.5 --input uinput -v`.
 
 ## API HTTP (para quem quer integrar)
 

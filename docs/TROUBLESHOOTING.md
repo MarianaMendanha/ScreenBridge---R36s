@@ -75,17 +75,27 @@ sh ../scripts/diagnostics.sh       # sistema, dispositivos, rede (somente leitur
 3. O emulador precisa ler touchscreen ou mouse (ver [ARCHITECTURE.md](ARCHITECTURE.md#limitações-conhecidas)). Teste Toque, Mouse absoluto e Stylus do DS.
 4. Dispositivos criados **depois** que o emulador abriu podem ser ignorados: ligue o ScreenBridge antes do jogo.
 
-## Stylus do DS (gamepad merge)
+## Controles do console pararam nos jogos
+
+- Era a stylus da 0.2.0/0.2.1: com **Stylus (DS)** ligada (inclusive Automático ou depois de Detectar), o controle físico ficava preso e o jogo abria justamente ele. **Atualize para a 0.2.2** (a stylus não prende mais nada) e reinicie o console uma vez para soltar qualquer controle que tenha ficado preso.
+- Enquanto não atualiza: menu › **Stylus (DS)** › *Desligado*, ou reinicie o console.
+
+## Stylus do DS
 
 - Mexe mas não clica, ou mexe o lado errado → menu › **Detectar stylus** (ou `ctl stylus detect`) e faça o movimento e o clique que o emulador usa.
 - Detectar diz "Esse botão é analógico (gatilho)": o clique do emulador está num gatilho analógico, que o ScreenBridge ainda não imita. Configure outro botão no emulador.
 - `gamepad merge unavailable: no gamepad with an analog stick found` (Automático) ou `no gamepad with the configured stick axes` → confira os eixos no diagnóstico (`abs=0x0,0x1,0x3,0x4` = X, Y, RX, RY) e ajuste `stick_axes` / `gamepad_device`.
-- Controles físicos pararam com o jogo aberto → o jogo abriu antes do merge. Feche e abra o jogo de novo.
-- Algo deu errado? Menu › Stylus › *Desligado*, ou pare o ScreenBridge: o kernel devolve o controle físico na hora.
+- A stylus não clica e o log diz `has no button`: o botão escolhido não existe nesse controle. Use **Detectar stylus**.
 - Stylus lenta ou rápida demais → `stick_gain` (console) e Sensibilidade (aparelho).
 
 ## iPad
 
+- **"O Safari não pôde abrir a página porque o servidor parou de responder"**: até a 0.2.1 o Safari do iPhone/iPad tentava `https://` primeiro e o servidor segurava essa tentativa por 10 s. Desde a 0.2.2 ela é recusada na hora e o Safari usa `http://`. Se continuar:
+  - digite o endereço com `http://` na frente, exatamente como aparece no menu;
+  - o iPhone/iPad precisa estar no **mesmo Wi‑Fi** do console (não na rede de convidados, e com os dados móveis não funciona);
+  - muitos roteadores têm **isolamento de clientes / isolamento de AP** (às vezes só entre a rede 2,4 GHz e a 5 GHz): o PC no cabo funciona e os aparelhos no Wi‑Fi não. Desative isso no roteador, ou ligue o iPhone/iPad na mesma banda do console;
+  - VPN ligada no iPhone/iPad também bloqueia a rede local: desligue;
+  - no console, o log do servidor mostra `client cN connected from <IP>` quando o aparelho chega. Se nada aparece, a conexão está sendo bloqueada antes de chegar ao console (rede/roteador).
 - Abra como `http://IP:8090/` (não `https`).
 - Imagem cortada embaixo com o iPad deitado: corrigido na 0.2.1 (a imagem agora se reajusta quando a área muda de tamanho). Recarregue a página.
 - Tela cheia: *Adicionar à Tela de Início* e abrir pelo ícone.
