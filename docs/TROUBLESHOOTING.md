@@ -78,7 +78,7 @@ sh ../scripts/diagnostics.sh       # sistema, dispositivos, rede (somente leitur
 
 1. O diagnóstico deve listar `ScreenBridge Touchscreen`, `ScreenBridge Pointer` e `ScreenBridge Mouse` (este último é usado pelo modo Mouse absoluto desde a 0.2.1, para jogos que só leem mouse relativo).
 2. `/dev/uinput` ausente → `modprobe uinput`.
-3. O emulador precisa ler touchscreen ou mouse (ver [ARCHITECTURE.md](ARCHITECTURE.md#limitações-conhecidas)). Teste Toque, Mouse absoluto e Stylus do DS.
+3. O emulador precisa ler touchscreen (ver [ARCHITECTURE.md](ARCHITECTURE.md#limitações-conhecidas)).
 4. Dispositivos criados **depois** que o emulador abriu podem ser ignorados: ligue o ScreenBridge antes do jogo.
 
 ## Controles do console pararam nos jogos
@@ -88,11 +88,7 @@ sh ../scripts/diagnostics.sh       # sistema, dispositivos, rede (somente leitur
 
 ## Stylus do DS
 
-- Mexe mas não clica, ou mexe o lado errado → menu › **Detectar stylus** (ou `ctl stylus detect`) e faça o movimento e o clique que o emulador usa.
-- Detectar diz "Esse botão é analógico (gatilho)": o clique do emulador está num gatilho analógico, que o ScreenBridge ainda não imita. Configure outro botão no emulador.
-- `gamepad merge unavailable: no gamepad with an analog stick found` (Automático) ou `no gamepad with the configured stick axes` → confira os eixos no diagnóstico (`abs=0x0,0x1,0x3,0x4` = X, Y, RX, RY) e ajuste `stick_axes` / `gamepad_device`.
-- A stylus não clica e o log diz `has no button`: o botão escolhido não existe nesse controle. Use **Detectar stylus**.
-- Stylus lenta ou rápida demais → `stick_gain` (console) e Sensibilidade (aparelho).
+- Desde a 0.2.5 o PC/iPad só envia toque: os modos mouse e stylus pelo analógico saíram do player e do menu do console. Quem tinha a stylus ligada no `screenbridge.conf` (`gamepad_merge = true`) pode deixar: sem eventos de stylus ela não faz nada.
 
 ## iPad
 
@@ -103,6 +99,7 @@ sh ../scripts/diagnostics.sh       # sistema, dispositivos, rede (somente leitur
   - VPN ligada no iPhone/iPad também bloqueia a rede local: desligue;
   - a tela **QR code e endereço** do console (e o Diagnóstico) mostra o **último aparelho que chegou** e como: `tentou https`, `abriu a página` ou `conectou`. "Nenhum aparelho chegou ao console" = bloqueio na rede/roteador; o iPad aparece mas não abre = problema no navegador (feche as abas e tente `http://IP/`, sem a porta);
   - o servidor também responde na **porta 80** (`[server] extra_port = 80`; só como root no Linux): `http://IP/`;
+  - **Rede do console** (menu › Conexão): o console vira ponto de acesso Wi‑Fi (`ScreenBridge-XXXX`, endereço `10.66.0.1`) e o iPad entra nele, sem passar pelo roteador. É o que resolve o isolamento de clientes. No Arch‑R usa o modo AP do iwd (`iwctl ap … start-profile`, perfil em `/var/lib/iwd/ap/`, o mesmo do netplay do sistema); no ArkOS, uma conexão AP do NetworkManager (`ScreenBridge-Rede`, apagada ao desligar) mais o DHCP do ScreenBridge. Precisa de adaptador com modo AP (`iwctl adapter phy0 show` › SupportedModes tem `ap`). Ao desligar (Wi‑Fi no menu, 5 min sem ninguém, sair do ScreenBridge ou reiniciar) o console volta à rede de casa (`wifictl connect` no Arch‑R);
   - **ponte pelo PC**: no app do PC, ⚙ › Console › *Abrir no iPad/celular por este PC*. O PC repassa uma porta (47802) para o console. Funciona quando o roteador isola só os aparelhos do Wi‑Fi entre si e o PC está no cabo (ou numa rede que não é isolada). O Windows pode pedir permissão de firewall: permita em Rede privada;
   - iPad com USB‑C: modo **Cabo USB** (rede USB CDC‑ECM, experimental).
 - Abra como `http://IP:8090/` (não `https`).

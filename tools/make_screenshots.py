@@ -126,6 +126,7 @@ CONSOLE_SHOTS = [  # (file, screen, selected row, theme)
     ("console-menu-tema", "main", 6, "safira:light"),
     ("console-update", "update", 0, "ametista:dark"),
     ("console-conexao", "conn", 0, "ametista:dark"),
+    ("console-rede", "qr", 0, "ametista:dark", ["--hotspot"]),
     ("console-qr", "qr", 0, "ametista:dark"),
     ("console-diag", "diag", 0, "ametista:dark"),
 ]
@@ -145,9 +146,10 @@ runpy.run_module("screenbridge", run_name="__main__", alter_sys=True)
 
 def console_shots(env) -> None:
     """The on-console menu, rendered by its own drawing code (demo status)."""
-    for name, screen, sel, theme in CONSOLE_SHOTS:
+    for name, screen, sel, theme, *extra in CONSOLE_SHOTS:
         subprocess.run([sys.executable, "-m", "screenbridge.console_ui", "--demo", "--theme", theme,
-                        "--screen", screen, "--select", str(sel), "--screenshot", str(OUT / f"{name}.png")],
+                        "--screen", screen, "--select", str(sel), "--screenshot", str(OUT / f"{name}.png")]
+                       + (extra[0] if extra else []),
                        cwd=ROOT / "server", env=env, check=True)
         print("saved", f"{name}.png")
 
@@ -229,8 +231,6 @@ def main() -> int:
         c.shot(OUT / "pc-browser.png")
         c.js("document.getElementById('panel').classList.remove('hidden')"); time.sleep(0.5)
         c.shot(OUT / "pc-settings-aparencia.png")
-        c.js("document.getElementById('in-fit').scrollIntoView({block:'start'}); document.getElementById('panel-body').scrollTop -= 70"); time.sleep(0.3)
-        c.shot(OUT / "pc-settings-tela.png")
         c.js("document.getElementById('sec-console').scrollIntoView({block:'start'}); document.getElementById('panel-body').scrollTop -= 60"); time.sleep(0.3)
         c.shot(OUT / "pc-settings-console.png")
         c.js("document.getElementById('cfg-advanced').click()"); time.sleep(0.3)
@@ -245,7 +245,7 @@ def main() -> int:
         c.go(D, 0.5); c.js(prefs_js()); c.go(D, 4.0)
         c.js("document.getElementById('panel').classList.remove('hidden'); document.getElementById('panel-body').scrollTop = 0"); time.sleep(0.5)
         c.shot(OUT / "pc-app.png")
-        # iPad landscape: wallpaper (light theme), fullscreen game, controls
+        # iPad landscape: wallpaper (light theme), fullscreen game
         c.view(1180, 820, mobile=True)
         c.go(S, 0.5); c.js(prefs_js(appearance="light", accent="safira", autoplay=False)); c.go(S)
         c.shot(OUT / "ipad-inicio.png")
@@ -253,9 +253,6 @@ def main() -> int:
         c.js("document.body.classList.add('immersive','show-mini'); window.dispatchEvent(new Event('resize'))"); time.sleep(1)
         c.shot(OUT / "ipad.png")
         c.js("document.body.classList.remove('immersive'); window.dispatchEvent(new Event('resize'))"); time.sleep(0.6)
-        c.js("document.getElementById('panel').classList.remove('hidden')"); time.sleep(0.4)
-        c.js("document.getElementById('in-mode').scrollIntoView({block:'center'})"); time.sleep(0.3)
-        c.shot(OUT / "ipad-controles.png")
         # iPad standing: "Ajustar imagem" zoomed onto the DS screens
         c.view(820, 1180, mobile=True)
         c.go(S, 0.5); c.js(prefs_js(**{"view.portrait": {"fit": "contain", "rot": "auto", "zoom": 1.45, "x": 0, "y": 0}})); c.go(S)

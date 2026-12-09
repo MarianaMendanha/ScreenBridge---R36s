@@ -513,7 +513,7 @@ class MenuApp:
         """Who reached the console: tells a blocked network from a browser problem."""
         v = (self.st.get("visitors") or [])
         if not v:
-            return "Nenhum aparelho chegou ao console ainda (se o iPad não abre, a rede está bloqueando)", MUTED
+            return "Nenhum aparelho chegou ainda. Se o iPad não abre: menu › Conexão › Rede do console", MUTED
         last = v[0]
         ago = last.get("ago", 0)
         when = "agora" if ago < 5 else f"há {ago} s" if ago < 120 else f"há {ago // 60} min"

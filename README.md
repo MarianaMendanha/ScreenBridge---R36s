@@ -29,9 +29,9 @@ O console continua rodando o jogo, e os controles físicos continuam funcionando
 - **Um código para vários sistemas**: Arch‑R, ROCKNIX, AmberELEC, dArkOS e ArkOS ([compatibilidade](docs/COMPATIBILITY.md)).
 - **Leve**: Python puro (sem pip), JPEG via libjpeg‑turbo NEON (cópia aarch64 inclusa), `nice 10`. Não captura nada quando ninguém está assistindo.
 - **Baixa latência**: captura direta do framebuffer exibido (DRM/KMS), sem filas, controle de fluxo por ack. Sempre o quadro mais novo.
-- **Interação**: toque, mouse absoluto/relativo ou **stylus do DS pelo analógico** (analógico e botão **detectados** no console, ou automático: direito + R2/R3).
-- **Wi‑Fi ou cabo**: Wi‑Fi por padrão; com um adaptador USB‑Ethernet, cabo de rede no roteador ou direto no PC/iPad (o console dá o endereço sozinho); cabo USB direto como opção experimental. A tela **Conexão** mostra o que funciona no seu console e por quê.
-- **Fácil e configurável**: menu no próprio console (perfis, stylus, tema, autostart, diagnóstico), seção *No console* na página e, para quem quer mexer, `screenbridge.conf` comentado, CLI `ctl` e API HTTP.
+- **Interação**: tocar no iPad ou clicar no PC vira toque na tela do console.
+- **Wi‑Fi, rede do console ou cabo**: Wi‑Fi por padrão; se o roteador não deixa o iPad chegar no console, o console cria a **própria rede Wi‑Fi** e mostra um QR code para entrar nela; com um adaptador USB‑Ethernet, cabo de rede no roteador ou direto no PC/iPad (o console dá o endereço sozinho); cabo USB direto como opção experimental. A tela **Conexão** mostra o que funciona no seu console e por quê.
+- **Fácil e configurável**: menu no próprio console (perfis, conexão, tema, autostart, atualização, diagnóstico), seção *No console* na página e, para quem quer mexer, `screenbridge.conf` comentado, CLI `ctl` e API HTTP.
 - **Bonito**: visual "liquid glass", 10 temas (Grafite, Rubi, Ametista, Safira, Esmeralda × escuro/claro) sincronizados entre console e página, tela cheia e app no iPad (PWA).
 
 ## Instalação
@@ -66,8 +66,6 @@ Detalhes: [docs/INSTALLATION.md](docs/INSTALLATION.md).
 cd /storage/screenbridge/server        # /opt/screenbridge/server no ArkOS/dArkOS
 python3 -m screenbridge.ctl status
 python3 -m screenbridge.ctl preset economia       # equilibrado | latencia | economia | qualidade
-python3 -m screenbridge.ctl stylus auto           # off | auto | r2 | r3 | l3
-python3 -m screenbridge.ctl stylus detect         # aprende o analógico + botão no console
 python3 -m screenbridge.ctl theme safira light    # tema do menu e padrão da página
 python3 -m screenbridge.ctl set stream.fps 25     # qualquer chave do screenbridge.conf
 python3 -m screenbridge --diagnose
@@ -94,8 +92,8 @@ python3 tools/make_screenshots.py --themes && python3 tools/build_guide_pdf.py  
 | Interface web: temas, tela inicial, tela cheia, PWA, toque, ajustar imagem (pinça/girar) | ✅ | ✅ Chrome (PC e emulação de iPad) com fonte sintética | testar no Safari do iPad |
 | App do PC (descoberta automática + janela) | ✅ | ✅ macOS, incluindo o binário PyInstaller | testar o `.exe` no Windows |
 | Touchscreen / mouse virtuais (uinput) | ✅ | ✅ kernel Linux aarch64 real (contêiner) | testar com RetroArch/DraStic |
-| Stylus do DS por analógico (gamepad merge) | ✅ | ✅ kernel real, controle simulado | **testar com DraStic** |
 | Menu no console (SDL2, controle por evdev, temas) | ✅ | ✅ janela no macOS, evdev real em contêiner, telas renderizadas | testar em KMSDRM |
+| Rede do console (o console cria a própria rede Wi‑Fi: iwd no Arch‑R, NetworkManager no ArkOS) | ✅ | ✅ comandos e arquivos por testes com sysfs falso; QR codes lidos de volta | **testar no R36S com o adaptador Wi‑Fi** |
 | Conexão por cabo (USB‑Ethernet direto/roteador, cabo USB experimental) | ✅ | ✅ cabo direto com veth + DHCP real em kernel Linux; demais por testes com sysfs falso | **testar com adaptador e cabo** |
 | Instalação multi‑sistema e pacote para `ports` | ✅ | ✅ detecção (testes) e fluxo completo em contêiner "Arch‑R" | testar em cada sistema |
 

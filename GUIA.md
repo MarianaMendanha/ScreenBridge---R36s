@@ -61,7 +61,7 @@ Este guia tem duas partes:
 | Botão | O que faz |
 |---|---|
 | Cima / Baixo | escolhe a opção |
-| Esquerda / Direita | muda o valor (Qualidade, Stylus) |
+| Esquerda / Direita | muda o valor (Qualidade, Tema) |
 | **A** | seleciona |
 | **SELECT** | sai do menu (a transmissão **continua ligada**) |
 
@@ -108,8 +108,22 @@ Confira antes: em **Ajustes › Wi‑Fi**, o iPad está conectado no **mesmo Wi�
 >    - Apareceu o iPad: a rede está ok. Feche o Safari (deslize para cima nas abas abertas) e abra de novo, ou tente o segundo endereço, o que **não tem `:8090`**.
 >    - Diz **"Nenhum aparelho chegou ao console"**: a rede está bloqueando. Continue:
 > 2. Desligue a **VPN** e o **Retransmissão Privada do iCloud** do aparelho, e confira se ele **não está na rede de convidados**.
-> 3. Se o PC abre e o iPad não, é o **isolamento de clientes** do roteador (os aparelhos do Wi‑Fi não podem se falar). Desligue no roteador, ou use a **ponte pelo PC**: no app do PC, ⚙ › **Console** › **Abrir no iPad/celular por este PC**, e abra no iPad o endereço que aparecer. Funciona se o PC estiver no **cabo** ou numa rede que o roteador não isola.
-> 4. iPad com entrada USB‑C: dá para ligar direto no console pelo cabo (Passo 8).
+> 3. Continua sem chegar? O roteador está **isolando** os aparelhos do Wi‑Fi (comum em roteadores de operadora, redes mesh e de convidados). Nenhum truque de endereço passa por isso, porque é o próprio roteador que descarta a conexão. A saída é **não usar o roteador**: use a **Rede do console** (logo abaixo). É o jeito mais direto e com menos atraso.
+> 4. Outras saídas: desligar o isolamento nas configurações do roteador; a **ponte pelo PC** (no app do PC, ⚙ › **Console** › **Abrir no iPad/celular por este PC**, funciona se o PC estiver no cabo, mas passa pelo PC e fica um pouco mais lento); ou o **cabo** (Passo 8).
+
+**Rede do console (quando o roteador bloqueia):** o console cria a própria rede Wi‑Fi e o iPad/iPhone entra nela, sem passar pelo roteador.
+
+1. No console, menu → **Conexão** → **Rede do console** → **A**. Leva uns segundos.
+2. Aparece uma tela com **dois QR codes**:
+
+   ![Rede do console: entrar na rede e abrir a página](docs/img/console-rede.png)
+
+3. Aponte a **Câmera** do iPad para o **primeiro** QR e toque em **Entrar na rede "ScreenBridge-…"**. Ou entre pelo Ajustes › Wi‑Fi com o nome e a senha mostrados.
+4. Aponte para o **segundo** QR (ou digite **http://10.66.0.1:8090**) e jogue.
+
+O nome e a senha ficam salvos: da próxima vez o iPad já conhece a rede. Enquanto ela está ligada, o console **sai do Wi‑Fi de casa** (ele só tem um rádio), então ele fica sem internet e o PC só vê o console se também entrar nessa rede. O iPhone continua com a internet dos dados móveis. Para voltar, escolha **Wi‑Fi** na tela Conexão. Se ninguém entrar na rede por 5 minutos, ou se você sair do ScreenBridge ou reiniciar o console, ele volta sozinho para o Wi‑Fi de casa. Nenhum arquivo do sistema é alterado.
+
+> Precisa de um adaptador Wi‑Fi que crie redes (modo AP). A tela Conexão avisa (**INDISPONÍVEL**) se o seu não criar. **Ainda não testado no R36S físico.**
 
 1. No console, abra **QR code e endereço** (ou use o QR do menu principal).
 
@@ -159,44 +173,12 @@ O ajuste vale para o jeito que a tela está agora: o aviso no topo do painel diz
 
 Marque **Entrar em tela cheia ao iniciar** (⚙ › Imagem) para entrar em tela cheia sem apertar nada.
 
-### Passo 5 — Tocar e usar a stylus (jogos de DS)
+### Passo 5 — Tocar na tela
 
-Os controles do console continuam funcionando normalmente. O PC e o iPad são um **jeito a mais** de controlar.
+Os controles do console continuam funcionando normalmente. O PC e o iPad são um **jeito a mais** de controlar: **tocar no iPad, ou clicar no PC, vira um toque na tela do console**, no mesmo ponto. Arrastar o dedo (ou o mouse com o botão apertado) arrasta na tela do console.
 
-| Modo (no seletor da barra) | Para quê |
-|---|---|
-| **Toque (touchscreen)** | o toque no iPad (ou clique no PC) vira toque na tela do console |
-| **Mouse absoluto** | o ponteiro do console vai para onde você tocou ou clicou (funciona também nos jogos que só aceitam mouse comum) |
-| **Mouse relativo** | ponteiro de mouse que se move como num notebook |
-| **Stylus do DS (analógico)** | **DraStic** (emulador de DS): move a stylus pelo analógico, como no console |
-
-**Stylus pelo analógico (DraStic e parecidos):** no console, o emulador de DS move a stylus com um **analógico** e "toca" a tela com um **botão**. Isso muda de console para console: no R36S costuma ser o **analógico direito** com **R2** ou **R3**. O ScreenBridge imita o mesmo analógico e o mesmo botão, então ele precisa saber quais são. Há duas formas:
-
-**Detectar (recomendado, acerta sempre):**
-
-1. No menu do console, escolha **Detectar stylus** e aperte **A**. Ou, no PC/iPad: ⚙ › **No console** › **Detectar no console**.
-2. **No console**, mexa até o fim o analógico que move a stylus e solte.
-3. Depois aperte o botão que clica com a stylus.
-4. Aparece, por exemplo, **"Detectado: Analógico direito + R2"**. Ele salva sozinho e liga a stylus.
-
-   ![Detectar stylus no console](docs/img/console-stylus-detectar.png)
-
-Você tem 30 segundos. Durante a detecção, os botões não mexem no menu. Antes de mexer o analógico, **SELECT** cancela.
-
-**Automático:** em **Stylus (DS)**, escolha **Automático** (com Esquerda/Direita). Ele olha o controle do console e usa o analógico direito + **R2** (ou R3, se não houver R2). É um bom palpite, mas não lê a configuração do emulador. Se a stylus não clicar, use **Detectar**.
-
-![Stylus (DS) no menu do console](docs/img/console-menu-stylus.png)
-
-Também dá para escolher direto: **Analógico direito + R2**, **+ R3** ou **Analógico esquerdo + L3**.
-
-Depois de escolher ou detectar:
-
-1. Abra o jogo de DS. Os controles do console continuam funcionando normalmente com a stylus ligada.
-2. No PC ou iPad, escolha o modo **Stylus do DS (analógico)**. Arrastar move a stylus. Um toque rápido ou um clique = tocar a tela.
-
-![Modos de controle no iPad](docs/img/ipad-controles.png)
-
-> Os controles do próprio console (analógico e botões) **continuam funcionando** igual. **Desligado** devolve o controle 100% ao normal.
+- O botão com a **mão** na barra de cima liga e desliga o toque (no PC, a tecla **T**). Desligado, você só assiste e nada vai para o console.
+- O jogo precisa aceitar toque. No DraStic (DS), use a tela de baixo como sempre.
 
 ### Passo 6 — Deixar sempre ligado (opcional)
 
@@ -247,6 +229,7 @@ O R36S tem **duas** portas USB‑C: uma só carrega (DC) e a outra é a **OTG**,
 | Opção | O que precisa | PC (Windows, Mac, Linux) | iPad |
 |---|---|---|---|
 | **Wi‑Fi** (padrão) | adaptador Wi‑Fi USB na OTG, console e PC/iPad na mesma rede | funciona | funciona |
+| **Rede do console** | adaptador Wi‑Fi que crie redes (modo AP); o PC/iPad entra na rede do console (Passo 3b) | funciona | funciona |
 | **Cabo de rede pelo roteador** | adaptador **USB‑Ethernet** na OTG (chip Realtek RTL8152/8153 ou ASIX; o sistema precisa ter o driver, e a tela Conexão avisa se não tiver) + cabo de rede até o roteador | funciona; o PC pode estar no Wi‑Fi ou no cabo do mesmo roteador | funciona, com o iPad no Wi‑Fi do mesmo roteador |
 | **Cabo de rede direto** | o mesmo adaptador no console + cabo de rede direto até o PC (porta de rede ou adaptador USB‑Ethernet no PC) | funciona: o console dá o endereço ao PC sozinho | precisa de um adaptador USB‑C → Ethernet no iPad |
 | **Cabo USB direto** (experimental) | cabo USB **de dados** da OTG até o PC/iPad; depende da placa do console e do sistema | Mac e Linux reconhecem sozinhos; no Windows pode ser preciso escolher o driver "RNDIS" | iPad com USB‑C: possível, ainda não testado |
@@ -282,7 +265,6 @@ No PC/iPad, ⚙ → **No console** → **Conexão** mostra as mesmas opções e 
 No ⚙ **Configurações → Console** dá para mudar tudo **sem tocar no console**:
 
 - **Perfil de transmissão**: *Equilibrado* (recomendado), *Fluido (60 fps)* (jogos 3D e de ação; usa mais CPU do console e Wi‑Fi), *Latência mínima*, *Economia* (jogos pesados, poupa bateria) e *Qualidade máxima*.
-- **Stylus do DS**: desligado, automático, analógico direito + R2/R3, esquerdo + L3, ou **Detectar no console**.
 - **Iniciar o ScreenBridge junto com o console**.
 - **Tema do console**: muda o tema do menu do console (e o padrão dos outros aparelhos).
 - **Configuração avançada**: editor do arquivo de configuração completo. **Salvar e reiniciar** valida o arquivo, guarda uma cópia (`screenbridge.conf.bak`) e reinicia o servidor em ~2 s.
@@ -290,7 +272,7 @@ No ⚙ **Configurações → Console** dá para mudar tudo **sem tocar no consol
 ![Seção Console nas configurações](docs/img/pc-settings-console.png)
 ![Editor da configuração avançada](docs/img/pc-settings-avancado.png)
 
-As mudanças de imagem (perfil, qualidade, FPS) valem na hora. As de controle (stylus) e de servidor reiniciam o ScreenBridge sozinhas.
+As mudanças de imagem (perfil, qualidade, FPS) valem na hora. As de servidor reiniciam o ScreenBridge sozinhas.
 
 ### O arquivo de configuração
 
@@ -310,9 +292,6 @@ O arquivo é comentado (formato INI). As opções mais úteis:
 | `[stream] max_inflight` | `2` | `1` = menor atraso; `3` = mais fluido em Wi‑Fi ruim |
 | `[capture] backend` | `auto` | `drm` (padrão), `fbdev` ou `synthetic` (teste) |
 | `[input] devices` | `touch,absmouse` | dispositivos virtuais criados |
-| `[input] gamepad_merge` | `false` | liga a stylus pelo analógico |
-| `[input] stick_axes` / `stylus_button` | `auto` / `auto` | qual analógico e botão a stylus usa (ex.: `ABS_RX,ABS_RY` / `BTN_TR2` = direito + R2; `BTN_THUMBR` = R3) |
-| `[input] stick_gain` | `40` | velocidade da stylus |
 | `[network] wifi_powersave_off` | `true` | desliga a economia de energia do Wi‑Fi enquanto alguém assiste (menos atraso); volta ao normal depois |
 | `[system] nice` | `10` | prioridade menor que a do jogo (não tire FPS do jogo) |
 | `[ui] theme` / `appearance` | `ametista` / `dark` | tema do menu do console e padrão do PC/iPad |
@@ -341,8 +320,6 @@ cd /storage/screenbridge/server
 python3 -m screenbridge.ctl status            # estado, endereço, perfil
 python3 -m screenbridge.ctl start             # liga / stop desliga / restart
 python3 -m screenbridge.ctl preset latencia   # equilibrado | latencia | economia | qualidade
-python3 -m screenbridge.ctl stylus auto       # off | auto | r2 | r3 | l3
-python3 -m screenbridge.ctl stylus detect     # mexa o analógico e aperte o botão no console
 python3 -m screenbridge.ctl autostart on      # liga junto com o console
 python3 -m screenbridge.ctl theme safira light   # grafite|rubi|ametista|safira|esmeralda, dark|light
 python3 -m screenbridge.ctl set stream.fps 25    # qualquer chave do arquivo: seção.chave valor
@@ -386,7 +363,9 @@ O menu do console também roda no computador para testes: `python3 -m screenbrid
 |---|---|
 | Menu do console mostra "Sem rede Wi‑Fi" | Conecte o adaptador Wi‑Fi USB, ligue o Wi‑Fi nas configurações de rede do sistema e conecte na rede de casa. Depois abra o ScreenBridge de novo. |
 | O PC/iPad não abre o endereço | Os dois estão na **mesma rede Wi‑Fi**? Redes "convidado" costumam bloquear aparelhos entre si. Confira o endereço no menu do console. |
-| iPhone/iPad: "o servidor parou de responder" | Olhe a tela **QR code e endereço** do console: se diz "Nenhum aparelho chegou ao console", a rede está bloqueando. Desligue a VPN do aparelho, desative o **isolamento de clientes** no roteador ou use **Abrir no iPad/celular por este PC** no app do PC. Se o iPad aparece lá, tente o endereço sem `:8090`. |
+| iPhone/iPad: "o servidor parou de responder" | Olhe a tela **QR code e endereço** do console: se diz "Nenhum aparelho chegou ainda", o roteador está bloqueando. Use a **Rede do console** (menu → Conexão), que não passa pelo roteador. Se o iPad aparece lá, tente o endereço sem `:8090`. |
+| Rede do console: aparece INDISPONÍVEL | O adaptador Wi‑Fi do console não cria redes (modo AP). Use outro adaptador, a ponte pelo PC ou o cabo. |
+| Rede do console: o iPad entrou, mas a página não abre | Abra **http://10.66.0.1:8090** digitando. Se o iPad avisar "sem internet", é normal: escolha continuar na rede. |
 | Jogos 3D cortando ou "indo e voltando" | Atualize para a 0.2.4 (a captura copiava às vezes um quadro no meio da troca e mostrava quadros fora de ordem). Em ⚙ › Imagem, deixe **Movimento: Suave**. Para mais quadros, use o perfil **Fluido (60 fps)** (gasta mais CPU do console e Wi‑Fi). |
 | Atualização: "o GitHub recusou" ou erro 403 | A 0.2.3 consultava um serviço do GitHub limitado a 60 consultas por hora por rede. Desde a 0.2.4 o console baixa um arquivo que não tem esse limite. Para sair da 0.2.3, copie a 0.2.4 para o cartão uma última vez. |
 | O menu diz "Sem conexão" em Atualização | O console precisa estar no Wi‑Fi com internet. Se a data do console estiver errada, o certificado do GitHub não é aceito: ligue o Wi‑Fi para ele acertar a hora e abra o ScreenBridge de novo. |
@@ -396,14 +375,11 @@ O menu do console também roda no computador para testes: `python3 -m screenbrid
 | Imagem travando ou atrasada | O ScreenBridge já desliga a economia de energia do Wi‑Fi enquanto você assiste. Se ainda atrasar: perfil **Latência mínima** (rede boa) ou **Economia** (rede ruim), e deixe o roteador perto. |
 | O menu mostra DESLIGADO, mas a imagem continua no PC/iPad | Corrigido na versão 0.2.1 (o console ocupado demorava a responder). Atualize o ScreenBridge. |
 | No iPad deitado, a parte de baixo da imagem fica cortada | Corrigido na versão 0.2.1. Atualize e recarregue a página no Safari. |
-| Mouse absoluto não mexe no jogo | Atualize para a 0.2.1: o modo passou a mover também um mouse comum, que mais jogos aceitam. Se o jogo não usa mouse de jeito nenhum, use **Toque** ou **Stylus do DS**. |
 | O jogo ficou mais lento | Perfil **Economia** (20 FPS, meia resolução). A transmissão para sozinha quando ninguém está assistindo. |
 | Tela preta, mas conectado | No console: menu → **Diagnóstico** (imagem abaixo). Se a captura falhar, anote a mensagem e veja `docs/TROUBLESHOOTING.md`. |
-| A stylus não mexe no DraStic | Ligue **Stylus (DS)** **antes** de abrir o jogo e use o modo **Stylus do DS** no PC/iPad. |
-| A stylus mexe mas não clica (ou mexe errado) | Use **Detectar stylus** no menu do console e mostre o analógico e o botão que o seu emulador usa. |
 | Cabo de rede: o PC/iPad não abre o endereço | Na tela **Conexão**, o selo de Cabo de rede está **INDISPONÍVEL**? O sistema não tem o driver do adaptador; use um com chip Realtek RTL8152/8153. Cabo direto: escolha **Cabo de rede** no menu e espere uns 10 s. |
 | Cabo USB: nada acontece no PC/iPad | Use um cabo de **dados** e a porta **OTG**. Se o PC não mostrar uma rede nova em 60 s, o modo se desliga sozinho. Pode ser que a placa do seu console não ligue os fios de dados nessa porta. |
-| Os controles do console pararam | Escolha **Stylus (DS) → Desligado** ou saia e entre no ScreenBridge de novo. Reiniciar o console sempre resolve. |
+| Os controles do console pararam | Saia e entre no ScreenBridge de novo. Reiniciar o console sempre resolve. |
 | Não aparece em Ports | Reinicie o console ou atualize a lista de jogos. Confira se os dois itens estão dentro de `ports`. |
 
 ![Tela de diagnóstico no console](docs/img/console-diag.png)

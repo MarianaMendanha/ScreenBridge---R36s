@@ -111,6 +111,8 @@ O RTT vem de `ping`/`pong` a cada segundo. Não inclui o atraso de varredura do 
 
 ### 5. Entrada remota (adicional, nunca substitui os controles)
 
+Desde a 0.2.5 o player só envia `touch` (tocar/clicar = toque no mesmo ponto). Os outros modos continuam no servidor, para clientes antigos e para a linha de comando, mas saíram da interface.
+
 | Modo (cliente) | Dispositivo no console | Quem consegue ler |
 |---|---|---|
 | `touch` | `ScreenBridge Touchscreen` (uinput, ST + MT slot 0, `INPUT_PROP_DIRECT`, faixa 0–639 × 0–479) | udev classifica como touchscreen; RetroArch (driver udev) e apps SDL2 com suporte a toque |
@@ -163,14 +165,15 @@ Ler a configuração do emulador seria frágil: o formato do `drastic.cfg` não 
   - pelo menu do console, no próprio processo;
   - por `ctl stylus detect`.
 
-### 8. Conexão: Wi‑Fi padrão, cabo opcional (`net/`)
+### 8. Conexão: Wi‑Fi padrão, rede do console e cabo opcional (`net/`)
 
 O transporte não muda: é sempre HTTP/WebSocket sobre IP. O que muda é o caminho do IP. Por isso não existe protocolo USB próprio, que exigiria driver no PC e não roda no Safari (sem WebUSB/Web Serial).
 
 - `links.py` classifica as interfaces pelo caminho real no sysfs: `wireless/` ou `DEVTYPE=wlan` → Wi‑Fi; `/gadget` → cabo USB; `/usb…` com `type` 1 → USB‑Ethernet. Também lista adaptadores USB de rede conhecidos que ficaram sem driver, para explicar o selo INDISPONÍVEL. O IPv4 é lido por `SIOCGIFADDR`.
 - `dhcp.py`: DISCOVER/OFFER/REQUEST/ACK/NAK/RELEASE num socket preso à interface (`SO_BINDTODEVICE`), respondendo por broadcast. Não envia rota padrão nem DNS, então o PC/iPad continua usando o Wi‑Fi/4G para a internet. Os "clientes" só contam depois do ACK.
 - `gadget.py`: `support()` só lê (`/sys/class/udc`, `dr_mode` do `usb@ff300000` no device tree, módulos `g_ether` ou `libcomposite`+`usb_f_ecm`). `UsbGadget` liga e desliga por `modprobe g_ether` ou pelo configfs (c.1 RNDIS com `os_desc` para o Windows, c.2 CDC‑ECM para macOS/Linux/iPad).
-- `manager.py`: estado das opções (active/chosen/ready/possible/unavailable, com o motivo), cabo direto depois de 8 s sem endereço, tempo limite de 60 s do modo USB, e `close()` desfaz tudo o que foi adicionado. A thread só trabalha fora do modo Wi‑Fi.
+- `hotspot.py` (**Rede do console**): quando o roteador isola os aparelhos do Wi‑Fi, nenhum endereço ou túnel local passa, porque é o roteador que descarta os pacotes entre clientes. A saída é tirar o roteador do caminho: o adaptador Wi‑Fi do console vira ponto de acesso. `support()` só lê (`pidof iwd`, `iwctl adapter <phy> show` › SupportedModes, ou `nmcli -f WIFI-PROPERTIES.AP`). Com iwd (Arch‑R) grava `/var/lib/iwd/ap/<ssid>.ap` (canal 6, `DisableHT`, `[IPv4] Address=10.66.0.1`, como o `wifictl` do Arch‑R faz para o netplay), põe o dispositivo em `Mode ap` e chama `start-profile`; o iwd dá os endereços. Com NetworkManager (ArkOS) cria a conexão `ScreenBridge-Rede` (AP, `autoconnect no`, IPv4 manual) e usa o `dhcp.py`. Ao desligar, volta o dispositivo para estação, apaga o perfil/conexão e reconecta em segundo plano (`wifictl connect`, `iwctl station … connect` ou `nmcli connection up`). Nome e senha são gerados na primeira vez (`[network] hotspot_name/password`) e mostrados como QR `WIFI:` que a câmera do iPhone/iPad reconhece.
+- `manager.py`: estado das opções (active/chosen/ready/possible/unavailable, com o motivo), cabo direto depois de 8 s sem endereço, tempo limite de 60 s do modo USB e de 5 min sem ninguém na rede do console (lista ARP + leases), e `close()` desfaz tudo o que foi adicionado. A thread só trabalha fora do modo Wi‑Fi.
 - O `hello` diz a cada cliente por qual tipo de link ele chegou (endereço local do socket → interface).
 
 Testes: sysfs falso, DHCP byte a byte e o gerenciador com relógio falso (`tests/test_net.py`). Em kernel real, um par veth faz o papel do cabo e um `udhcpc` de verdade faz o papel do PC (`tests/linux_net_check.py`).

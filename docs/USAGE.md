@@ -10,9 +10,7 @@
 |---|---|
 | Transmissão | liga/desliga o servidor |
 | Qualidade | perfil: Equilibrado, Fluido (60 fps), Latência mínima, Economia, Qualidade máx. (←/→) |
-| Stylus (DS) | Desligado, Automático, Analógico direito + R2 / + R3, Analógico esquerdo + L3 (←/→). Detectado aparece como, por ex., "An. direito + R2" |
-| Detectar stylus | **A**: mexa no console o analógico da stylus e solte, depois aperte o botão de clique. Salva e liga sozinho |
-| Conexão | Wi‑Fi (padrão), Cabo de rede, Cabo USB (experimental), com selo EM USO/ESCOLHIDO/PRONTO/POSSÍVEL/INDISPONÍVEL e o motivo. **A** ativa. Veja [Conexão por cabo](#conexão-por-cabo) |
+| Conexão | Wi‑Fi (padrão), Rede do console, Cabo de rede, Cabo USB (experimental), com selo EM USO/ESCOLHIDO/PRONTO/POSSÍVEL/INDISPONÍVEL e o motivo. **A** ativa. Veja [Conexão por cabo](#conexão-por-cabo) |
 | Iniciar com o console | autostart (systemd) |
 | Tema | 10 temas: Grafite, Rubi, Ametista, Safira, Esmeralda × Escuro/Claro (←/→). A capa do ScreenBridge no Ports segue o tema |
 | Atualização | mostra se há versão nova no GitHub; **A** baixa (SHA-256 conferido), instala mantendo a configuração e reabre o menu. Também `python3 -m screenbridge.ctl update [check]` |
@@ -20,7 +18,7 @@
 | Diagnóstico | encoder, uinput, servidor/captura, sistema, endereço |
 | Sair | fecha o menu; **a transmissão continua** |
 
-Controles: D‑pad ou analógico esquerdo, **A**/**B** ou Enter = selecionar, **SELECT**/Esc = sair. Toda mudança é gravada no `screenbridge.conf`. Perfil e tema valem na hora. Stylus e outras opções de entrada reiniciam o servidor (≈2 s).
+Controles: D‑pad ou analógico esquerdo, **A**/**B** ou Enter = selecionar, **SELECT**/Esc = sair. Toda mudança é gravada no `screenbridge.conf`. Perfil e tema valem na hora. Opções de entrada reiniciam o servidor (≈2 s).
 
 Abrir o menu já liga a transmissão (`--start`). Se o servidor estiver ocupado transmitindo e demorar a responder, o menu continua mostrando LIGADO (ele também confere se a porta está aberta e se o serviço está ativo) e **Ligar** não abre um segundo servidor.
 
@@ -33,8 +31,6 @@ cd /storage/screenbridge/server          # ou /opt/screenbridge/server
 python3 -m screenbridge.ctl status       # JSON: ligado, clientes, endereço, perfil, tema, autostart
 python3 -m screenbridge.ctl start | stop | restart
 python3 -m screenbridge.ctl preset equilibrado|fluido|latencia|economia|qualidade
-python3 -m screenbridge.ctl stylus off|auto|r2|r3|l3
-python3 -m screenbridge.ctl stylus detect
 python3 -m screenbridge.ctl theme grafite|rubi|ametista|safira|esmeralda [dark|light]
 python3 -m screenbridge.ctl autostart on|off
 python3 -m screenbridge.ctl connection             # opções de conexão e o estado de cada uma (JSON)
@@ -93,8 +89,8 @@ O ajuste é salvo neste aparelho, **um para a tela em pé e outro para deitada**
 | | Entrar em tela cheia ao iniciar | |
 | | Qualidade, FPS, Resolução, Prioridade | do **servidor** (vale para todos os clientes) |
 | | Nitidez: Nítida (padrão: amplia por pixels inteiros e realça um pouco as cores), Suave ou Pixels quadrados | só neste aparelho |
-| Controle | Modo, Sensibilidade, Enviar toques | ver abaixo |
-| No console | Perfil, Stylus, Tema do console, Autostart, Reiniciar, Configuração avançada | grava no `screenbridge.conf` do console |
+| Controle | Tocar no console pela imagem (liga/desliga; também o botão da mão na barra e a tecla T) | ver abaixo |
+| No console | Perfil, Conexão, Tema do console, Autostart, Reiniciar, Configuração avançada | grava no `screenbridge.conf` do console |
 | Desempenho | métricas e HUD | |
 
 Preferências de aparência, imagem e controle ficam no navegador (`localStorage`). **Tema:** enquanto você não escolhe um neste aparelho, a página segue o tema do console (`[ui]`), inclusive ao vivo. Escolhendo um, ele vale só aqui. *Usar o tema escolhido no console* volta a seguir o console.
@@ -103,29 +99,13 @@ Preferências de aparência, imagem e controle ficam no navegador (`localStorage
 
 ## Controle
 
-| Modo | PC | iPad | No console |
-|---|---|---|---|
-| **Toque (touchscreen)** | clicar/arrastar | tocar/arrastar | touchscreen virtual (ST + MT) |
-| **Mouse absoluto** | o ponteiro segue o mouse | tocar = clicar no ponto | mouse absoluto virtual **e** um mouse relativo levado ao mesmo ponto (para jogos que só leem mouse comum) |
-| **Mouse relativo** | clique para capturar o mouse (Esc solta) | arrastar move; toque rápido = clique | mouse relativo virtual |
-| **Stylus do DS (analógico)** | mover o mouse move a stylus; botão = botão da stylus (R2/R3…) | arrastar move; toque rápido = botão da stylus | analógico + botão escritos no próprio controle do gamepad |
-| **Somente visualizar** | — | — | nada é enviado |
+Tocar no iPad ou clicar/arrastar no PC vira toque na tela do console (touchscreen virtual, ST + MT), no mesmo ponto da imagem. Desde a 0.2.5 é o único modo do player: os modos mouse e stylus pelo analógico saíram por não funcionarem bem nos jogos. O servidor ainda aceita os eventos antigos (`absmouse`, `mouse`, `stick`) para clientes antigos.
 
 Os controles físicos continuam funcionando o tempo todo.
 
-### DraStic (Nintendo DS)
-
-O DraStic move a stylus com um analógico e toca com um botão. Nos R36S costuma ser o **analógico direito** com **R2** ou **R3**, conforme o sistema e a versão. Para controlar pelo PC/iPad:
-
-1. Menu do console › **Detectar stylus** (ou ⚙ › No console › *Detectar no console*, ou `ctl stylus detect`): mexa o analógico da stylus até o fim, solte, e aperte o botão de clique. Alternativa: **Stylus (DS)** › *Automático* (direito + R2, ou R3 se não houver R2), ou escolha direto.
-2. Abra o jogo (antes ou depois de ligar, tanto faz: desde a 0.2.2 nada é preso nem clonado, os eventos vão para o próprio controle).
-3. No PC/iPad, escolha o modo **Stylus do DS (analógico)**. Velocidade: `[input] stick_gain` (console) e Sensibilidade (aparelho).
-
-Gatilhos analógicos não servem como botão de clique (a detecção avisa). Detalhes em [ARCHITECTURE.md](ARCHITECTURE.md#gamepad-merge-cursor-da-stylus-por-analógico).
-
 ### RetroArch (melonDS / DeSmuME)
 
-Use `input_driver = udev` e, nas opções do núcleo, ponteiro do tipo *touch* ou *mouse*. No cliente, escolha **Toque** ou **Mouse absoluto**.
+Use `input_driver = udev` e, nas opções do núcleo, ponteiro do tipo *touch* ou *mouse*. O toque do PC/iPad chega como touchscreen.
 
 ## Arquivo de configuração
 
