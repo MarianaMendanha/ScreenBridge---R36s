@@ -24,7 +24,7 @@
   const prefs = {
     look: store.get("look", store.get("pixel", false) ? "pixel" : "sharp"), hud: store.get("hud", false), input: store.get("input", true),
     autoplay: store.get("autoplay", true), autofs: store.get("autofs", false),
-    smooth: store.get("smooth", true), deblock: store.get("deblock", true),
+    smooth: store.get("smooth", true), deblock: store.get("deblock", true), rtc: store.get("rtc", true),
     appearance: store.get("appearance", "dark"), accent: store.get("accent", "ametista"), keep: store.get("keep", false),
     // false = follow the theme chosen on the console (until a theme is picked here)
     ownTheme: store.get("appearance", null) !== null || store.get("accent", null) !== null,
@@ -278,7 +278,7 @@
     };
     sock.onclose = () => {
       if (ws !== sock) return;
-      ws = null; setPlaying(false);
+      ws = null; setPlaying(false); rtcClose();
       setStatus("bad", "Desconectado");
       overlay("Conexão perdida", "Tentando reconectar…");
       scheduleReconnect();
@@ -301,6 +301,7 @@
       $("conn-link").textContent = m.link ? `Esta tela está ligada por: ${m.link.label}` : "";
       $("version").textContent = `Servidor ScreenBridge ${m.version} em ${m.hostname}`;
       showTouch(m.input && m.input.modes);
+      rtcAvailable = !!m.webrtc; rtcMaybeStart(); renderRtc();
       applySettingsToUI(m.settings);
       if (m.capture_error) overlay("Erro de captura", m.capture_error);
       applyRotation();
@@ -312,16 +313,73 @@
     } else if (m.t === "settings") {
       applySettingsToUI(m);
     } else if (m.t === "stats") {
-      stats = m; renderStats();
+      stats = m; renderStats(); renderRtc();
       if (m.error && lastDrawn < 0) overlay("Erro de captura", m.error);
     } else if (m.t === "pong") {
       const t0 = pings[m.id]; delete pings[m.id];
       if (t0 !== undefined) { const r = performance.now() - t0; rtt = rtt === null ? r : rtt * 0.7 + r * 0.3; }
+    } else if (m.t === "rtc_offer") {
+      rtcOffer(m.sdp);
+    } else if (m.t === "rtc_state") {
+      rtcState(m.state, m.why);
     } else if (m.t === "restarting") {
       overlay("Aplicando configurações…", "O console está reiniciando o ScreenBridge.");
     } else if (m.t === "error") {
       overlay("Erro no console", m.msg);
     }
+  }
+
+  // ---- WebRTC ("com WebRTC" console package) ------------------------------------------
+  // Frames come over a data channel that never waits for a lost packet: a frame
+  // lost on the Wi-Fi is skipped instead of holding up the ones behind it.
+  // Everything else (and every fallback) stays on the WebSocket.
+  let rtcAvailable = false, pc = null, dc = null, rtcTimer = null, rtcNote = "";
+  function rtcMaybeStart() {
+    if (!rtcAvailable || !prefs.rtc || pc || typeof RTCPeerConnection !== "function" || !ws || ws.readyState !== 1) return;
+    rtcNote = "conectando…"; renderRtc();
+    send({ t: "rtc_start" });
+    clearTimeout(rtcTimer);
+    rtcTimer = setTimeout(() => { if (!dc || dc.readyState !== "open") { rtcClose("não conectou (a rede não deixou)"); send({ t: "rtc_stop" }); } }, 8000);
+  }
+  async function rtcOffer(sdp) {
+    rtcClose(rtcNote, true);
+    pc = new RTCPeerConnection({ iceServers: [] });
+    const mine = pc;
+    pc.ondatachannel = (e) => {
+      dc = e.channel; dc.binaryType = "arraybuffer";
+      dc.onmessage = (ev) => { if (typeof ev.data !== "string") onFrame(ev.data); };
+      dc.onclose = () => { if (pc === mine) rtcClose("fechou"); };
+    };
+    pc.onicecandidate = (e) => { if (e.candidate && e.candidate.candidate) send({ t: "rtc_cand", cand: e.candidate.candidate, mid: e.candidate.sdpMid }); };
+    try {
+      await pc.setRemoteDescription({ type: "offer", sdp });
+      const ans = await pc.createAnswer();
+      await pc.setLocalDescription(ans);
+      if (pc === mine) send({ t: "rtc_answer", sdp: pc.localDescription.sdp });
+    } catch (e) {
+      rtcClose("erro: " + (e && e.message || e)); send({ t: "rtc_stop" });
+    }
+  }
+  function rtcState(state, why) {
+    if (state === "open") { clearTimeout(rtcTimer); rtcNote = ""; }
+    else if (state === "closed" || state === "failed") rtcClose(why || state);
+    renderRtc();
+  }
+  function rtcClose(why, keepTimer) {
+    if (!keepTimer) clearTimeout(rtcTimer);
+    if (dc) { dc.onclose = null; dc.onmessage = null; try { dc.close(); } catch { } }
+    if (pc) { try { pc.close(); } catch { } }
+    pc = null; dc = null;
+    rtcNote = why || "";
+    renderRtc();
+  }
+  function renderRtc() {
+    const el = $("rtc-status");
+    if (!el) return;
+    $("row-rtc").classList.toggle("hidden", !rtcAvailable);
+    const on = stats.channel === "webrtc";
+    el.textContent = !prefs.rtc ? "Desligado: imagens pelo WebSocket." : on ? "Em uso: as imagens chegam por WebRTC." :
+      "Imagens pelo WebSocket" + (rtcNote ? " (WebRTC " + rtcNote + ")." : ".");
   }
 
   // ---- frames --------------------------------------------------------------------
@@ -548,6 +606,7 @@
       ["Bateria", f(stats.battery, 0, "%")],
       ["Quadros iguais ignorados", f(stats.skipped_unchanged, 0)],
       ["Captura / encoder", `${stats.backend || "–"} / ${stats.encoder || "–"}`],
+      ["Canal das imagens", stats.channel === "webrtc" ? "WebRTC" : stats.channel ? "WebSocket" : "–"],
     ];
     $("stats-table").innerHTML = rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
     const hud = $("hud");
@@ -597,6 +656,11 @@
   if (!LOOK_HINTS[prefs.look]) prefs.look = "sharp";
   applyLook();
   $("in-look").addEventListener("change", () => setLook($("in-look").value));
+  $("in-rtc").checked = prefs.rtc;
+  $("in-rtc").addEventListener("change", () => {
+    prefs.rtc = $("in-rtc").checked; store.set("rtc", prefs.rtc);
+    if (prefs.rtc) rtcMaybeStart(); else { rtcClose(); send({ t: "rtc_stop" }); }
+  });
   $("in-deblock").checked = prefs.deblock;
   $("in-deblock").addEventListener("change", () => { prefs.deblock = $("in-deblock").checked; store.set("deblock", prefs.deblock); if (lastImg && hasFrame) redraw(); });
   $("in-smooth").value = prefs.smooth ? "smooth" : "fast";
