@@ -3,7 +3,7 @@ name: release
 # Push a tag like v0.2.0 (or run it by hand) to build the downloads:
 #   ScreenBridge-<ver>-console.zip  -> copy to the console's ports folder
 #   ScreenBridge-<ver>-pc.zip       -> launcher that needs Python
-#   ScreenBridge.exe                -> Windows launcher, no Python needed
+#   ScreenBridge-<ver>-windows.zip  -> Windows launcher folder (ScreenBridge.exe), no Python needed
 #   GUIA.pdf                        -> illustrated guide
 # Release notes come from docs/releases/<tag>.md (write it before tagging).
 on:
@@ -51,7 +51,7 @@ jobs:
       - name: smoke test
         shell: pwsh
         run: |
-          $p = Start-Process dist\ScreenBridge.exe -ArgumentList "--no-window","--port","47899" -PassThru
+          $p = Start-Process dist\ScreenBridge\ScreenBridge.exe -ArgumentList "--no-window","--port","47899" -PassThru
           Start-Sleep 5
           $r = Invoke-RestMethod http://127.0.0.1:47899/api/launcher
           Stop-Process $p
@@ -59,7 +59,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: windows-exe
-          path: dist/ScreenBridge.exe
+          path: dist/ScreenBridge-*-windows.zip
 
   publish:
     if: startsWith(github.ref, 'refs/tags/')
