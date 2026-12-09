@@ -45,7 +45,7 @@ server/screenbridge/
   cover.py          capa do Ports no tema escolhido (PNG sem dependências + edição cuidadosa do gamelist.xml)
   console_ui/       menu no console: display.py (SDL2/ctypes) · gamepad.py (evdev) · render.py · theme.py · qr.py · font_data.py
 server/screenbridge/vendor/linux-aarch64/   libturbojpeg.so.0 (libjpeg-turbo 2.0.2, glibc ≥ 2.17)
-                    libdatachannel.so.0.24 (só no pacote -console-webrtc; glibc ≥ 2.25)
+                    libdatachannel.so.0.24 (no pacote do console; glibc ≥ 2.25)
 client/web/         index.html, app.js, gl.js (ampliação WebGL2), shaders/, style.css, logo.svg, manifest.json, sw.js, icons/ (iPad e PC, PWA)
 client/desktop/     screenbridge_desktop.py + ScreenBridge.bat / screenbridge-desktop.sh
 scripts/            ScreenBridge.sh (entrada de menu) · install/uninstall/start/stop/diagnostics/deploy
@@ -66,7 +66,7 @@ Diferença em relação à estrutura sugerida: em vez de `server/capture` etc. s
 
 **Envio só do que mudou (streaming/delta.py).** A tela é dividida em faixas de 16 linhas comparadas byte a byte com o quadro anterior. As faixas que mudaram são codificadas como JPEGs separados ("patches"). Se mais de 70% mudou, vai o quadro inteiro. O servidor guarda o patch mais recente de cada faixa, então consegue montar a mensagem para qualquer ponto de partida (`base`): o que o aparelho já mostra. Mensagem tipo 2: `<I base><H n>` + n × `<H y><H h><I len>` + JPEGs; `base = 0xFFFFFFFF` quer dizer "tudo". O navegador compõe num OffscreenCanvas, aplica na ordem de chegada e pede `refresh` se receber um patch para uma base que não tem.
 
-**WebRTC (streaming/rtc.py, pacote `-console-webrtc`).** libdatachannel 0.24.9 (MPL‑2.0, só canais de dados, OpenSSL e C++ embutidos) via `ctypes`. O servidor oferece um canal `frames` sem ordem e sem reenvio (`maxRetransmits 0`); a sinalização (oferta/resposta/candidatos), os acks e os comandos continuam no WebSocket. Como quadros podem se perder, os patches passam a ser relativos ao último quadro **confirmado** pelo aparelho, e quadros sem confirmação são dados como perdidos depois de 150–500 ms (conforme a latência medida). Se o canal não abrir em 8 s, fechar ou o quadro não couber nele, tudo segue pelo WebSocket. A biblioteca é compilada por `tools/build_libdatachannel.sh` (Debian 10 arm64) e verificada contra o aiortc por `tests/linux_webrtc_check.py`.
+**WebRTC (streaming/rtc.py, opção do aparelho, desligada de início).** libdatachannel 0.24.9 (MPL‑2.0, só canais de dados, OpenSSL e C++ embutidos) via `ctypes`. O servidor oferece um canal `frames` sem ordem e sem reenvio (`maxRetransmits 0`); a sinalização (oferta/resposta/candidatos), os acks e os comandos continuam no WebSocket. Como quadros podem se perder, os patches passam a ser relativos ao último quadro **confirmado** pelo aparelho, e quadros sem confirmação são dados como perdidos depois de 150–500 ms (conforme a latência medida). Se o canal não abrir em 8 s, fechar ou o quadro não couber nele, tudo segue pelo WebSocket. A biblioteca é compilada por `tools/build_libdatachannel.sh` (Debian 10 arm64) e verificada contra o aiortc por `tests/linux_webrtc_check.py`.
 
 ## Decisões técnicas
 

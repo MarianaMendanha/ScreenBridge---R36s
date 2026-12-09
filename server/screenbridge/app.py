@@ -369,7 +369,7 @@ class App:
         self.visitors = collections.OrderedDict()
         self.alt_port = 0  # also listening on port 80 when it is free
         self.alt_server = None
-        # WebRTC only in the "com WebRTC" package (vendor library present) and not turned off
+        # WebRTC offered when the library is there (the console package brings it) and not turned off
         self.rtc_lib = RtcLib.load() if cfg.get("stream", "webrtc") != "off" else None
         from .system.wifi import PowerSaveGuard
         self.wifi_ps = PowerSaveGuard(cfg.getbool("network", "wifi_powersave_off") and sys.platform.startswith("linux"))

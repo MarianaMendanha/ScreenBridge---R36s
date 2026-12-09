@@ -92,7 +92,7 @@ python3 tools/make_screenshots.py --themes && python3 tools/build_guide_pdf.py  
 | Interface web: temas, tela inicial, tela cheia, PWA, toque, ajustar imagem (pinça/girar) | ✅ | ✅ Chrome (PC e emulação de iPad) com fonte sintética | testar no Safari do iPad |
 | Ampliação na placa de vídeo do aparelho (xBR, FSR, Anime4K, limpar compressão) | ✅ | ✅ Chromium no Mac, quadros de teste, 2–7 ms | testar no Safari do iPad |
 | Envio só das faixas que mudaram | ✅ | ✅ testes de reconstrução + navegador (13% da tela, 3,4 KB/quadro na captura de teste) | medir com jogos e no Cortex‑A35 |
-| WebRTC (pacote `-console-webrtc`) | ✅ | ✅ Chromium ↔ servidor no Mac; biblioteca aarch64 ↔ aiortc em Linux aarch64 | testar no Wi‑Fi com iPad e PC |
+| WebRTC (opção nas configurações, desligada de início) | ✅ | ✅ Chromium ↔ servidor no Mac; biblioteca aarch64 ↔ aiortc em Linux aarch64 | testar no Wi‑Fi com iPad e PC |
 | App do PC (descoberta automática + janela) | ✅ | ✅ macOS, incluindo o binário PyInstaller | testar o `.exe` no Windows |
 | Touchscreen / mouse virtuais (uinput) | ✅ | ✅ kernel Linux aarch64 real (contêiner) | testar com RetroArch/DraStic |
 | Menu no console (SDL2, controle por evdev, temas) | ✅ | ✅ janela no macOS, evdev real em contêiner, telas renderizadas | testar em KMSDRM |
@@ -111,4 +111,4 @@ Nada marcado como pendente deve ser considerado funcionando. Limitações em [do
 
 ## Licença
 
-MIT — veja [LICENSE](LICENSE). Inclui libjpeg‑turbo (licenças BSD/IJG/zlib, em `server/screenbridge/vendor/`). O pacote `-console-webrtc` inclui também a libdatachannel (MPL‑2.0, com libjuice, usrsctp, plog, nlohmann/json e OpenSSL; licenças em `server/screenbridge/vendor/linux-aarch64/LICENSE-libdatachannel.txt`). Os shaders de ampliação em `client/web/shaders/` são xBR‑lv2 (Hyllian), FSR 1 (AMD, porte do libretro) e Anime4K (bloc97), todos MIT, com a atribuição em cada arquivo.
+MIT — veja [LICENSE](LICENSE). Inclui libjpeg‑turbo (licenças BSD/IJG/zlib, em `server/screenbridge/vendor/`). O pacote do console inclui também a libdatachannel (MPL‑2.0, com libjuice, usrsctp, plog, nlohmann/json e OpenSSL; licenças em `server/screenbridge/vendor/linux-aarch64/LICENSE-libdatachannel.txt`). Os shaders de ampliação em `client/web/shaders/` são xBR‑lv2 (Hyllian), FSR 1 (AMD, porte do libretro) e Anime4K (bloc97), todos MIT, com a atribuição em cada arquivo.

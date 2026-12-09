@@ -1,4 +1,4 @@
-"""Frames over WebRTC (optional, "com WebRTC" package).
+"""Frames over WebRTC (optional: each viewer turns it on in its settings).
 
 Why: the WebSocket runs on TCP, which delivers everything in order. When the
 Wi-Fi loses a packet, every frame behind it waits for the resend (tens to

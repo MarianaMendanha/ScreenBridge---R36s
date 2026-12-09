@@ -24,7 +24,7 @@ Este guia tem duas partes:
 | **Console** | R36S (ou outro com chip RK3326) com **Arch‑R**, **ROCKNIX**, **AmberELEC**, **dArkOS** ou **ArkOS** |
 | **Wi‑Fi no console** | O R36S **não tem Wi‑Fi interno**: use um adaptador Wi‑Fi USB na porta OTG e conecte o console à rede de casa |
 | **PC ou iPad** | Na **mesma rede Wi‑Fi** do console |
-| **Arquivos** | `ScreenBridge-0.2.5-console.zip` (console) e, se quiser o app do PC, `ScreenBridge-0.2.5-windows.zip`. Quer testar o WebRTC? Use `ScreenBridge-0.2.5-console-webrtc.zip` no lugar do primeiro (veja abaixo) |
+| **Arquivos** | `ScreenBridge-0.2.5-console.zip` (console) e, se quiser o app do PC, `ScreenBridge-0.2.5-windows.zip`. |
 
 > **Importante: Wi‑Fi ligado e na mesma rede.** O jeito padrão do ScreenBridge é pelo **Wi‑Fi** (Bluetooth não é usado). Também dá para usar cabo, com um adaptador: veja o [Passo 8](#passo-8--usar-com-cabo-opcional). Para o Wi‑Fi, antes de usar, sempre:
 >
@@ -187,14 +187,12 @@ Com esses modos aparece **Limpar a compressão**, que tira os quadradinhos do JP
 
 Marque **Entrar em tela cheia ao iniciar** (⚙ › Imagem) para entrar em tela cheia sem apertar nada.
 
-#### WebRTC (pacote `-console-webrtc`, experimental)
+#### WebRTC (experimental, desligado de início)
 
-O pacote `ScreenBridge-0.2.5-console-webrtc.zip` é igual ao normal e traz também a biblioteca de WebRTC. Com ele, as imagens vão por WebRTC sempre que o PC/iPad consegue. Quando o Wi‑Fi perde um pedaço, o quadro perdido é pulado em vez de segurar os seguintes, então há menos trancos. Se o WebRTC não conectar (por exemplo, iPad pela ponte do PC), tudo continua pelo WebSocket, como no pacote normal.
+O pacote do console já traz a biblioteca de WebRTC; você decide no aparelho se usa. Marque ⚙ › **Imagem** › **Imagens por WebRTC** e as imagens passam a ir por WebRTC sempre que o PC/iPad consegue. Quando o Wi‑Fi perde um pedaço, o quadro perdido é pulado em vez de segurar os seguintes, então há menos trancos. Se o WebRTC não conectar (por exemplo, iPad pela ponte do PC), tudo continua pelo WebSocket.
 
-- **Instalar ou trocar:** copie os dois itens do zip para a pasta `ports`, por cima dos que já estão lá. A configuração fica.
-- **Ver qual está em uso:** ⚙ › **Imagem** › **Imagens por WebRTC** diz "Em uso" ou o motivo de não estar. Em ⚙ › **Desempenho**, a linha **Canal das imagens** também mostra.
-- **Desligar sem trocar de pacote:** desmarque **Imagens por WebRTC**.
-- A **Atualização** pelo console mantém o pacote que estiver instalado.
+- **Ver qual está em uso:** a própria opção diz "Em uso" ou o motivo de não estar. Em ⚙ › **Desempenho**, a linha **Canal das imagens** também mostra.
+- A escolha vale só para o aparelho em que você marcou.
 
 ### Passo 5 — Tocar na tela
 
