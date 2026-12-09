@@ -15,6 +15,11 @@ controls always keep working, even if ScreenBridge stops or crashes.
 * While the remote is moving, the stick axes carry the remote's deflection;
   when it stops, the stick goes back to its resting value.
 * Only codes the pad really has are accepted by the kernel (others are dropped).
+
+The same injection carries the remote controller (on-screen buttons on the
+iPad/phone, keyboard or a gamepad on the PC): pad_button() and pad_stick()
+press the console's own buttons and move its sticks, so the menu and every
+game see a real press.
 """
 
 from __future__ import annotations
@@ -25,12 +30,27 @@ import threading
 import time
 
 from .stick import StickMapper, to_axis
-from .uinput import EV_ABS, EV_KEY, EV_SYN, INPUT_EVENT, code_from_name, is_gamepad, list_devices
+from .uinput import (ABS_HAT0X, ABS_HAT0Y, ABS_RX, ABS_RY, ABS_X, ABS_Y, BTN_DPAD_UP, BTN_EAST, BTN_MODE,
+                     BTN_NORTH, BTN_SELECT, BTN_SOUTH, BTN_START, BTN_THUMBL, BTN_THUMBR, BTN_TL, BTN_TL2, BTN_TR,
+                     BTN_TR2, BTN_WEST, EV_ABS, EV_KEY, EV_SYN, INPUT_EVENT, code_from_name, is_gamepad,
+                     list_devices)
 
 log = logging.getLogger("screenbridge.input.merge")
 
 TICK_MS = 10.0
 SYN_REPORT = 0
+
+# Remote controller -> console pad. Face buttons by their place, as printed
+# on the R36S (Nintendo layout: A right, B bottom, X top, Y left), which is
+# also how the console's SDL mapping names them.
+PAD_BUTTONS = {
+    "a": BTN_EAST, "b": BTN_SOUTH, "x": BTN_NORTH, "y": BTN_WEST,
+    "l1": BTN_TL, "r1": BTN_TR, "l2": BTN_TL2, "r2": BTN_TR2,
+    "select": BTN_SELECT, "start": BTN_START, "fn": BTN_MODE, "l3": BTN_THUMBL, "r3": BTN_THUMBR,
+    "up": BTN_DPAD_UP, "down": BTN_DPAD_UP + 1, "left": BTN_DPAD_UP + 2, "right": BTN_DPAD_UP + 3,
+}
+DPAD = ("up", "down", "left", "right")
+PAD_STICKS = {"left": (ABS_X, ABS_Y), "right": (ABS_RX, ABS_RY)}
 
 
 def ui_abs_rx_ry():
@@ -59,6 +79,12 @@ class GamepadMerge:
         self.driving = False
         self._stop = False
         self.thread: threading.Thread | None = None
+        self.write_lock = threading.Lock()
+        self.pad_keys: dict[str, int] = {}     # remote button name -> key code the pad has
+        self.pad_hat = False                   # d-pad is ABS_HAT0X/Y instead of keys
+        self.pad_sticks: dict[str, tuple] = {}
+        self.pad_down: set[str] = set()
+        self.pad_moved: set[str] = set()
 
     def _find(self) -> dict:
         devs = [d for d in list_devices() if not d["name"].startswith("ScreenBridge")]
@@ -95,6 +121,7 @@ class GamepadMerge:
             self.ranges[c] = (lo, hi)
             # resting value: the current one if the stick is near the middle, else the middle
             self.rest[c] = value if abs(value - centre) <= (hi - lo) // 4 else centre
+        self._setup_pad(d)
         if self.button not in d["keys"]:
             log.warning("%s has no button %s: the stylus tap will be ignored", d["name"], self.button)
         self.fd = os.open(d["path"], os.O_WRONLY | os.O_NONBLOCK | os.O_CLOEXEC)  # no grab, ever
@@ -105,7 +132,61 @@ class GamepadMerge:
                                        code_name(self.button, "BTN_"))
         log.info("stylus via %s (%s): %s", d["path"], d["name"], self.info["stylus"])
 
+    def _setup_pad(self, d: dict) -> None:
+        self.pad_keys = {n: c for n, c in PAD_BUTTONS.items() if c in d["keys"]}
+        if not all(n in self.pad_keys for n in DPAD) and ABS_HAT0X in d["abs"] and ABS_HAT0Y in d["abs"]:
+            self.pad_hat = True
+            for n in DPAD:
+                self.pad_keys.pop(n, None)
+        for name, (ax, ay) in PAD_STICKS.items():
+            if ax in d["abs"] and ay in d["abs"]:
+                self.pad_sticks[name] = (ax, ay)
+                for c in (ax, ay):
+                    if c not in self.rest:
+                        value, lo, hi = d["abs"][c][0], d["abs"][c][1], d["abs"][c][2]
+                        self.ranges[c] = (lo, hi)
+                        centre = (lo + hi) // 2
+                        self.rest[c] = value if abs(value - centre) <= (hi - lo) // 4 else centre
+        self.info["pad"] = sorted(self.pad_buttons()) + sorted("stick:" + s for s in self.pad_sticks)
+
+    def pad_buttons(self) -> list[str]:
+        return list(self.pad_keys) + (list(DPAD) if self.pad_hat else [])
+
     # -- API called from the network thread ----------------------------------
+    def pad_button(self, name: str, pressed: bool) -> None:
+        """Press or release one of the console's buttons ("a", "start", "up"…)."""
+        if name in self.pad_keys:
+            code = self.pad_keys[name]
+            if pressed == (name in self.pad_down):
+                return
+            (self.pad_down.add if pressed else self.pad_down.discard)(name)
+            self._emit([(EV_KEY, code, 1 if pressed else 0)])
+        elif self.pad_hat and name in DPAD:
+            (self.pad_down.add if pressed else self.pad_down.discard)(name)
+            hx = (1 if "right" in self.pad_down else 0) - (1 if "left" in self.pad_down else 0)
+            hy = (1 if "down" in self.pad_down else 0) - (1 if "up" in self.pad_down else 0)
+            self._emit([(EV_ABS, ABS_HAT0X, hx), (EV_ABS, ABS_HAT0Y, hy)])
+
+    def pad_stick(self, name: str, x: float, y: float) -> None:
+        """Hold a stick at (x, y), each -1..1; (0, 0) gives it back to the player."""
+        if name not in self.pad_sticks:
+            return
+        ax, ay = self.pad_sticks[name]
+        if not x and not y:
+            if name not in self.pad_moved:
+                return
+            self.pad_moved.discard(name)
+            self._emit([(EV_ABS, ax, self.rest[ax]), (EV_ABS, ay, self.rest[ay])])
+            return
+        self.pad_moved.add(name)
+        self._emit([(EV_ABS, ax, to_axis(x, *self.ranges[ax])), (EV_ABS, ay, to_axis(y, *self.ranges[ay]))])
+
+    def pad_release(self) -> None:
+        for n in list(self.pad_down):
+            self.pad_button(n, False)
+        for s in list(self.pad_moved):
+            self.pad_stick(s, 0.0, 0.0)
+
     def stick_motion(self, dx: float, dy: float) -> None:
         with self.lock:
             self.mapper.add_motion(dx, dy, time.monotonic() * 1000.0)
@@ -118,15 +199,19 @@ class GamepadMerge:
 
     def release(self) -> None:
         self.stylus(False)
+        self.pad_release()
 
     # -- worker ----------------------------------------------------------------
     def _emit(self, events) -> None:
         buf = b"".join(INPUT_EVENT.pack(0, 0, t, c, v) for t, c, v in events)
         buf += INPUT_EVENT.pack(0, 0, EV_SYN, SYN_REPORT, 0)
+        if self.fd < 0:
+            return
         try:
-            os.write(self.fd, buf)
+            with self.write_lock:  # stylus thread and network thread: never interleave two reports
+                os.write(self.fd, buf)
         except OSError as e:
-            log.warning("stylus inject failed: %s", e)
+            log.warning("gamepad inject failed: %s", e)
 
     def _run(self) -> None:
         last = time.monotonic() * 1000.0
@@ -167,6 +252,7 @@ class GamepadMerge:
         if self.thread:
             self.thread.join(timeout=1)
         if self.fd >= 0:
+            self.pad_release()
             if self.button_down or self.driving:  # never leave the stick deflected or the button held
                 self.button_down = self.driving = False
                 self._emit([(EV_ABS, self.ax, self.rest[self.ax]), (EV_ABS, self.ay, self.rest[self.ay]),

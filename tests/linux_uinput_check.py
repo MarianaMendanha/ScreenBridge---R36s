@@ -82,6 +82,7 @@ def main():
     print("PASS: uinput touchscreen + mouse events verified through evdev")
     check_absmouse_default()
     check_merge()
+    check_pad()
     check_menu_gamepad()
     check_learn()
     return 0
@@ -204,6 +205,65 @@ def check_merge():
     os.close(before)
     phys.close()
     print("PASS: stylus injects stick + R3 into the pad itself; physical buttons keep reaching the game")
+
+
+def check_pad():
+    """Remote controller (on-screen pad / keyboard / PC gamepad) presses the pad's own buttons."""
+    from screenbridge.input.merge import PAD_BUTTONS, GamepadMerge
+    axes = {c: (-1800, 1800, 16, 128) for c in (ui.ABS_X, ui.ABS_Y, ui.ABS_RX, ui.ABS_RY)}
+    keys = (ui.BTN_SOUTH, ui.BTN_EAST, ui.BTN_NORTH, ui.BTN_WEST, ui.BTN_TL, ui.BTN_TR, ui.BTN_TL2, ui.BTN_TR2,
+            ui.BTN_SELECT, ui.BTN_START, ui.BTN_MODE, ui.BTN_THUMBL, ui.BTN_THUMBR,
+            ui.BTN_DPAD_UP, ui.BTN_DPAD_UP + 1, ui.BTN_DPAD_UP + 2, ui.BTN_DPAD_UP + 3)
+    phys = ui.UInputDevice("Fake R36S Pad", keys=keys, abs_axes=axes, vendor=0x1234, product=0x5679)
+    time.sleep(0.3)
+    ensure_nodes()
+    cfg = config_mod.load(None, {"input": {"backend": "uinput", "devices": "touch", "gamepad_merge": "true",
+                                           "gamepad_device": "Fake R36S Pad", "stick_axes": "ABS_RX,ABS_RY",
+                                           "stylus_button": "BTN_TR2"}, "capture": {"backend": "drm"}})
+    mgr = InputManager(cfg)
+    time.sleep(0.2)
+    ensure_nodes()
+    assert "pad" in mgr.capabilities()["modes"], mgr.capabilities()
+    game = os.open(_node_of("Fake R36S Pad"), os.O_RDONLY | os.O_NONBLOCK)
+    for name, code in PAD_BUTTONS.items():
+        mgr.handle("c1", {"t": "input", "kind": "pad", "button": name, "action": "down"})
+        mgr.handle("c1", {"t": "input", "kind": "pad", "button": name, "action": "up"})
+        ev = read_events(game, 0.15)
+        assert (ui.EV_KEY, code, 1) in ev and (ui.EV_KEY, code, 0) in ev, (name, ev)
+    mgr.handle("c1", {"t": "input", "kind": "pad", "stick": "left", "x": 1.0, "y": -0.5})
+    ev = read_events(game, 0.15)
+    assert (ui.EV_ABS, ui.ABS_X, 1800) in ev and (ui.EV_ABS, ui.ABS_Y, -900) in ev, ev
+    # a viewer that disconnects with a button held and the stick pushed lets go of both
+    mgr.handle("c1", {"t": "input", "kind": "pad", "button": "a", "action": "down"})
+    read_events(game, 0.1)
+    mgr.release_client("c1")
+    ev = read_events(game, 0.15)
+    assert (ui.EV_KEY, ui.BTN_EAST, 0) in ev and (ui.EV_ABS, ui.ABS_X, 0) in ev and (ui.EV_ABS, ui.ABS_Y, 0) in ev, ev
+    # names that are not buttons are ignored
+    mgr.handle("c1", {"t": "input", "kind": "pad", "button": "power", "action": "down"})
+    assert read_events(game, 0.1) == [], "unknown button must send nothing"
+    mgr.close()
+    os.close(game)
+    phys.close()
+    # a pad whose d-pad is a hat (ABS_HAT0X/Y), like many USB pads
+    axes[ui.ABS_HAT0X] = axes[ui.ABS_HAT0Y] = (-1, 1, 0, 0)
+    phys = ui.UInputDevice("Fake Hat Pad", keys=(ui.BTN_SOUTH, ui.BTN_EAST, ui.BTN_START, ui.BTN_THUMBR),
+                           abs_axes=axes, vendor=0x1234, product=0x567a)
+    time.sleep(0.3)
+    ensure_nodes()
+    m = GamepadMerge("Fake Hat Pad", ("ABS_RX", "ABS_RY"), "BTN_THUMBR", 40)
+    m.start()
+    game = os.open(_node_of("Fake Hat Pad"), os.O_RDONLY | os.O_NONBLOCK)
+    m.pad_button("up", True)
+    m.pad_button("left", True)
+    ev = read_events(game, 0.15)
+    assert (ui.EV_ABS, ui.ABS_HAT0Y, -1) in ev and (ui.EV_ABS, ui.ABS_HAT0X, -1) in ev, ev
+    m.close()
+    ev = read_events(game, 0.15)
+    assert (ui.EV_ABS, ui.ABS_HAT0X, 0) in ev and (ui.EV_ABS, ui.ABS_HAT0Y, 0) in ev, ev
+    os.close(game)
+    phys.close()
+    print("PASS: remote controller presses every console button, moves the stick, lets go on disconnect; hat d-pad")
 
 
 def check_learn():

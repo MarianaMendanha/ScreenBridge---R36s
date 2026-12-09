@@ -165,6 +165,22 @@ class TestInput(unittest.TestCase):
         mgr.release_client("c1")
         self.assertFalse(p.down)
 
+    def test_pad_buttons_sticks_and_release(self):
+        mgr, _ = self._mgr()
+        b = mgr.backend
+        self.assertIn("pad", mgr.capabilities()["modes"])
+        mgr.handle("c1", {"t": "input", "kind": "pad", "button": "a", "action": "down"})
+        mgr.handle("c1", {"t": "input", "kind": "pad", "button": "up", "action": "down"})
+        mgr.handle("c1", {"t": "input", "kind": "pad", "button": "up", "action": "up"})
+        mgr.handle("c1", {"t": "input", "kind": "pad", "stick": "left", "x": 2.0, "y": "nan"})
+        self.assertEqual(b.pad_down, {"a"})
+        self.assertEqual(b.pad_sticks, {"left": (1.0, 0.0)})          # clamped, garbage -> 0
+        mgr.handle("c1", {"t": "input", "kind": "pad", "button": "power", "action": "down"})
+        mgr.handle("c1", {"t": "input", "kind": "pad", "stick": "middle", "x": 1, "y": 1})
+        self.assertEqual(b.pad_down, {"a"})
+        mgr.release_client("c1")                                       # viewer gone: nothing stays pressed
+        self.assertEqual((b.pad_down, b.pad_sticks), (set(), {}))
+
     def test_rejects_garbage(self):
         mgr, p = self._mgr()
         mgr.handle("c1", {"kind": "touch", "action": "down", "x": "nan", "y": None})

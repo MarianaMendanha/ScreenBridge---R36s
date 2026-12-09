@@ -41,9 +41,20 @@ class SimulatedBackend:
     def __init__(self, pointer: PointerState):
         self.p = pointer
         self.mouse_x, self.mouse_y = 0.5, 0.5
+        self.pad_down: set = set()   # console buttons held by the remote controller
+        self.pad_sticks: dict = {}
 
     def modes(self):
-        return ["touch", "absmouse", "mouse", "stick"]
+        return ["touch", "absmouse", "mouse", "stick", "pad"]
+
+    def pad_button(self, name, pressed):
+        (self.pad_down.add if pressed else self.pad_down.discard)(name)
+
+    def pad_stick(self, name, x, y):
+        if x or y:
+            self.pad_sticks[name] = (x, y)
+        else:
+            self.pad_sticks.pop(name, None)
 
     def touch(self, action, x, y):
         self.p.set(x, y, {"down": True, "up": False}.get(action))
@@ -71,6 +82,8 @@ class SimulatedBackend:
     def release_all(self):
         with self.p.lock:
             self.p.down = False
+        self.pad_down.clear()
+        self.pad_sticks.clear()
 
     def describe(self):
         return {"backend": self.name}

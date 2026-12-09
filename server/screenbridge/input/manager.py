@@ -7,6 +7,9 @@ Message format (JSON, client -> server):
   {"t":"input","kind":"mouse",    "action":"down|up", "button":0|1|2}
   {"t":"input","kind":"stick",    "dx":..,"dy":..}  (fractions; drives L3 cursor)
   {"t":"input","kind":"stick",    "action":"down|up"}  (stylus button)
+  {"t":"input","kind":"pad", "button":"a|b|x|y|l1|r1|l2|r2|select|start|fn|l3|r3|up|down|left|right",
+                             "action":"down|up"}        (console buttons: on-screen pad, keyboard, gamepad)
+  {"t":"input","kind":"pad", "stick":"left|right", "x":-1..1, "y":-1..1}  (0, 0 = let go)
 
 x/y are normalised to the *captured framebuffer* (clients undo their view
 rotation before sending). Each client's held buttons/touches are released
@@ -19,6 +22,9 @@ import logging
 import sys
 
 log = logging.getLogger("screenbridge.input")
+
+PAD_NAMES = frozenset(("a", "b", "x", "y", "l1", "r1", "l2", "r2", "select", "start", "fn", "l3", "r3",
+                       "up", "down", "left", "right"))
 
 
 def rotate_point(x: float, y: float, rotation: int) -> tuple[float, float]:
@@ -94,6 +100,8 @@ class UinputBackend:
             m.append("mouse")
         if self.merge:
             m.append("stick")
+            if self.merge.pad_buttons():
+                m.append("pad")
         return m
 
     def touch(self, action, x, y):
@@ -137,6 +145,14 @@ class UinputBackend:
     def stylus(self, pressed):
         if self.merge:
             self.merge.stylus(pressed)
+
+    def pad_button(self, name, pressed):
+        if self.merge:
+            self.merge.pad_button(name, pressed)
+
+    def pad_stick(self, name, x, y):
+        if self.merge:
+            self.merge.pad_stick(name, x, y)
 
     def release_all(self):
         if self.touchdev and self.touchdev.down:
@@ -229,6 +245,16 @@ class InputManager:
             if action in ("down", "up"):
                 self.backend.mouse_button(int(msg.get("button", 0) or 0), action == "down")
                 (held.add if action == "down" else held.discard)("mouse")
+        elif kind == "pad":
+            name = msg.get("button")
+            if name in PAD_NAMES and action in ("down", "up"):
+                self.backend.pad_button(name, action == "down")
+                (held.add if action == "down" else held.discard)("pad:" + name)
+            elif msg.get("stick") in ("left", "right"):
+                s = msg["stick"]
+                x, y = _clamp_delta(msg.get("x")), _clamp_delta(msg.get("y"))
+                self.backend.pad_stick(s, x, y)
+                (held.add if (x or y) else held.discard)("pad:stick:" + s)
         elif kind == "stick":
             if "dx" in msg or "dy" in msg:
                 self.backend.stick_motion(*_rot_delta(_clamp_delta(msg.get("dx")), _clamp_delta(msg.get("dy")),
