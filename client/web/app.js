@@ -32,6 +32,7 @@
     mode: store.get("mode", "touch"), sens: store.get("sens", 1),
     look: store.get("look", store.get("pixel", false) ? "pixel" : "sharp"), hud: store.get("hud", false), input: store.get("input", true),
     autoplay: store.get("autoplay", true), autofs: store.get("autofs", false),
+    region: store.get("region", "all"), smooth: store.get("smooth", true),
     appearance: store.get("appearance", "dark"), accent: store.get("accent", "ametista"), keep: store.get("keep", false),
     // false = follow the theme chosen on the console (until a theme is picked here)
     ownTheme: store.get("appearance", null) !== null || store.get("accent", null) !== null,
@@ -52,6 +53,9 @@
   let stats = {};
   let wakeLock = null;
   let hasFrame = false, msg = ["Procurando o console…", ""];
+  let lastImg = null, lastW = 0, lastH = 0; // newest drawn frame (kept to redraw on region changes)
+  // part of the console screen shown here, as fractions of the framebuffer [x0, y0, x1, y1]
+  let src = [0, 0, 1, 1];
 
   // ---- UI helpers ------------------------------------------------------------
   function setStatus(state, text) { $("status").dataset.state = state; $("status-text").textContent = text; }
@@ -275,7 +279,7 @@
     ws = sock;
     sock.onopen = () => {
       backoff = 500;
-      lastDrawn = -1; // a restarted server numbers frames from 0 again
+      lastDrawn = -1; lastQueued = -1; flushQueue(); // a restarted server numbers frames from 0 again
       send({ t: "hello", client: launcher ? "desktop" : "web" });
       setStatus("ok", "Conectado");
       if (launcher) store.set("lastHost", host);
@@ -303,7 +307,7 @@
   function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
 
   function start() { wantPlay = true; send({ t: "start" }); setPlaying(true); overlay(hasFrame ? null : "Aguardando imagem…", hasFrame ? "" : "O console está preparando a captura."); }
-  function stop() { wantPlay = false; send({ t: "stop" }); setPlaying(false); overlay("Transmissão pausada", "Toque em Iniciar para continuar."); }
+  function stop() { wantPlay = false; send({ t: "stop" }); setPlaying(false); flushQueue(); overlay("Transmissão pausada", "Toque em Iniciar para continuar."); }
 
   function onJson(m) {
     if (m.t === "hello") {
@@ -348,13 +352,59 @@
     const w = dv.getUint16(24, true), h = dv.getUint16(26, true);
     const t0 = performance.now();
     decode(new Blob([new Uint8Array(buf, 28)], { type: "image/jpeg" })).then((img) => {
-      if (seq > lastDrawn) {
-        lastDrawn = seq;
-        draw(img, w, h);
-      }
-      if (img.close) img.close();
       send({ t: "ack", seq, tc, decode_ms: +(performance.now() - t0).toFixed(2) });
+      if (seq <= lastQueued) { if (img.close) img.close(); return; }
+      lastQueued = seq;
+      if (prefs.smooth) pace(img, w, h, seq, tc);
+      else present(img, w, h, seq);
     }).catch(() => send({ t: "ack", seq, tc }));
+  }
+  let lastQueued = -1;
+  function present(img, w, h, seq) {
+    if (seq <= lastDrawn) { if (img.close) img.close(); return; }
+    lastDrawn = seq;
+    draw(img, w, h);
+    if (lastImg && lastImg !== img && lastImg.close) lastImg.close();
+    lastImg = img; lastW = w; lastH = h;
+  }
+
+  // ---- smooth motion ("Movimento: Suave") ---------------------------------------
+  // Wi-Fi delivers frames in clumps: drawn on arrival, motion stutters even at a
+  // steady capture rate. Each frame is shown at (its capture time + a delay that
+  // just covers the recent network/decode jitter), so frames come out as evenly
+  // spaced as the console captured them. Costs only that small delay (usually
+  // 10-40 ms), nothing on the console.
+  const queue = [];
+  const delays = [];
+  let target = null, rafPending = false;
+  function pace(img, w, h, seq, tc) {
+    const d = performance.now() - tc; // client clock - server clock + network/decode delay
+    delays.push(d); if (delays.length > 90) delays.shift();
+    const sorted = delays.slice().sort((a, b) => a - b);
+    const base = sorted[0], p90 = sorted[Math.floor(sorted.length * 0.9)];
+    const want = base + Math.min(120, p90 - base) + 3;
+    // follow the jitter up quickly, come back down slowly (no wobbling)
+    target = target === null || Math.abs(want - target) > 400 ? want : target + (want - target) * (want > target ? 0.25 : 0.03);
+    queue.push({ img, w, h, seq, due: tc + target });
+    while (queue.length > 6) { const old = queue.shift(); if (old.img.close) old.img.close(); }
+    if (!rafPending) { rafPending = true; requestAnimationFrame(tick); }
+  }
+  function tick() {
+    rafPending = false;
+    const now = performance.now() + 4; // half a 120 Hz refresh: show on the nearest vsync
+    let pick = -1;
+    for (let i = 0; i < queue.length; i++) if (queue[i].due <= now) pick = i;
+    if (pick >= 0) {
+      const f = queue.splice(0, pick + 1);
+      for (let i = 0; i < f.length - 1; i++) if (f[i].img.close) f[i].img.close(); // late: skip
+      const last = f[f.length - 1];
+      present(last.img, last.w, last.h, last.seq);
+    }
+    if (queue.length && !rafPending) { rafPending = true; requestAnimationFrame(tick); }
+  }
+  function flushQueue() {
+    while (queue.length) { const f = queue.shift(); if (f.img.close) f.img.close(); }
+    delays.length = 0; target = null;
   }
 
   // "Nítida": enlarge by a whole factor without smoothing (sharp edges, no
@@ -364,9 +414,57 @@
     const shown = parseFloat(canvas.style.width) || $("stage").clientWidth || lw;
     return Math.max(1, Math.min(4, Math.ceil(shown * (window.devicePixelRatio || 1) / lw - 0.05)));
   }
+  // ---- which part of the console screen to show (DS: top / bottom screen) -------
+  const REGIONS = { all: [0, 0, 1, 1], top: [0, 0, 1, 0.5], bottom: [0, 0.5, 1, 1], left: [0, 0, 0.5, 1], right: [0.5, 0, 1, 1] };
+  // Inside the chosen half, the black bars around the DS screen are trimmed:
+  // the box only grows (dark scenes never shrink it) and resets when the
+  // choice or the frame size changes.
+  let trim = null, trimKey = "", trimAt = 0;
+  const probe = document.createElement("canvas");
+  probe.width = 160; probe.height = 120;
+  const pctx = probe.getContext("2d", { willReadFrequently: true });
+  function updateTrim(img, w, h, r) {
+    const key = prefs.region + w + "x" + h;
+    if (key !== trimKey) { trimKey = key; trim = null; trimAt = 0; }
+    const now = performance.now();
+    if (now - trimAt < 500) return;
+    trimAt = now;
+    const sx = r[0] * w, sy = r[1] * h, sw = (r[2] - r[0]) * w, sh = (r[3] - r[1]) * h;
+    pctx.imageSmoothingEnabled = false;
+    pctx.drawImage(img, sx, sy, sw, sh, 0, 0, 160, 120);
+    const px = pctx.getImageData(0, 0, 160, 120).data;
+    let x0 = 160, y0 = 120, x1 = -1, y1 = -1;
+    for (let y = 0; y < 120; y++) for (let x = 0; x < 160; x++) {
+      const i = (y * 160 + x) * 4;
+      if (px[i] + px[i + 1] + px[i + 2] > 60) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    }
+    if (x1 < 0 || (x1 - x0 + 1) * (y1 - y0 + 1) < 160 * 120 * 0.15) return; // too dark to tell
+    const b = [x0 / 160, y0 / 120, (x1 + 1) / 160, (y1 + 1) / 120];
+    const nt = trim ? [Math.min(trim[0], b[0]), Math.min(trim[1], b[1]), Math.max(trim[2], b[2]), Math.max(trim[3], b[3])] : b;
+    if (!trim || nt.some((v, i) => v !== trim[i])) { trim = nt; return true; }
+  }
+  function sourceRect(img, w, h) {
+    const r = REGIONS[prefs.region] || REGIONS.all;
+    if (prefs.region === "all") { trim = null; return r; }
+    updateTrim(img, w, h, r);
+    if (!trim) return r;
+    const rw = r[2] - r[0], rh = r[3] - r[1];
+    return [r[0] + trim[0] * rw, r[1] + trim[1] * rh, r[0] + trim[2] * rw, r[1] + trim[3] * rh];
+  }
+  function setRegion(v) {
+    prefs.region = REGIONS[v] ? v : "all"; store.set("region", prefs.region);
+    $("in-region").value = prefs.region;
+    for (const b of document.querySelectorAll("#seg-region button")) b.classList.toggle("on", b.dataset.v === prefs.region);
+    if (lastImg && lastW) draw(lastImg, lastW, lastH);
+  }
+
   function draw(img, w, h) {
     const rot = effectiveRotation();
-    const lw = rot % 180 ? h : w, lh = rot % 180 ? w : h;
+    const r = sourceRect(img, w, h);
+    const sx = Math.round(r[0] * w), sy = Math.round(r[1] * h);
+    const sw = Math.max(1, Math.round(r[2] * w) - sx), sh = Math.max(1, Math.round(r[3] * h) - sy);
+    src = [sx / w, sy / h, (sx + sw) / w, (sy + sh) / h];
+    const lw = rot % 180 ? sh : sw, lh = rot % 180 ? sw : sh;
     const kk = sharpFactor(lw);
     if (canvas.width !== lw * kk || canvas.height !== lh * kk || rot !== rotation) {
       canvas.width = lw * kk; canvas.height = lh * kk; rotation = rot;
@@ -375,7 +473,7 @@
     k = kk; fbW = w; fbH = h;
     rotTransform(rot, canvas.width, canvas.height);
     ctx.imageSmoothingEnabled = prefs.look === "smooth";
-    ctx.drawImage(img, 0, 0, w * k, h * k);
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw * k, sh * k);
     drawn++;
     if (!hasFrame) hasFrame = true;
     if (playing && (msg || document.body.classList.contains("idle"))) overlay(null);
@@ -424,6 +522,7 @@
     if (prefs.hud) hud.textContent =
       `lat ${f(latency(), 0)}ms  rtt ${f(rtt, 0)}ms  fps ${f(fpsShown, 0)}\n` +
       `cap ${f(stats.capture_ms, 1)}ms enc ${f(stats.encode_ms, 1)}ms dec ${f(stats.client_decode_ms, 1)}ms\n` +
+      `ritmo ${stats.paced || "–"}  cópias refeitas ${stats.torn_retries ?? "–"}  buffer ${target === null || !delays.length ? "–" : f(target - Math.min(...delays), 0) + "ms"}\n` +
       `${f(stats.frame_kb, 0)}KB  ${f(stats.kbps / 1000, 1)}Mb/s  cpu ${f(stats.server_cpu, 0)}%/${f(stats.system_cpu, 0)}%  ${f(stats.temp_c, 0)}°C`;
   }
 
@@ -448,6 +547,14 @@
   }
   applyLook();
   $("in-look").addEventListener("change", () => { prefs.look = $("in-look").value; store.set("look", prefs.look); applyLook(); });
+  $("in-region").addEventListener("change", () => setRegion($("in-region").value));
+  for (const b of document.querySelectorAll("#seg-region button")) b.addEventListener("click", () => setRegion(b.dataset.v));
+  setRegion(prefs.region);
+  $("in-smooth").value = prefs.smooth ? "smooth" : "fast";
+  $("in-smooth").addEventListener("change", () => {
+    prefs.smooth = $("in-smooth").value === "smooth"; store.set("smooth", prefs.smooth);
+    if (!prefs.smooth) { const f = queue.pop(); flushQueue(); if (f) present(f.img, f.w, f.h, f.seq); }
+  });
   $("in-hud").checked = prefs.hud;
   $("in-hud").addEventListener("change", () => { prefs.hud = $("in-hud").checked; store.set("hud", prefs.hud); renderStats(); });
   $("in-sens").value = prefs.sens; $("out-sens").textContent = (+prefs.sens).toFixed(1);
@@ -537,16 +644,19 @@
     const r = canvas.getBoundingClientRect();
     const u = Math.min(1, Math.max(0, (clientX - r.left) / r.width));
     const v = Math.min(1, Math.max(0, (clientY - r.top) / r.height));
+    let p;
     switch (rotation) {
-      case 90: return [v, 1 - u];
-      case 180: return [1 - u, 1 - v];
-      case 270: return [1 - v, u];
-      default: return [u, v];
+      case 90: p = [v, 1 - u]; break;
+      case 180: p = [1 - u, 1 - v]; break;
+      case 270: p = [1 - v, u]; break;
+      default: p = [u, v];
     }
+    // the canvas may show only part of the screen (DS top/bottom)
+    return [src[0] + p[0] * (src[2] - src[0]), src[1] + p[1] * (src[3] - src[1])];
   }
   function toFbDelta(dxPx, dyPx) {
     const r = canvas.getBoundingClientRect();
-    const du = dxPx / r.width * prefs.sens, dv = dyPx / r.height * prefs.sens;
+    const du = dxPx / r.width * prefs.sens * (src[2] - src[0]), dv = dyPx / r.height * prefs.sens * (src[3] - src[1]);
     switch (rotation) {
       case 90: return [dv, -du];
       case 180: return [-du, -dv];

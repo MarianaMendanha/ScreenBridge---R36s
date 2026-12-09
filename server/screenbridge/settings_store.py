@@ -17,7 +17,9 @@ from . import config as config_mod
 # Quality/performance presets (all keys live in [stream]).
 PRESETS = {
     "equilibrado": {"label": "Equilibrado (recomendado)",
-                    "stream": {"fps": 30, "quality": 80, "scale": 1.0, "subsampling": "420", "max_inflight": 2}},
+                    "stream": {"fps": 30, "quality": 80, "scale": 1.0, "subsampling": "420", "max_inflight": 3}},
+    "fluido": {"label": "Fluido: 60 fps (jogos 3D/ação; usa mais CPU e Wi-Fi)",
+               "stream": {"fps": 60, "quality": 72, "scale": 1.0, "subsampling": "420", "max_inflight": 3}},
     "latencia": {"label": "Latência mínima (rede boa / cabo)",
                  "stream": {"fps": 30, "quality": 60, "scale": 1.0, "subsampling": "420", "max_inflight": 1}},
     "economia": {"label": "Economia (jogos pesados / bateria)",
@@ -152,12 +154,14 @@ def current_ui(cfg) -> dict:
 
 
 def upgrade_old_defaults(cfg) -> bool:
-    """0.2.2 raised Equilibrado from quality 70 to 80: move configs still on the old
-    Equilibrado along (any other value is the user's own choice and is kept)."""
-    old = {"fps": "30", "quality": "70", "scale": "1.0", "subsampling": "420", "max_inflight": "2"}
-    if all(cfg.get("stream", k) == v for k, v in old.items()):
-        apply_changes({"stream": {"quality": "80"}})
-        return True
+    """Move configs still on an older Equilibrado to the current one (0.2.2: quality
+    70 -> 80; 0.2.4: 3 frames in flight, so a Wi-Fi hiccup no longer stalls the
+    stream). Any other value is the user's own choice and is kept."""
+    base = {"fps": "30", "scale": "1.0", "subsampling": "420", "max_inflight": "2"}
+    for q in ("70", "80"):
+        if all(cfg.get("stream", k) == v for k, v in dict(base, quality=q).items()):
+            apply_changes({"stream": {"quality": "80", "max_inflight": "3"}})
+            return True
     return False
 
 

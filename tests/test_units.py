@@ -4,6 +4,9 @@ import asyncio
 import io
 import os
 import sys
+import threading
+import time
+import types
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
@@ -287,3 +290,59 @@ class TestConfig(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FakeFlipSource:
+    """Game flipping two buffers every `period` seconds (like a 60 Hz emulator)."""
+
+    def __init__(self, period):
+        self.period, self.t0 = period, time.monotonic()
+
+    def scanout_id(self):
+        return 1 + int((time.monotonic() - self.t0) / self.period) % 2
+
+    def frame_no(self):
+        return int((time.monotonic() - self.t0) / self.period)
+
+
+class TestFlipPacing(unittest.TestCase):
+    def pump(self, src):
+        from screenbridge.app import FramePump
+        app = types.SimpleNamespace(demand=threading.Event())
+        app.demand.set()
+        p = FramePump.__new__(FramePump)
+        p.app, p.source, p.stop_flag = app, src, False
+        p.next_t, p.last_grab, p.last_sid, p.flip_seen, p.flip_paced = time.monotonic(), 0.0, 0, -9.0, False
+        return p
+
+    def test_follows_game_flips_evenly(self):
+        src = FakeFlipSource(1 / 60)
+        p = self.pump(src)
+        frames = []
+        for _ in range(40):
+            p.pace(30)
+            frames.append(src.frame_no())
+        self.assertTrue(p.flip_paced)
+        steps = [b - a for a, b in zip(frames[15:], frames[16:])]
+        # 60 Hz game, 30 fps cap: every second game frame, never 1 then 3
+        self.assertGreaterEqual(steps.count(2), len(steps) - 2, steps)
+
+    def test_timer_without_flips(self):
+        p = self.pump(types.SimpleNamespace(scanout_id=lambda: 7))
+        t0 = time.monotonic()
+        for _ in range(10):
+            p.pace(50)
+        self.assertFalse(p.flip_paced)
+        self.assertAlmostEqual(time.monotonic() - t0, 0.2, delta=0.06)
+
+
+class TestTornCopy(unittest.TestCase):
+    def test_copy_again_when_buffer_flipped_during_copy(self):
+        cap = drm.DrmCapture.__new__(drm.DrmCapture)
+        cap.torn_retries, cap.cur_plane = 0, 0
+        copies = iter([("old", 5, 100), ("new", 5, 101)])
+        cap._copy_current = lambda t0: next(copies)
+        ids = iter([101, 101])  # flipped to 101 while copying 100; 101 still on screen after
+        cap.scanout_id = lambda: next(ids)
+        self.assertEqual(cap.grab(), "new")
+        self.assertEqual(cap.torn_retries, 1)

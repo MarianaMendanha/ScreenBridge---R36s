@@ -128,7 +128,11 @@ class TestQualityUpgrade(TempProject):
                                         "max_inflight": "2"}})
         self.assertTrue(store.upgrade_old_defaults(self.cfg()))
         self.assertEqual(self.cfg().get("stream", "quality"), "80")
+        self.assertEqual(self.cfg().get("stream", "max_inflight"), "3")
         self.assertEqual(store.current_profile(self.cfg())["preset"], "equilibrado")
+        store.apply_changes({"stream": {"quality": "80", "max_inflight": "2"}})  # 0.2.2's Equilibrado
+        self.assertTrue(store.upgrade_old_defaults(self.cfg()))
+        self.assertEqual(self.cfg().get("stream", "max_inflight"), "3")
         store.apply_changes({"stream": {"quality": "70", "fps": "25"}})
         self.assertFalse(store.upgrade_old_defaults(self.cfg()))
         self.assertEqual(self.cfg().get("stream", "quality"), "70")

@@ -124,6 +124,57 @@ class FramePump(threading.Thread):
         self.skipped = 0
         self.error: str | None = None
         self.info: dict = {}
+        self.next_t = time.monotonic()
+        self.last_grab = 0.0
+        self.last_sid = 0       # buffer on screen at the last poll (DRM page flips)
+        self.flip_seen = -9.0   # when the game last flipped buffers
+        self.flip_paced = False
+
+    POLL_S = 0.002
+
+    def pace(self, fps: int) -> None:
+        """Wait for the moment to capture.
+
+        Games that page-flip (double/triple buffering, as most emulators do on
+        KMS) are captured right after a flip, once at least one frame interval
+        has passed: each capture is one whole new game frame and they keep the
+        game's own rhythm. Capturing on a free-running timer instead sampled the
+        game at a drifting phase, so frames came uneven (some twice, some
+        skipped) and 3D games looked choppy. Without flips (single buffer,
+        fbdev, synthetic): a steady timer, as before.
+        """
+        interval = 1.0 / fps
+        scan = getattr(self.source, "scanout_id", None)
+        if scan is None:
+            now = time.monotonic()
+            if self.next_t > now:
+                time.sleep(self.next_t - now)
+            now = time.monotonic()
+            self.next_t = self.next_t + interval if now - self.next_t < interval else now + interval
+            return
+        earliest = self.last_grab + interval - min(0.006, interval * 0.25)
+        new_flip = False
+        while not self.stop_flag and self.app.demand.is_set():
+            sid = scan()
+            now = time.monotonic()
+            if sid and sid != self.last_sid:
+                if self.last_sid:
+                    self.flip_seen = now
+                    if now >= earliest:
+                        new_flip = True
+                self.last_sid = sid
+            if now - self.flip_seen < 1.0:  # the game is flipping: follow it
+                # (no flip for 250 ms = screen not changing; capture anyway, unchanged frames are skipped)
+                if new_flip or now - self.last_grab > 0.25:
+                    self.flip_paced = True
+                    self.next_t = now + interval
+                    break
+            elif now >= self.next_t:
+                self.flip_paced = False
+                self.next_t = self.next_t + interval if now - self.next_t < interval else now + interval
+                break
+            time.sleep(self.POLL_S)
+        self.last_grab = time.monotonic()
 
     def _ensure_open(self) -> bool:
         if self.source is not None:
@@ -155,7 +206,6 @@ class FramePump(threading.Thread):
         app = self.app
         skip_unchanged = app.cfg.getbool("capture", "skip_unchanged")
         idle_release = app.cfg.getfloat("stream", "idle_release_s")
-        next_t = time.monotonic()
         while not self.stop_flag:
             if not app.demand.wait(0.25):
                 if self.source is not None and time.monotonic() - self.idle_since > idle_release \
@@ -168,12 +218,9 @@ class FramePump(threading.Thread):
                 time.sleep(2.0)
                 continue
             s = app.settings
-            interval = 1.0 / s.fps
-            now = time.monotonic()
-            if next_t > now:
-                time.sleep(next_t - now)
-            now = time.monotonic()
-            next_t = next_t + interval if now - next_t < interval else now + interval
+            self.pace(s.fps)
+            if self.stop_flag or not app.demand.is_set():
+                continue
             try:
                 frame = self.source.grab()
             except Exception as e:  # noqa: BLE001 - e.g. mode change; reopen
@@ -371,7 +418,8 @@ class App:
                     "skipped_unchanged": p.skipped, "e2e_ms": round(c.e2e.get(), 1),
                     "client_decode_ms": round(c.decode.get(), 2), "clients": len(self.clients),
                     "backend": p.info.get("backend"), "encoder": p.info.get("encoder"),
-                    "error": p.error, **self.sys_sample,
+                    "error": p.error, "paced": "flip" if p.flip_paced else "timer",
+                    "torn_retries": getattr(p.source, "torn_retries", 0), **self.sys_sample,
                 }
                 try:
                     c.ws.send_text(json.dumps(stats))
@@ -680,7 +728,7 @@ def main(argv=None) -> int:
     try:
         if settings_store.upgrade_old_defaults(cfg):
             cfg = config_mod.load(args.config, overrides)
-            log.info("Equilibrado: image quality raised from 70 to 80")
+            log.info("Equilibrado updated (quality 80, 3 frames in flight)")
     except (OSError, ValueError) as e:
         log.warning("could not update the config: %s", e)
     app = App(cfg)

@@ -42,7 +42,7 @@ DEFAULTS: dict[str, dict[str, str]] = {
         # 420 (fastest, smallest) | 422 | 444 (sharpest)
         "subsampling": "420",
         # Frames in flight per client before we wait for an ack.
-        "max_inflight": "2",
+        "max_inflight": "3",
         # Release capture resources after N seconds without viewers.
         "idle_release_s": "10",
         # auto | turbojpeg | pillow

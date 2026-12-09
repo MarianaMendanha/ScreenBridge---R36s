@@ -118,6 +118,8 @@ class DrmCapture(CaptureSource):
         self.crtcs: list[int] = []
         self.cache: dict[int, _Mapping] = {}
         self.last_info: dict = {}
+        self.cur_plane = 0  # plane (or -CRTC id) whose buffer we copied last
+        self.torn_retries = 0
 
     # -- lifecycle -----------------------------------------------------------
     def open(self) -> None:
@@ -184,25 +186,42 @@ class DrmCapture(CaptureSource):
         # fields: ptr, count_conn, crtc_id, fb_id, x, y, gamma, mode_valid, mode...
         return {"crtc_id": v[2], "fb_id": v[3], "mode_valid": v[7], "hdisplay": v[9], "vdisplay": v[14], "vrefresh": v[19]}
 
-    def active_fbs(self) -> list[int]:
-        """fb ids currently scanned out, best candidate first."""
-        fbs: list[int] = []
+    def _active(self) -> list:
+        """(fb id, source) currently scanned out; source = plane id, or -CRTC id."""
+        out = []
         for pid in self.planes:
             try:
                 crtc, fb = self._get_plane(pid)
             except OSError:
                 continue
             if crtc and fb:
-                fbs.append(fb)
-        if not fbs:
+                out.append((fb, pid))
+        if not out:
             for c in self.crtcs:
                 try:
                     info = self._get_crtc(c)
                 except OSError:
                     continue
                 if info["mode_valid"] and info["fb_id"]:
-                    fbs.append(info["fb_id"])
-        return fbs
+                    out.append((info["fb_id"], -c))
+        return out
+
+    def active_fbs(self) -> list[int]:
+        """fb ids currently scanned out, best candidate first."""
+        return [fb for fb, _src in self._active()]
+
+    def scanout_id(self) -> int:
+        """Buffer on screen right now (one cheap ioctl). Changes on every page flip
+        of a double/triple-buffered game, so the pump can capture each new frame."""
+        src = self.cur_plane
+        try:
+            if src > 0:
+                return self._get_plane(src)[1]
+            if src < 0:
+                return self._get_crtc(-src)["fb_id"]
+        except OSError:
+            pass
+        return 0
 
     # -- mapping --------------------------------------------------------------
     def _fb_info(self, fb_id: int) -> dict:
@@ -287,17 +306,31 @@ class DrmCapture(CaptureSource):
 
     # -- grab -----------------------------------------------------------------
     def grab(self) -> Frame:
+        """Copy the buffer on screen. A game draws its next frame into the buffer
+        it just replaced: if it flips while we copy, our copy gets a *newer*
+        frame mixed in and the next grab (the other buffer) looks older, so motion
+        went back and forth. So: after copying, check the buffer is still the one
+        on screen (it is then never being drawn into) and copy again if not."""
         t0 = time.monotonic()
-        fbs = self.active_fbs()
-        if not fbs:
+        for attempt in range(3):
+            frame, src_id, fb_id = self._copy_current(t0)
+            if src_id == 0 or attempt == 2 or self.scanout_id() == fb_id:
+                break
+            self.torn_retries += 1
+        return frame
+
+    def _copy_current(self, t0: float):
+        act = self._active()
+        if not act:
             raise CaptureError("no active framebuffer (display off?)")
         # Choose the largest active plane (usually the game's primary plane).
-        best = None
-        for fb in fbs:
+        best, best_src = None, 0
+        for fb, src_id in act:
             m = self._mapping_for(fb)
             if best is None or m.width * m.height > best.width * best.height:
-                best = m
+                best, best_src = m, src_id
         m = best
+        self.cur_plane = best_src
         size = m.pitch * m.height
         sync = m.dmabuf_fd >= 0
         if sync:
@@ -312,9 +345,11 @@ class DrmCapture(CaptureSource):
             except OSError:
                 pass
         t1 = time.monotonic()
-        return Frame(data, m.width, m.height, m.pitch, m.fmt, t_capture=t0 * 1000.0, capture_ms=(t1 - t0) * 1000.0)
+        return (Frame(data, m.width, m.height, m.pitch, m.fmt, t_capture=t0 * 1000.0, capture_ms=(t1 - t0) * 1000.0),
+                best_src, m.fb_id)
 
     def describe(self) -> dict:
-        d = {"backend": self.name, "device": self.device, "planes": len(self.planes), "crtcs": len(self.crtcs)}
+        d = {"backend": self.name, "device": self.device, "planes": len(self.planes), "crtcs": len(self.crtcs),
+             "torn_retries": self.torn_retries}
         d.update(self.last_info)
         return d

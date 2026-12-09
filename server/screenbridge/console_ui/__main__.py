@@ -36,7 +36,7 @@ use_theme(None)
 
 PRESET_ORDER = list(PRESETS)
 STYLUS_ORDER = list(STYLUS)
-SHORT = {"equilibrado": "Equilibrado", "latencia": "Latência mínima", "economia": "Economia",
+SHORT = {"equilibrado": "Equilibrado", "fluido": "Fluido (60 fps)", "latencia": "Latência mínima", "economia": "Economia",
          "qualidade": "Qualidade máx.", "personalizado": "Personalizado",
          "off": "Desligado", "auto": "Automático", "r2": "Analógico dir. + R2",
          "r3": "Analógico dir. + R3", "l3": "Analógico esq. + L3"}

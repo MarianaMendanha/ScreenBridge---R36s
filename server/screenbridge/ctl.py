@@ -3,7 +3,7 @@
 CLI (advanced users, via SSH):
   python3 -m screenbridge.ctl status
   python3 -m screenbridge.ctl start | stop | restart
-  python3 -m screenbridge.ctl preset equilibrado|latencia|economia|qualidade
+  python3 -m screenbridge.ctl preset equilibrado|fluido|latencia|economia|qualidade
   python3 -m screenbridge.ctl stylus off|auto|r2|r3|l3
   python3 -m screenbridge.ctl stylus detect           (move the stylus stick, then press its button)
   python3 -m screenbridge.ctl autostart on|off
