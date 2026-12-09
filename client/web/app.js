@@ -222,6 +222,10 @@
     canvas.style.top = Math.round((st.height - h) / 2 + v.y * st.height) + "px";
   }
 
+  // Re-fit whenever the stage changes size (toolbar shown/hidden, iPad rotated,
+  // Safari bars): fitting only on frame-size changes left the image cut off.
+  if (window.ResizeObserver) new ResizeObserver(() => layout()).observe($("stage"));
+
   function effectiveRotation() {
     const r = view().rot;
     if (r !== "auto") return parseInt(r, 10) || 0;
