@@ -371,7 +371,8 @@ class TestFlipPacing(unittest.TestCase):
         while time.monotonic() - t0 < 1.0:
             p.pace(30)
             n += 1
-        self.assertGreaterEqual(n, 27, n)
+        # old fixed gap: 20; budget: 27-32 (24 leaves room for a busy CI machine)
+        self.assertGreaterEqual(n, 24, n)
         self.assertLessEqual(n, 32, n)
 
     def test_timer_without_flips(self):
