@@ -33,7 +33,7 @@ HERE = Path(__file__).resolve().parent
 WEB_CANDIDATES = [HERE / "web", HERE.parent / "web"]
 if getattr(sys, "_MEIPASS", None):  # PyInstaller one-file build
     WEB_CANDIDATES.insert(0, Path(sys._MEIPASS) / "web")
-VERSION = "0.2.1"
+VERSION = "0.2.2"
 
 
 def find_web_root() -> Path:
