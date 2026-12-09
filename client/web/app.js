@@ -32,7 +32,7 @@
     mode: store.get("mode", "touch"), sens: store.get("sens", 1),
     look: store.get("look", store.get("pixel", false) ? "pixel" : "sharp"), hud: store.get("hud", false), input: store.get("input", true),
     autoplay: store.get("autoplay", true), autofs: store.get("autofs", false),
-    region: store.get("region", "all"), smooth: store.get("smooth", true),
+    smooth: store.get("smooth", true),
     appearance: store.get("appearance", "dark"), accent: store.get("accent", "ametista"), keep: store.get("keep", false),
     // false = follow the theme chosen on the console (until a theme is picked here)
     ownTheme: store.get("appearance", null) !== null || store.get("accent", null) !== null,
@@ -53,9 +53,7 @@
   let stats = {};
   let wakeLock = null;
   let hasFrame = false, msg = ["Procurando o console…", ""];
-  let lastImg = null, lastW = 0, lastH = 0; // newest drawn frame (kept to redraw on region changes)
-  // part of the console screen shown here, as fractions of the framebuffer [x0, y0, x1, y1]
-  let src = [0, 0, 1, 1];
+  let lastImg = null; // newest drawn frame
 
   // ---- UI helpers ------------------------------------------------------------
   function setStatus(state, text) { $("status").dataset.state = state; $("status-text").textContent = text; }
@@ -365,7 +363,7 @@
     lastDrawn = seq;
     draw(img, w, h);
     if (lastImg && lastImg !== img && lastImg.close) lastImg.close();
-    lastImg = img; lastW = w; lastH = h;
+    lastImg = img;
   }
 
   // ---- smooth motion ("Movimento: Suave") ---------------------------------------
@@ -414,65 +412,9 @@
     const shown = parseFloat(canvas.style.width) || $("stage").clientWidth || lw;
     return Math.max(1, Math.min(4, Math.ceil(shown * (window.devicePixelRatio || 1) / lw - 0.05)));
   }
-  // ---- which part of the console screen to show (DS: top / bottom screen) -------
-  const REGIONS = { all: [0, 0, 1, 1], top: [0, 0, 1, 0.5], bottom: [0, 0.5, 1, 1], left: [0, 0, 0.5, 1], right: [0.5, 0, 1, 1] };
-  // Inside the chosen half, the black bars around the DS screen are trimmed:
-  // the box only grows (dark scenes never shrink it) and resets when the
-  // choice or the frame size changes.
-  let trim = null, trimKey = "", trimAt = 0;
-  const probe = document.createElement("canvas");
-  probe.width = 160; probe.height = 120;
-  const pctx = probe.getContext("2d", { willReadFrequently: true });
-  function updateTrim(img, w, h, r) {
-    const key = prefs.region + w + "x" + h;
-    if (key !== trimKey) { trimKey = key; trim = null; trimAt = 0; }
-    const now = performance.now();
-    if (now - trimAt < 500) return;
-    trimAt = now;
-    const sx = r[0] * w, sy = r[1] * h, sw = (r[2] - r[0]) * w, sh = (r[3] - r[1]) * h;
-    pctx.imageSmoothingEnabled = false;
-    pctx.drawImage(img, sx, sy, sw, sh, 0, 0, 160, 120);
-    const px = pctx.getImageData(0, 0, 160, 120).data;
-    // background = the colour of the four corners (black or the emulator's border);
-    // corners that differ mean the screen fills the area: nothing to trim
-    const at = (x, y) => (y * 160 + x) * 4;
-    const near = (i, j) => Math.abs(px[i] - px[j]) + Math.abs(px[i + 1] - px[j + 1]) + Math.abs(px[i + 2] - px[j + 2]) <= 36;
-    const bg = at(0, 0);
-    if (![at(159, 0), at(0, 119), at(159, 119)].every((c) => near(c, bg))) return;
-    // a column/row is part of the screen when a fair share of it differs from the
-    // background: small marks outside the screen (FPS counter, icons) don't count
-    const cols = new Uint16Array(160), rows = new Uint16Array(120);
-    for (let y = 0; y < 120; y++) for (let x = 0; x < 160; x++) if (!near(at(x, y), bg)) { cols[x]++; rows[y]++; }
-    let x0 = 160, y0 = 120, x1 = -1, y1 = -1;
-    for (let x = 0; x < 160; x++) if (cols[x] >= 12) { if (x < x0) x0 = x; x1 = x; }
-    for (let y = 0; y < 120; y++) if (rows[y] >= 16) { if (y < y0) y0 = y; y1 = y; }
-    if (x1 < 0 || (x1 - x0 + 1) * (y1 - y0 + 1) < 160 * 120 * 0.15) return; // too dark to tell
-    const b = [x0 / 160, y0 / 120, (x1 + 1) / 160, (y1 + 1) / 120];
-    const nt = trim ? [Math.min(trim[0], b[0]), Math.min(trim[1], b[1]), Math.max(trim[2], b[2]), Math.max(trim[3], b[3])] : b;
-    if (!trim || nt.some((v, i) => v !== trim[i])) { trim = nt; return true; }
-  }
-  function sourceRect(img, w, h) {
-    const r = REGIONS[prefs.region] || REGIONS.all;
-    if (prefs.region === "all") { trim = null; return r; }
-    updateTrim(img, w, h, r);
-    if (!trim) return r;
-    const rw = r[2] - r[0], rh = r[3] - r[1];
-    return [r[0] + trim[0] * rw, r[1] + trim[1] * rh, r[0] + trim[2] * rw, r[1] + trim[3] * rh];
-  }
-  function setRegion(v) {
-    prefs.region = REGIONS[v] ? v : "all"; store.set("region", prefs.region);
-    $("in-region").value = prefs.region;
-    for (const b of document.querySelectorAll("#seg-region button")) b.classList.toggle("on", b.dataset.v === prefs.region);
-    if (lastImg && lastW) draw(lastImg, lastW, lastH);
-  }
-
   function draw(img, w, h) {
     const rot = effectiveRotation();
-    const r = sourceRect(img, w, h);
-    const sx = Math.round(r[0] * w), sy = Math.round(r[1] * h);
-    const sw = Math.max(1, Math.round(r[2] * w) - sx), sh = Math.max(1, Math.round(r[3] * h) - sy);
-    src = [sx / w, sy / h, (sx + sw) / w, (sy + sh) / h];
-    const lw = rot % 180 ? sh : sw, lh = rot % 180 ? sw : sh;
+    const lw = rot % 180 ? h : w, lh = rot % 180 ? w : h;
     const kk = sharpFactor(lw);
     if (canvas.width !== lw * kk || canvas.height !== lh * kk || rot !== rotation) {
       canvas.width = lw * kk; canvas.height = lh * kk; rotation = rot;
@@ -481,7 +423,7 @@
     k = kk; fbW = w; fbH = h;
     rotTransform(rot, canvas.width, canvas.height);
     ctx.imageSmoothingEnabled = prefs.look === "smooth";
-    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw * k, sh * k);
+    ctx.drawImage(img, 0, 0, w * k, h * k);
     drawn++;
     if (!hasFrame) hasFrame = true;
     if (playing && (msg || document.body.classList.contains("idle"))) overlay(null);
@@ -555,9 +497,6 @@
   }
   applyLook();
   $("in-look").addEventListener("change", () => { prefs.look = $("in-look").value; store.set("look", prefs.look); applyLook(); });
-  $("in-region").addEventListener("change", () => setRegion($("in-region").value));
-  for (const b of document.querySelectorAll("#seg-region button")) b.addEventListener("click", () => setRegion(b.dataset.v));
-  setRegion(prefs.region);
   $("in-smooth").value = prefs.smooth ? "smooth" : "fast";
   $("in-smooth").addEventListener("change", () => {
     prefs.smooth = $("in-smooth").value === "smooth"; store.set("smooth", prefs.smooth);
@@ -659,12 +598,11 @@
       case 270: p = [1 - v, u]; break;
       default: p = [u, v];
     }
-    // the canvas may show only part of the screen (DS top/bottom)
-    return [src[0] + p[0] * (src[2] - src[0]), src[1] + p[1] * (src[3] - src[1])];
+    return p;
   }
   function toFbDelta(dxPx, dyPx) {
     const r = canvas.getBoundingClientRect();
-    const du = dxPx / r.width * prefs.sens * (src[2] - src[0]), dv = dyPx / r.height * prefs.sens * (src[3] - src[1]);
+    const du = dxPx / r.width * prefs.sens, dv = dyPx / r.height * prefs.sens;
     switch (rotation) {
       case 90: return [dv, -du];
       case 180: return [-du, -dv];

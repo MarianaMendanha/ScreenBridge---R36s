@@ -332,6 +332,4 @@ body.adjusting .mini, body.adjusting .hud, body.adjusting .overlay { display: no
   .adjust .segmented { margin: 6px 0; }
   .adjust .segmented button { padding: 5px 0; }
   .adjust-row.end { margin-top: 4px; }
-  .adjust #seg-fit { display: inline-grid; width: calc(58% - 4px); vertical-align: middle; }
-  .adjust #seg-region { display: inline-grid; width: 42%; vertical-align: middle; }
 }

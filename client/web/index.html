@@ -93,11 +93,6 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
       <button data-v="stretch" title="Preenche esticando a imagem">Esticar</button>
       <button data-v="integer" title="Escala inteira, pixels perfeitos">Pixel</button>
     </div>
-    <div class="segmented" id="seg-region" role="radiogroup" aria-label="Parte da tela">
-      <button data-v="all" title="A tela inteira do console">Tudo</button>
-      <button data-v="top" title="Só a metade de cima (DS: tela de cima)">Cima</button>
-      <button data-v="bottom" title="Só a metade de baixo (DS: tela de toque)">Baixo</button>
-    </div>
     <div class="adjust-row">
       <button id="adj-rot-l" class="btn icon" title="Girar para a esquerda" aria-label="Girar para a esquerda"><svg><use href="#i-rotl"/></svg></button>
       <span id="adj-rot" class="adj-val">0°</span>
@@ -178,11 +173,9 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
         <select id="in-inflight"><option value="1">Latência mínima</option><option value="2">Equilíbrio</option><option value="3" selected>Fluidez (Wi-Fi, recomendado)</option></select></label>
       <label class="field"><span>Nitidez</span>
         <select id="in-look"><option value="sharp">Nítida (recomendado)</option><option value="smooth">Suave</option><option value="pixel">Pixels quadrados</option></select></label>
-      <label class="field"><span>Mostrar</span>
-        <select id="in-region"><option value="all">A tela inteira do console</option><option value="top">Só a metade de cima (DS: tela de cima)</option><option value="bottom">Só a metade de baixo (DS: tela de toque)</option><option value="left">Só a metade esquerda (DS lado a lado)</option><option value="right">Só a metade direita (DS lado a lado)</option></select></label>
       <label class="field"><span>Movimento</span>
         <select id="in-smooth"><option value="smooth">Suave (recomendado)</option><option value="fast">Menor atraso</option></select></label>
-      <p class="hint">Suave mostra os quadros no mesmo ritmo em que o console os capturou, sem os trancos do Wi‑Fi (custa uns milissegundos de atraso, nada no console). Em Mostrar, as bordas pretas em volta da tela do DS são cortadas sozinhas.</p>
+      <p class="hint">Suave mostra os quadros no mesmo ritmo em que o console os capturou, sem os trancos do Wi‑Fi (custa uns milissegundos de atraso, nada no console).</p>
       <p class="hint">Nítida amplia a imagem do console sem borrar e realça um pouco as cores.</p>
     </div>
   </section>

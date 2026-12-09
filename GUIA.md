@@ -147,8 +147,6 @@ Toque no botão **Ajustar imagem** (ícone de recorte, na barra; em tela cheia e
 
 Toque em **Pronto** para voltar a jogar. Enquanto o ajuste está aberto, os toques **não** vão para o console.
 
-**Jogos de DS:** em ⚙ › **Ajustar imagem**, os botões **Tudo / Cima / Baixo** escolhem o que aparece no PC/iPad: a tela inteira do console, só a tela de cima ou só a tela de toque, já sem as bordas pretas. O toque continua caindo no lugar certo. O console continua mostrando as duas telas, do jeito do DraStic (ele desenha as duas na mesma tela, então não dá para o console mostrar uma e o PC a outra). Em ⚙ › **Imagem** › **Mostrar** também tem *metade esquerda/direita* para o layout lado a lado.
-
 **Movimento:** em ⚙ › **Imagem** › **Movimento**, **Suave** (padrão) mostra os quadros no mesmo ritmo em que o console os capturou, sem os trancos do Wi‑Fi. **Menor atraso** mostra cada quadro assim que chega.
 
 **Nitidez:** em ⚙ › **Imagem** › **Nitidez**, o padrão **Nítida** amplia a imagem do console sem borrar e realça um pouco as cores. **Suave** é a imagem amaciada de antes, e **Pixels quadrados** deixa cada pixel bem marcado.
