@@ -85,7 +85,7 @@ Rode o diagnóstico **com um jogo aberto** (via SSH): ele salva `/tmp/screenbrid
 
 ## PC e iPad
 
-- **Windows (app)**: extraia `ScreenBridge-<versão>-windows.zip` e abra `ScreenBridge.exe` de dentro da pasta (não tire ele de lá: a pasta `_internal` precisa estar junto). Se o Windows mostrar "O Windows protegeu o computador", clique em **Mais informações › Executar assim mesmo**: o aviso aparece para qualquer programa sem certificado de assinatura pago, não é vírus. Procura o console na rede (UDP 47800) e abre uma janela do Edge/Chrome em modo app. Permita no firewall (rede privada).
+- **Windows (app)**: extraia `ScreenBridge-<versão>-windows.zip` e abra `ScreenBridge.exe` de dentro da pasta `ScreenBridge-Windows` (não tire ele de lá: a pasta `_internal` precisa estar junto). Se o Windows mostrar "O Windows protegeu o computador", clique em **Mais informações › Executar assim mesmo**: o aviso aparece para qualquer programa sem certificado de assinatura pago, não é vírus. Procura o console na rede (UDP 47800) e abre uma janela do Edge/Chrome em modo app. Permita no firewall (rede privada).
 - **Windows/macOS/Linux (Python)**: `ScreenBridge.bat` ou `screenbridge-desktop.sh` do pacote `-pc.zip`, ou `python3 client/desktop/screenbridge_desktop.py`.
 - **Qualquer navegador**: `http://IP-DO-CONSOLE:8090/`.
 - **iPad**: escaneie o QR do console, abra no Safari e use *Compartilhar › Adicionar à Tela de Início*. O ícone abre em tela cheia, como um app.

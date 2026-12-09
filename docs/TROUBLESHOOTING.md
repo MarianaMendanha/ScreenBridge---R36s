@@ -61,6 +61,12 @@ sh ../scripts/diagnostics.sh       # sistema, dispositivos, rede (somente leitur
 - Perfil **Latência mínima** em rede boa, **Equilibrado** em rede instável.
 - **Economia** (20 FPS, 50%) se o console estiver sobrecarregado.
 - HUD (⚙ › Desempenho): `enc` alto → console sobrecarregado; `rtt` alto → rede.
+- **Movimento cortando ou "indo e voltando"** (0.2.3 e antes): a captura podia copiar o buffer no meio de uma troca de quadro do jogo (o jogo já desenhava o quadro seguinte nele) e o quadro capturado depois parecia mais velho. Desde a 0.2.4:
+  - a cópia é refeita se o buffer saiu da tela durante a cópia (HUD: `cópias refeitas`);
+  - a captura segue as trocas de quadro do jogo (HUD: `ritmo flip`); `ritmo timer` aparece quando o jogo não troca buffers e o relógio fixo é usado, como antes;
+  - o navegador mostra os quadros no ritmo da captura (⚙ › Imagem › Movimento: **Suave**; HUD: `buffer` = atraso extra para cobrir o Wi‑Fi);
+  - o Equilibrado manda até 3 quadros antes da confirmação (`max_inflight = 3`), para um soluço do Wi‑Fi não parar o vídeo;
+  - perfil **Fluido** = 60 fps (mais CPU e Wi‑Fi).
 
 ## O jogo ficou mais lento
 
@@ -95,7 +101,10 @@ sh ../scripts/diagnostics.sh       # sistema, dispositivos, rede (somente leitur
   - o iPhone/iPad precisa estar no **mesmo Wi‑Fi** do console (não na rede de convidados, e com os dados móveis não funciona);
   - muitos roteadores têm **isolamento de clientes / isolamento de AP** (às vezes só entre a rede 2,4 GHz e a 5 GHz): o PC no cabo funciona e os aparelhos no Wi‑Fi não. Desative isso no roteador, ou ligue o iPhone/iPad na mesma banda do console;
   - VPN ligada no iPhone/iPad também bloqueia a rede local: desligue;
-  - no console, o log do servidor mostra `client cN connected from <IP>` quando o aparelho chega. Se nada aparece, a conexão está sendo bloqueada antes de chegar ao console (rede/roteador).
+  - a tela **QR code e endereço** do console (e o Diagnóstico) mostra o **último aparelho que chegou** e como: `tentou https`, `abriu a página` ou `conectou`. "Nenhum aparelho chegou ao console" = bloqueio na rede/roteador; o iPad aparece mas não abre = problema no navegador (feche as abas e tente `http://IP/`, sem a porta);
+  - o servidor também responde na **porta 80** (`[server] extra_port = 80`; só como root no Linux): `http://IP/`;
+  - **ponte pelo PC**: no app do PC, ⚙ › Console › *Abrir no iPad/celular por este PC*. O PC repassa uma porta (47802) para o console. Funciona quando o roteador isola só os aparelhos do Wi‑Fi entre si e o PC está no cabo (ou numa rede que não é isolada). O Windows pode pedir permissão de firewall: permita em Rede privada;
+  - iPad com USB‑C: modo **Cabo USB** (rede USB CDC‑ECM, experimental).
 - Abra como `http://IP:8090/` (não `https`).
 - Imagem cortada embaixo com o iPad deitado: corrigido na 0.2.1 (a imagem agora se reajusta quando a área muda de tamanho). Recarregue a página.
 - Tela cheia: *Adicionar à Tela de Início* e abrir pelo ícone.

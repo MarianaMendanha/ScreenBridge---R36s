@@ -24,7 +24,7 @@ Este guia tem duas partes:
 | **Console** | R36S (ou outro com chip RK3326) com **Arch‑R**, **ROCKNIX**, **AmberELEC**, **dArkOS** ou **ArkOS** |
 | **Wi‑Fi no console** | O R36S **não tem Wi‑Fi interno**: use um adaptador Wi‑Fi USB na porta OTG e conecte o console à rede de casa |
 | **PC ou iPad** | Na **mesma rede Wi‑Fi** do console |
-| **Arquivos** | `ScreenBridge-0.2.3-console.zip` (console) e, se quiser o app do PC, `ScreenBridge-0.2.3-windows.zip` |
+| **Arquivos** | `ScreenBridge-0.2.4-console.zip` (console) e, se quiser o app do PC, `ScreenBridge-0.2.4-windows.zip` |
 
 > **Importante: Wi‑Fi ligado e na mesma rede.** O jeito padrão do ScreenBridge é pelo **Wi‑Fi** (Bluetooth não é usado). Também dá para usar cabo, com um adaptador: veja o [Passo 8](#passo-8--usar-com-cabo-opcional). Para o Wi‑Fi, antes de usar, sempre:
 >
@@ -37,7 +37,7 @@ Este guia tem duas partes:
 
 1. Desligue o console e coloque o cartão SD no PC.
 2. Abra a parte do cartão onde ficam os jogos. Ela tem pastas como `gba`, `nes`, `psx`… e uma pasta **`ports`**.
-3. Abra o arquivo `ScreenBridge-0.2.3-console.zip` e copie **os dois itens** de dentro dele para a pasta **`ports`**:
+3. Abra o arquivo `ScreenBridge-0.2.4-console.zip` e copie **os dois itens** de dentro dele para a pasta **`ports`**:
 
 ![Pasta ports com ScreenBridge e ScreenBridge.sh](docs/img/cartao-sd.png)
 
@@ -85,13 +85,13 @@ Primeiro aparece a tela inicial com o logo. O botão **Iniciar** mostra a tela d
 
 ![ScreenBridge no navegador do PC](docs/img/pc-browser.png)
 
-**Com o app do PC (Windows):** extraia o `ScreenBridge-0.2.3-windows.zip` (botão direito › **Extrair tudo**) e, dentro da pasta, dê dois cliques em **`ScreenBridge.exe`**. Se aparecer "O Windows protegeu o computador", clique em **Mais informações › Executar assim mesmo** (é o aviso de programa sem assinatura paga, não um vírus). Ele **encontra o console sozinho** na rede e abre a tela numa janela própria.
+**Com o app do PC (Windows):** extraia o `ScreenBridge-0.2.4-windows.zip` (botão direito › **Extrair tudo**) e, dentro da pasta **ScreenBridge-Windows**, dê dois cliques em **`ScreenBridge.exe`**. Se aparecer "O Windows protegeu o computador", clique em **Mais informações › Executar assim mesmo** (é o aviso de programa sem assinatura paga, não um vírus). Ele **encontra o console sozinho** na rede e abre a tela numa janela própria.
 
 ![App do PC encontrando o console](docs/img/pc-app.png)
 
 > O Windows pode perguntar sobre o **firewall**: clique em **Permitir**, senão ele não acha o console. Também pode aparecer o aviso "O Windows protegeu o computador": clique em **Mais informações → Executar assim mesmo**.
 
-Sem o `.exe`? O pacote `ScreenBridge-0.2.3-pc.zip` faz a mesma coisa. Extraia e dê dois cliques em **`ScreenBridge.bat`** (Windows) ou rode `screenbridge-desktop.sh` (macOS/Linux). Ele precisa do [Python 3](https://www.python.org/downloads/): na instalação, marque "Add python.exe to PATH".
+Sem o `.exe`? O pacote `ScreenBridge-0.2.4-pc.zip` faz a mesma coisa. Extraia e dê dois cliques em **`ScreenBridge.bat`** (Windows) ou rode `screenbridge-desktop.sh` (macOS/Linux). Ele precisa do [Python 3](https://www.python.org/downloads/): na instalação, marque "Add python.exe to PATH".
 
 #### Tela cheia no PC
 
@@ -103,7 +103,13 @@ Clique no botão de **tela cheia** (os quatro cantinhos, no fim da barra) ou ape
 
 Confira antes: em **Ajustes › Wi‑Fi**, o iPad está conectado no **mesmo Wi‑Fi** do console. Com o iPad só nos dados móveis (4G/5G), não funciona. Também funciona no **iPhone**, do mesmo jeito.
 
-> Se o Safari disser que **o servidor parou de responder**: atualize para a versão 0.2.2 (o Safari tentava abrir com `https` e ficava esperando). Se ainda assim não abrir, desligue a VPN do aparelho e veja se o roteador tem **isolamento de clientes** ligado (veja *Problemas comuns*).
+> **Não abre no iPad/iPhone?** Siga nesta ordem:
+> 1. Abra no console **QR code e endereço** e tente abrir o endereço no iPad. Embaixo do endereço, o console mostra o **último aparelho que chegou até ele**.
+>    - Apareceu o iPad: a rede está ok. Feche o Safari (deslize para cima nas abas abertas) e abra de novo, ou tente o segundo endereço, o que **não tem `:8090`**.
+>    - Diz **"Nenhum aparelho chegou ao console"**: a rede está bloqueando. Continue:
+> 2. Desligue a **VPN** e o **Retransmissão Privada do iCloud** do aparelho, e confira se ele **não está na rede de convidados**.
+> 3. Se o PC abre e o iPad não, é o **isolamento de clientes** do roteador (os aparelhos do Wi‑Fi não podem se falar). Desligue no roteador, ou use a **ponte pelo PC**: no app do PC, ⚙ › **Console** › **Abrir no iPad/celular por este PC**, e abra no iPad o endereço que aparecer. Funciona se o PC estiver no **cabo** ou numa rede que o roteador não isola.
+> 4. iPad com entrada USB‑C: dá para ligar direto no console pelo cabo (Passo 8).
 
 1. No console, abra **QR code e endereço** (ou use o QR do menu principal).
 
@@ -140,6 +146,10 @@ Toque no botão **Ajustar imagem** (ícone de recorte, na barra; em tela cheia e
 | **Redefinir** | volta ao padrão |
 
 Toque em **Pronto** para voltar a jogar. Enquanto o ajuste está aberto, os toques **não** vão para o console.
+
+**Jogos de DS:** em ⚙ › **Ajustar imagem**, os botões **Tudo / Cima / Baixo** escolhem o que aparece no PC/iPad: a tela inteira do console, só a tela de cima ou só a tela de toque, já sem as bordas pretas. O toque continua caindo no lugar certo. O console continua mostrando as duas telas, do jeito do DraStic (ele desenha as duas na mesma tela, então não dá para o console mostrar uma e o PC a outra). Em ⚙ › **Imagem** › **Mostrar** também tem *metade esquerda/direita* para o layout lado a lado.
+
+**Movimento:** em ⚙ › **Imagem** › **Movimento**, **Suave** (padrão) mostra os quadros no mesmo ritmo em que o console os capturou, sem os trancos do Wi‑Fi. **Menor atraso** mostra cada quadro assim que chega.
 
 **Nitidez:** em ⚙ › **Imagem** › **Nitidez**, o padrão **Nítida** amplia a imagem do console sem borrar e realça um pouco as cores. **Suave** é a imagem amaciada de antes, e **Pixels quadrados** deixa cada pixel bem marcado.
 
@@ -273,7 +283,7 @@ No PC/iPad, ⚙ → **No console** → **Conexão** mostra as mesmas opções e 
 
 No ⚙ **Configurações → Console** dá para mudar tudo **sem tocar no console**:
 
-- **Perfil de transmissão**: *Equilibrado* (recomendado), *Latência mínima*, *Economia* (jogos pesados, poupa bateria) e *Qualidade máxima*.
+- **Perfil de transmissão**: *Equilibrado* (recomendado), *Fluido (60 fps)* (jogos 3D e de ação; usa mais CPU do console e Wi‑Fi), *Latência mínima*, *Economia* (jogos pesados, poupa bateria) e *Qualidade máxima*.
 - **Stylus do DS**: desligado, automático, analógico direito + R2/R3, esquerdo + L3, ou **Detectar no console**.
 - **Iniciar o ScreenBridge junto com o console**.
 - **Tema do console**: muda o tema do menu do console (e o padrão dos outros aparelhos).
@@ -378,7 +388,9 @@ O menu do console também roda no computador para testes: `python3 -m screenbrid
 |---|---|
 | Menu do console mostra "Sem rede Wi‑Fi" | Conecte o adaptador Wi‑Fi USB, ligue o Wi‑Fi nas configurações de rede do sistema e conecte na rede de casa. Depois abra o ScreenBridge de novo. |
 | O PC/iPad não abre o endereço | Os dois estão na **mesma rede Wi‑Fi**? Redes "convidado" costumam bloquear aparelhos entre si. Confira o endereço no menu do console. |
-| iPhone/iPad: "o servidor parou de responder" | Atualize para a 0.2.2. Depois: digite com `http://` na frente, desligue a VPN do aparelho e desative o **isolamento de clientes** (ou "isolamento de AP") no roteador. Se o PC no cabo abre e os aparelhos no Wi‑Fi não, é isso. |
+| iPhone/iPad: "o servidor parou de responder" | Olhe a tela **QR code e endereço** do console: se diz "Nenhum aparelho chegou ao console", a rede está bloqueando. Desligue a VPN do aparelho, desative o **isolamento de clientes** no roteador ou use **Abrir no iPad/celular por este PC** no app do PC. Se o iPad aparece lá, tente o endereço sem `:8090`. |
+| Jogos 3D cortando ou "indo e voltando" | Atualize para a 0.2.4 (a captura copiava às vezes um quadro no meio da troca e mostrava quadros fora de ordem). Em ⚙ › Imagem, deixe **Movimento: Suave**. Para mais quadros, use o perfil **Fluido (60 fps)** (gasta mais CPU do console e Wi‑Fi). |
+| Atualização: "o GitHub recusou" ou erro 403 | A 0.2.3 consultava um serviço do GitHub limitado a 60 consultas por hora por rede. Desde a 0.2.4 o console baixa um arquivo que não tem esse limite. Para sair da 0.2.3, copie a 0.2.4 para o cartão uma última vez. |
 | O menu diz "Sem conexão" em Atualização | O console precisa estar no Wi‑Fi com internet. Se a data do console estiver errada, o certificado do GitHub não é aceito: ligue o Wi‑Fi para ele acertar a hora e abra o ScreenBridge de novo. |
 | O Windows ou o antivírus diz que o `ScreenBridge.exe` não é confiável | O aviso aparece para programas sem certificado de assinatura (que é pago). Desde a 0.2.3 o app vem em pasta, sem compactação, com dados de versão, o que reduz esses alarmes. Clique em **Mais informações › Executar assim mesmo**, ou use o `-pc.zip` com Python, ou só o navegador no endereço do console. |
 | Os botões do console pararam de funcionar nos jogos | Era a stylus das versões 0.2.0 e 0.2.1. Atualize para a 0.2.2 e reinicie o console uma vez. |

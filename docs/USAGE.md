@@ -9,7 +9,7 @@
 | Item | Ação |
 |---|---|
 | Transmissão | liga/desliga o servidor |
-| Qualidade | perfil: Equilibrado, Latência mínima, Economia, Qualidade máx. (←/→) |
+| Qualidade | perfil: Equilibrado, Fluido (60 fps), Latência mínima, Economia, Qualidade máx. (←/→) |
 | Stylus (DS) | Desligado, Automático, Analógico direito + R2 / + R3, Analógico esquerdo + L3 (←/→). Detectado aparece como, por ex., "An. direito + R2" |
 | Detectar stylus | **A**: mexa no console o analógico da stylus e solte, depois aperte o botão de clique. Salva e liga sozinho |
 | Conexão | Wi‑Fi (padrão), Cabo de rede, Cabo USB (experimental), com selo EM USO/ESCOLHIDO/PRONTO/POSSÍVEL/INDISPONÍVEL e o motivo. **A** ativa. Veja [Conexão por cabo](#conexão-por-cabo) |
@@ -32,7 +32,7 @@ Abrir o menu já liga a transmissão (`--start`). Se o servidor estiver ocupado 
 cd /storage/screenbridge/server          # ou /opt/screenbridge/server
 python3 -m screenbridge.ctl status       # JSON: ligado, clientes, endereço, perfil, tema, autostart
 python3 -m screenbridge.ctl start | stop | restart
-python3 -m screenbridge.ctl preset equilibrado|latencia|economia|qualidade
+python3 -m screenbridge.ctl preset equilibrado|fluido|latencia|economia|qualidade
 python3 -m screenbridge.ctl stylus off|auto|r2|r3|l3
 python3 -m screenbridge.ctl stylus detect
 python3 -m screenbridge.ctl theme grafite|rubi|ametista|safira|esmeralda [dark|light]
