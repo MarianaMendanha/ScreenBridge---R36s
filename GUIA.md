@@ -24,7 +24,7 @@ Este guia tem duas partes:
 | **Console** | R36S (ou outro com chip RK3326) com **Arch‑R**, **ROCKNIX**, **AmberELEC**, **dArkOS** ou **ArkOS** |
 | **Wi‑Fi no console** | O R36S **não tem Wi‑Fi interno**: use um adaptador Wi‑Fi USB na porta OTG e conecte o console à rede de casa |
 | **PC ou iPad** | Na **mesma rede Wi‑Fi** do console |
-| **Arquivos** | `ScreenBridge-0.2.4-console.zip` (console) e, se quiser o app do PC, `ScreenBridge-0.2.4-windows.zip` |
+| **Arquivos** | `ScreenBridge-0.2.5-console.zip` (console) e, se quiser o app do PC, `ScreenBridge-0.2.5-windows.zip` |
 
 > **Importante: Wi‑Fi ligado e na mesma rede.** O jeito padrão do ScreenBridge é pelo **Wi‑Fi** (Bluetooth não é usado). Também dá para usar cabo, com um adaptador: veja o [Passo 8](#passo-8--usar-com-cabo-opcional). Para o Wi‑Fi, antes de usar, sempre:
 >
@@ -37,7 +37,7 @@ Este guia tem duas partes:
 
 1. Desligue o console e coloque o cartão SD no PC.
 2. Abra a parte do cartão onde ficam os jogos. Ela tem pastas como `gba`, `nes`, `psx`… e uma pasta **`ports`**.
-3. Abra o arquivo `ScreenBridge-0.2.4-console.zip` e copie **os dois itens** de dentro dele para a pasta **`ports`**:
+3. Abra o arquivo `ScreenBridge-0.2.5-console.zip` e copie **os dois itens** de dentro dele para a pasta **`ports`**:
 
 ![Pasta ports com ScreenBridge e ScreenBridge.sh](docs/img/cartao-sd.png)
 
@@ -85,13 +85,13 @@ Primeiro aparece a tela inicial com o logo. O botão **Iniciar** mostra a tela d
 
 ![ScreenBridge no navegador do PC](docs/img/pc-browser.png)
 
-**Com o app do PC (Windows):** extraia o `ScreenBridge-0.2.4-windows.zip` (botão direito › **Extrair tudo**) e, dentro da pasta **ScreenBridge-Windows**, dê dois cliques em **`ScreenBridge.exe`**. Se aparecer "O Windows protegeu o computador", clique em **Mais informações › Executar assim mesmo** (é o aviso de programa sem assinatura paga, não um vírus). Ele **encontra o console sozinho** na rede e abre a tela numa janela própria.
+**Com o app do PC (Windows):** extraia o `ScreenBridge-0.2.5-windows.zip` (botão direito › **Extrair tudo**) e, dentro da pasta **ScreenBridge-Windows**, dê dois cliques em **`ScreenBridge.exe`**. Se aparecer "O Windows protegeu o computador", clique em **Mais informações › Executar assim mesmo** (é o aviso de programa sem assinatura paga, não um vírus). Ele **encontra o console sozinho** na rede e abre a tela numa janela própria.
 
 ![App do PC encontrando o console](docs/img/pc-app.png)
 
 > O Windows pode perguntar sobre o **firewall**: clique em **Permitir**, senão ele não acha o console. Também pode aparecer o aviso "O Windows protegeu o computador": clique em **Mais informações → Executar assim mesmo**.
 
-Sem o `.exe`? O pacote `ScreenBridge-0.2.4-pc.zip` faz a mesma coisa. Extraia e dê dois cliques em **`ScreenBridge.bat`** (Windows) ou rode `screenbridge-desktop.sh` (macOS/Linux). Ele precisa do [Python 3](https://www.python.org/downloads/): na instalação, marque "Add python.exe to PATH".
+Sem o `.exe`? O pacote `ScreenBridge-0.2.5-pc.zip` faz a mesma coisa. Extraia e dê dois cliques em **`ScreenBridge.bat`** (Windows) ou rode `screenbridge-desktop.sh` (macOS/Linux). Ele precisa do [Python 3](https://www.python.org/downloads/): na instalação, marque "Add python.exe to PATH".
 
 #### Tela cheia no PC
 
