@@ -167,6 +167,8 @@ class FramePump(threading.Thread):
         self.last_grab = 0.0
         self.last_sid = 0       # buffer on screen at the last poll (DRM page flips)
         self.flip_seen = -9.0   # when the game last flipped buffers
+        self.tokens = 1.0       # captures we may take now (flip pacing budget)
+        self.tok_t = 0.0
         self.flip_paced = False
 
     POLL_S = 0.002
@@ -181,6 +183,13 @@ class FramePump(threading.Thread):
         game at a drifting phase, so frames came uneven (some twice, some
         skipped) and 3D games looked choppy. Without flips (single buffer,
         fbdev, synthetic): a steady timer, as before.
+
+        The rate limit is a budget, not a fixed gap: captures are earned at
+        `fps` per second (up to 1.5 banked), and a new flip is taken as soon as
+        one is available. A fixed minimum gap of one interval missed frames
+        whose spacing is a little under it: the R36S panel runs at 78 Hz, so a
+        30 fps game holds each picture for 25.6 ms; with a 27 ms gap every
+        second picture was missed and the stream ran at 19 fps.
         """
         interval = 1.0 / fps
         scan = getattr(self.source, "scanout_id", None)
@@ -191,15 +200,16 @@ class FramePump(threading.Thread):
             now = time.monotonic()
             self.next_t = self.next_t + interval if now - self.next_t < interval else now + interval
             return
-        earliest = self.last_grab + interval - min(0.006, interval * 0.25)
         new_flip = False
         while not self.stop_flag and self.app.demand.is_set():
             sid = scan()
             now = time.monotonic()
+            self.tokens = min(1.5, self.tokens + (now - self.tok_t) * fps)
+            self.tok_t = now
             if sid and sid != self.last_sid:
                 if self.last_sid:
                     self.flip_seen = now
-                    if now >= earliest:
+                    if self.tokens >= 1.0:
                         new_flip = True
                 self.last_sid = sid
             if now - self.flip_seen < 1.0:  # the game is flipping: follow it
@@ -214,6 +224,20 @@ class FramePump(threading.Thread):
                 break
             time.sleep(self.POLL_S)
         self.last_grab = time.monotonic()
+        self.tokens = max(0.0, self.tokens - 1.0)
+
+    def refund(self):
+        """A capture that brought nothing new costs no budget.
+
+        Some games flip on every panel refresh (78 Hz on the R36S) while the
+        picture changes only at 30 fps, so half the flips show the same
+        picture. Charging those against the fps cap spent it on duplicates
+        and the stream ran at ~10 fps. Half is refunded, so the next flip is
+        taken but copies never exceed twice the fps cap (each copy is CPU
+        the game could use).
+        """
+        if self.flip_paced:
+            self.tokens = min(1.5, self.tokens + 0.5)
 
     def _ensure_open(self) -> bool:
         if self.source is not None:
@@ -275,6 +299,7 @@ class FramePump(threading.Thread):
                 crc = zlib.crc32(frame.data)
                 if crc == self.last_crc and not force:
                     self.skipped += 1
+                    self.refund()
                     continue
                 self.last_crc = crc
             app.force_frame = False
@@ -294,6 +319,7 @@ class FramePump(threading.Thread):
                 continue
             if res is None:  # no strip changed
                 self.skipped += 1
+                self.refund()
                 continue
             patches, nbytes = res
             self.encode_ms.add(enc_ms)
