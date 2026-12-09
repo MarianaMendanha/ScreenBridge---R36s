@@ -7,3 +7,5 @@ config/screenbridge.conf
 dist/
 build/
 *.spec
+config/pairing.json
+config/.audio-muted

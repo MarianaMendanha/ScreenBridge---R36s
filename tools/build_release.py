@@ -25,7 +25,7 @@ DIST = ROOT / "dist"
 CONSOLE_ITEMS = ["server", "client", "config", "scripts", "docs", "tests",
                  "README.md", "GUIA.md", "GUIA.pdf", "LICENSE", "VERSION"]
 SKIP_DIRS = {"__pycache__", ".pytest_cache"}
-SKIP_FILES = {".DS_Store", "screenbridge.conf"}  # never ship a personal config
+SKIP_FILES = {".DS_Store", "screenbridge.conf", "pairing.json", ".audio-muted"}  # never ship personal state
 SKIP_SUFFIX = {".pyc", ".bak"}
 EXEC_SUFFIX = {".sh", ".py"}
 

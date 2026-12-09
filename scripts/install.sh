@@ -7,7 +7,7 @@
 #   * installs into one folder (/storage/screenbridge or /opt/screenbridge)
 #   * never edits existing system files; everything it creates is listed and
 #     removed by uninstall.sh
-#   * keeps your config/screenbridge.conf on updates
+#   * keeps your config/screenbridge.conf (and the PIN, config/pairing.json) on updates
 #   * installs packages only after asking (or with --deps)
 #
 # Usage: bash install.sh [--yes] [--deps|--no-deps] [--menu|--no-menu]
@@ -54,17 +54,24 @@ echo "-> system: $OS_NAME   install folder: $PREFIX"
 # 1. files ---------------------------------------------------------------------
 if [ "$SRC" != "$PREFIX" ]; then
   mkdir -p "$PREFIX"
-  [ -f "$PREFIX/config/screenbridge.conf" ] && cp "$PREFIX/config/screenbridge.conf" /tmp/screenbridge.conf.keep
+  # your settings, the PIN and paired devices, the "console muted by ScreenBridge" marker
+  KEEP="$(mktemp -d /tmp/screenbridge-keep.XXXXXX)"
+  for f in screenbridge.conf pairing.json .audio-muted; do
+    [ -f "$PREFIX/config/$f" ] && cp -p "$PREFIX/config/$f" "$KEEP/$f"
+  done
   for d in server client config scripts docs tests README.md GUIA.md LICENSE VERSION; do
     [ -e "$SRC/$d" ] || continue
     rm -rf "${PREFIX:?}/$d"
     cp -r "$SRC/$d" "$PREFIX/"
   done
   find "$PREFIX" -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null || true
-  if [ -f /tmp/screenbridge.conf.keep ]; then
-    mv /tmp/screenbridge.conf.keep "$PREFIX/config/screenbridge.conf"
-    echo "-> kept your config/screenbridge.conf"
-  fi
+  for f in screenbridge.conf pairing.json .audio-muted; do
+    if [ -f "$KEEP/$f" ]; then
+      mv "$KEEP/$f" "$PREFIX/config/$f"
+      echo "-> kept your config/$f"
+    fi
+  done
+  rmdir "$KEEP" 2>/dev/null || true
 fi
 [ -f "$PREFIX/config/screenbridge.conf" ] || cp "$PREFIX/config/screenbridge.conf.default" "$PREFIX/config/screenbridge.conf"
 chmod +x "$PREFIX"/scripts/*.sh 2>/dev/null || true
