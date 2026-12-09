@@ -233,12 +233,40 @@ def check_pad():
     mgr.handle("c1", {"t": "input", "kind": "pad", "stick": "left", "x": 1.0, "y": -0.5})
     ev = read_events(game, 0.15)
     assert (ui.EV_ABS, ui.ABS_X, 1800) in ev and (ui.EV_ABS, ui.ABS_Y, -900) in ev, ev
+    # the pad's driver re-reports the physical stick (centre) every poll: while the
+    # remote holds the stick those reports must not reach the game
+    import fcntl, struct
+    def absinfo(fd, axis):
+        b = bytearray(24)
+        fcntl.ioctl(fd, 0x80000000 | (24 << 16) | (ord("E") << 8) | (0x40 + axis), b)
+        return struct.unpack("6i", b)
+    for _ in range(5):
+        phys.emit([(ui.EV_ABS, ui.ABS_X, 0), (ui.EV_ABS, ui.ABS_Y, 0)])
+        time.sleep(0.01)
+    ev = read_events(game, 0.15)
+    assert not any(t == ui.EV_ABS and c in (ui.ABS_X, ui.ABS_Y) for t, c, v in ev), ev
+    assert absinfo(game, ui.ABS_X)[0] == 1800, absinfo(game, ui.ABS_X)
+    mgr.handle("c1", {"t": "input", "kind": "pad", "stick": "left", "x": -0.5, "y": 0.5})  # moving while held
+    ev = read_events(game, 0.15)
+    assert (ui.EV_ABS, ui.ABS_X, -900) in ev and (ui.EV_ABS, ui.ABS_Y, 900) in ev, ev
+    mgr.handle("c1", {"t": "input", "kind": "pad", "stick": "left", "x": 0, "y": 0})       # let go
+    ev = read_events(game, 0.15)
+    assert (ui.EV_ABS, ui.ABS_X, 0) in ev, ev
+    assert absinfo(game, ui.ABS_X)[3] == 16 and absinfo(game, ui.ABS_Y)[3] == 16, "filter must be put back"
+    phys.emit([(ui.EV_ABS, ui.ABS_X, 1200)])                                              # the player again
+    ev = read_events(game, 0.15)
+    assert (ui.EV_ABS, ui.ABS_X, 1200) in ev, ev
+    phys.emit([(ui.EV_ABS, ui.ABS_X, 0)])
+    read_events(game, 0.1)
+    mgr.handle("c1", {"t": "input", "kind": "pad", "stick": "left", "x": 1.0, "y": -0.5})
+    read_events(game, 0.1)
     # a viewer that disconnects with a button held and the stick pushed lets go of both
     mgr.handle("c1", {"t": "input", "kind": "pad", "button": "a", "action": "down"})
     read_events(game, 0.1)
     mgr.release_client("c1")
     ev = read_events(game, 0.15)
     assert (ui.EV_KEY, ui.BTN_EAST, 0) in ev and (ui.EV_ABS, ui.ABS_X, 0) in ev and (ui.EV_ABS, ui.ABS_Y, 0) in ev, ev
+    assert absinfo(game, ui.ABS_X)[3] == 16, "disconnect must put the filter back"
     # names that are not buttons are ignored
     mgr.handle("c1", {"t": "input", "kind": "pad", "button": "power", "action": "down"})
     assert read_events(game, 0.1) == [], "unknown button must send nothing"
@@ -263,7 +291,7 @@ def check_pad():
     assert (ui.EV_ABS, ui.ABS_HAT0X, 0) in ev and (ui.EV_ABS, ui.ABS_HAT0Y, 0) in ev, ev
     os.close(game)
     phys.close()
-    print("PASS: remote controller presses every console button, moves the stick, lets go on disconnect; hat d-pad")
+    print("PASS: remote controller presses every console button, holds the stick against the driver's own reports, lets go on disconnect; hat d-pad")
 
 
 def check_learn():
