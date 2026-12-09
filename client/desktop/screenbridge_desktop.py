@@ -192,6 +192,167 @@ def discover(timeout: float = 1.2) -> list[dict]:
     return list(found.values())
 
 
+# -- saves backup folder on this PC ----------------------------------------------------------
+# The page copies each save from the console (zip with manifest.json, see
+# server/screenbridge/saves.py) and hands it to this launcher, which keeps it in
+#   <folder>/<System>/<Game>/<date time>[ - what]/  files + save.json
+# One folder per version: a newer save never replaces an older backup.
+SETTINGS_FILE = Path.home() / ".screenbridge" / "desktop.json"
+SAVE_META = "save.json"
+_BAD_CHARS = '<>:"/\\|?*'
+
+
+def load_settings() -> dict:
+    try:
+        return json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_settings(d: dict) -> None:
+    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    SETTINGS_FILE.write_text(json.dumps(d, indent=1, ensure_ascii=False), encoding="utf-8")
+
+
+def default_backup_root() -> Path:
+    docs = Path.home() / "Documents"
+    return (docs if docs.is_dir() else Path.home()) / "ScreenBridge Saves"
+
+
+def backup_root() -> Path:
+    p = load_settings().get("backup_root")
+    return Path(p) if p else default_backup_root()
+
+
+def safe_part(name: str, fallback: str = "save") -> str:
+    """A folder name that works on Windows, macOS and Linux."""
+    s = "".join("_" if c in _BAD_CHARS or ord(c) < 32 else c for c in str(name)).strip().rstrip(". ")
+    return s[:80] or fallback
+
+
+def content_hash(pairs) -> str:
+    """Same as saves.content_hash on the console: equal saves, equal hash."""
+    import hashlib
+    h = hashlib.sha1()
+    for name, data in sorted(pairs):
+        h.update(name.encode("utf-8", "surrogateescape") + b"\0" + hashlib.sha1(data).digest())
+    return h.hexdigest()
+
+
+def backup_index(root: Path) -> list:
+    """Every version in the folder: [{key, hash, game, system_name, detail, kind, dir, saved, mtime, icon}]."""
+    out = []
+    if not root.is_dir():
+        return out
+    for meta in root.glob("*/*/*/" + SAVE_META):
+        try:
+            m = json.loads(meta.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        d = meta.parent
+        out.append({"key": m.get("key", ""), "hash": m.get("hash", ""), "game": m.get("game", d.parent.name),
+                    "system_name": m.get("system_name", d.parent.parent.name), "detail": m.get("detail", ""),
+                    "kind": m.get("kind", "file"), "dir": d.relative_to(root).as_posix(),
+                    "saved": m.get("saved", 0), "mtime": m.get("mtime", 0),
+                    "icon": (d / "ICON0.PNG").is_file()})
+    out.sort(key=lambda v: (v["game"].lower(), -v["saved"]))
+    return out
+
+
+def store_backup(root: Path, zip_bytes: bytes) -> dict:
+    """Keep one save (a zip from the console) as a new version folder."""
+    import io
+    import zipfile
+    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+        man = json.loads(zf.read("manifest.json"))
+        items = man.get("items") or []
+        if len(items) != 1:
+            raise ValueError("expected one save")
+        it = items[0]
+        files = [(f["name"], zf.read(f["arc"]), int(f.get("mtime") or 0)) for f in it.get("files") or []
+                 if f.get("name") and "/" not in f["name"] and "\\" not in f["name"] and f["name"] not in (".", "..")]
+    if not files:
+        raise ValueError("empty save")
+    h = content_hash([(n, b) for n, b, _ in files])
+    for v in backup_index(root):
+        if v["key"] == it.get("key") and v["hash"] == h:
+            return {"ok": True, "same": True, "dir": v["dir"]}
+    stamp = time.strftime("%Y-%m-%d %Hh%M", time.localtime(it.get("mtime") or time.time()))
+    what = it.get("detail", "") if it.get("kind") == "psp" else ""
+    game_dir = root / safe_part(it.get("system_name") or it.get("system"), "Sistema") / safe_part(it.get("game"), "Jogo")
+    base = safe_part(f"{stamp} - {what}" if what else stamp)
+    d, n = game_dir / base, 2
+    while d.exists():
+        d, n = game_dir / f"{base} ({n})", n + 1
+    d.mkdir(parents=True)
+    for name, data, mt in files:
+        (d / name).write_bytes(data)
+        if mt:
+            os.utime(d / name, (mt, mt))
+    meta = {k: it.get(k) for k in ("key", "kind", "system", "system_name", "game", "detail", "card", "card_label",
+                                    "rel", "code", "rom", "mtime")}
+    meta.update(hash=h, saved=int(time.time()), files=[{"name": n, "mtime": mt} for n, _, mt in files])
+    (d / SAVE_META).write_text(json.dumps(meta, indent=1, ensure_ascii=False), encoding="utf-8")
+    return {"ok": True, "same": False, "dir": d.relative_to(root).as_posix()}
+
+
+def backup_zip(root: Path, rel: str) -> bytes:
+    """A version folder as the console's zip format (manifest + files), to send it back."""
+    import io
+    import zipfile
+    d = (root / rel).resolve()
+    if root.resolve() not in d.parents or not (d / SAVE_META).is_file():
+        raise ValueError("not a backup")
+    m = json.loads((d / SAVE_META).read_text(encoding="utf-8"))
+    card, srel = m.get("card") or "tf1", (m.get("rel") or "").replace("\\", "/")
+    folder = srel if m.get("kind") == "psp" else srel.rsplit("/", 1)[0] if "/" in srel else ""
+    buf = io.BytesIO()
+    files = []
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for f in sorted(d.iterdir()):
+            if f.is_file() and f.name != SAVE_META:
+                arc = "/".join(x for x in (card, folder, f.name) if x)
+                zf.writestr(arc, f.read_bytes())
+                files.append({"arc": arc, "name": f.name, "mtime": int(f.stat().st_mtime)})
+        item = {k: m.get(k) for k in ("kind", "system", "system_name", "game", "detail", "card", "rel", "code",
+                                      "key", "hash", "mtime")}
+        item["files"] = files
+        zf.writestr("manifest.json", json.dumps({"screenbridge_saves": 1, "items": [item]}, ensure_ascii=False))
+    return buf.getvalue()
+
+
+def list_dir(path: str) -> dict:
+    """For the page's folder picker: subfolders of `path` and a few starting places."""
+    p = Path(path).expanduser() if path else backup_root()
+    while not p.is_dir() and p != p.parent:
+        p = p.parent
+    try:
+        dirs = sorted((e.name for e in os.scandir(p) if e.is_dir() and not e.name.startswith((".", "$"))),
+                      key=str.lower)
+    except OSError:
+        dirs = []
+    home = Path.home()
+    places = [("Pasta pessoal", home), ("Documentos", home / "Documents"), ("Área de trabalho", home / "Desktop"),
+              ("Downloads", home / "Downloads")]
+    if sys.platform == "win32":
+        import string
+        places += [(f"Disco {c}:", Path(f"{c}:\\")) for c in string.ascii_uppercase if Path(f"{c}:\\").exists()]
+    elif sys.platform == "darwin":
+        places += [(v.name, v) for v in Path("/Volumes").glob("*") if v.is_dir()]
+    return {"path": str(p), "parent": str(p.parent) if p.parent != p else "", "dirs": dirs,
+            "places": [{"label": label, "path": str(q)} for label, q in places if q.is_dir()],
+            "default": str(default_backup_root()), "sep": os.sep}
+
+
+def open_folder(p: Path) -> None:
+    if sys.platform == "win32":
+        os.startfile(str(p))  # noqa: S606 - the user's own folder
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", str(p)])
+    else:
+        subprocess.Popen(["xdg-open", str(p)])
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     server_version = "ScreenBridgeDesktop/" + VERSION
     # Fixed types: on Windows Python takes them from the registry, where .js/.svg
@@ -221,10 +382,94 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _local(self) -> bool:
+        return self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+    def _query(self) -> dict:
+        from urllib.parse import parse_qs, urlsplit
+        return {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
+
+    def _body(self) -> bytes:
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > 300 * 1024 * 1024:
+            raise ValueError("too big")
+        return self.rfile.read(n) if n else b""
+
+    def _backup_get(self, path):
+        q = self._query()
+        root = backup_root()
+        if path == "/api/backup/folder":
+            return self._json({"root": str(root), "default": str(default_backup_root()), "exists": root.is_dir()})
+        if path == "/api/backup/index":
+            return self._json({"root": str(root), "versions": backup_index(root)})
+        if path == "/api/backup/zip":
+            data = backup_zip(root, q.get("dir", ""))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return None
+        if path == "/api/backup/icon":
+            d = (root / q.get("dir", "")).resolve()
+            f = d / "ICON0.PNG"
+            if root.resolve() not in d.parents or not f.is_file():
+                return self._json({"error": "not found"}, 404)
+            data = f.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return None
+        if path == "/api/fs":
+            return self._json(list_dir(q.get("path", "")))
+        return self._json({"error": "not found"}, 404)
+
+    def _backup_post(self, path):
+        root = backup_root()
+        if path == "/api/backup/store":
+            root.mkdir(parents=True, exist_ok=True)
+            return self._json(store_backup(root, self._body()))
+        body = json.loads(self._body() or b"{}")
+        if path == "/api/backup/folder":
+            p = Path(str(body.get("root") or "")).expanduser()
+            if not p.is_absolute():
+                return self._json({"error": "escolha uma pasta"}, 400)
+            p.mkdir(parents=True, exist_ok=True)
+            st = load_settings()
+            st["backup_root"] = str(p)
+            save_settings(st)
+            return self._json({"root": str(p), "default": str(default_backup_root()), "exists": True})
+        if path == "/api/backup/open":
+            d = (root / str(body.get("dir") or "")).resolve()
+            if d != root.resolve() and root.resolve() not in d.parents:
+                return self._json({"error": "fora da pasta"}, 400)
+            d.mkdir(parents=True, exist_ok=True)
+            open_folder(d)
+            return self._json({"ok": True})
+        if path == "/api/fs/mkdir":
+            parent, name = Path(str(body.get("path") or "")), safe_part(body.get("name") or "", "")
+            if not parent.is_dir() or not name:
+                return self._json({"error": "nome inválido"}, 400)
+            (parent / name).mkdir(exist_ok=True)
+            return self._json(list_dir(str(parent / name)))
+        return self._json({"error": "not found"}, 404)
+
+    def _backup(self, method, path):
+        if not self._local():  # this PC's folders: only for the window on this PC
+            return self._json({"error": "only from this PC"}, 403)
+        try:
+            return self._backup_get(path) if method == "GET" else self._backup_post(path)
+        except (OSError, ValueError, KeyError) as e:
+            return self._json({"error": str(e)}, 400)
+
     def do_GET(self):
         path = self.path.split("?", 1)[0]
+        if path.startswith(("/api/backup/", "/api/fs")):
+            return self._backup("GET", path)
         if path == "/api/launcher":
-            return self._json({"role": "launcher", "version": VERSION})
+            return self._json({"role": "launcher", "version": VERSION, "backup": True})
         if path == "/api/discover":
             return self._json(discover())
         if path == "/api/share":
@@ -232,6 +477,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_POST(self):
+        if self.path.split("?", 1)[0].startswith(("/api/backup/", "/api/fs")):
+            return self._backup("POST", self.path.split("?", 1)[0])
         if self.path.split("?", 1)[0] != "/api/share":
             return self._json({"error": "not found"}, 404)
         try:
