@@ -14,14 +14,16 @@
 | Detectar stylus | **A**: mexa no console o analógico da stylus e solte, depois aperte o botão de clique. Salva e liga sozinho |
 | Conexão | Wi‑Fi (padrão), Cabo de rede, Cabo USB (experimental), com selo EM USO/ESCOLHIDO/PRONTO/POSSÍVEL/INDISPONÍVEL e o motivo. **A** ativa. Veja [Conexão por cabo](#conexão-por-cabo) |
 | Iniciar com o console | autostart (systemd) |
-| Tema | 10 temas: Grafite, Rubi, Ametista, Safira, Esmeralda × Escuro/Claro (←/→) |
+| Tema | 10 temas: Grafite, Rubi, Ametista, Safira, Esmeralda × Escuro/Claro (←/→). A capa do ScreenBridge no Ports segue o tema |
 | QR code e endereço | QR em tela cheia para o iPad |
 | Diagnóstico | encoder, uinput, servidor/captura, sistema, endereço |
 | Sair | fecha o menu; **a transmissão continua** |
 
 Controles: D‑pad ou analógico esquerdo, **A**/**B** ou Enter = selecionar, **SELECT**/Esc = sair. Toda mudança é gravada no `screenbridge.conf`. Perfil e tema valem na hora. Stylus e outras opções de entrada reiniciam o servidor (≈2 s).
 
-Abrir o menu já liga a transmissão (`--start`). Para usar só a linha de comando: `python3 -m screenbridge.console_ui --help`.
+Abrir o menu já liga a transmissão (`--start`). Se o servidor estiver ocupado transmitindo e demorar a responder, o menu continua mostrando LIGADO (ele também confere se a porta está aberta e se o serviço está ativo) e **Ligar** não abre um segundo servidor.
+
+**Capa no Ports:** ao abrir o menu, ao trocar o tema (no menu, pelo PC/iPad ou por `ctl theme`) e na instalação, o ScreenBridge grava `ports/images/ScreenBridge-image.png` nas cores do tema e aponta a entrada `./ScreenBridge.sh` do `ports/gamelist.xml` para ela. O gamelist só é alterado se for um XML válido, por inserção de texto (o resto do arquivo fica igual) e com cópia em `gamelist.xml.screenbridge-backup` na primeira vez. Uma imagem escolhida pelo usuário nunca é trocada. `python3 -m screenbridge.cover` refaz, `python3 -m screenbridge.cover remove` desfaz (o `uninstall.sh` chama). O frontend lê o gamelist ao iniciar: a capa aparece depois de reiniciá-lo. Para usar só a linha de comando: `python3 -m screenbridge.console_ui --help`.
 
 ### Linha de comando (SSH)
 
@@ -103,7 +105,7 @@ Preferências de aparência, imagem e controle ficam no navegador (`localStorage
 | Modo | PC | iPad | No console |
 |---|---|---|---|
 | **Toque (touchscreen)** | clicar/arrastar | tocar/arrastar | touchscreen virtual (ST + MT) |
-| **Mouse absoluto** | o ponteiro segue o mouse | tocar = clicar no ponto | mouse absoluto virtual |
+| **Mouse absoluto** | o ponteiro segue o mouse | tocar = clicar no ponto | mouse absoluto virtual **e** um mouse relativo levado ao mesmo ponto (para jogos que só leem mouse comum) |
 | **Mouse relativo** | clique para capturar o mouse (Esc solta) | arrastar move; toque rápido = clique | mouse relativo virtual |
 | **Stylus do DS (analógico)** | mover o mouse move a stylus; botão = botão da stylus (R2/R3…) | arrastar move; toque rápido = botão da stylus | analógico + botão do clone do gamepad |
 | **Somente visualizar** | — | — | nada é enviado |

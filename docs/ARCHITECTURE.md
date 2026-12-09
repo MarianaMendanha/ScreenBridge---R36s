@@ -41,8 +41,9 @@ server/screenbridge/
   capture/          drm.py (KMS scanout) · fbdev.py · synthetic.py (testes)
   streaming/        websocket.py (RFC 6455) · encoder.py · protocol.py
   input/            uinput.py · devices.py · merge.py · stick.py · simulated.py · manager.py
-  system/           metrics.py · priority.py · discovery.py
+  system/           metrics.py · priority.py · discovery.py · wifi.py (economia de energia do Wi‑Fi desligada só enquanto alguém assiste)
   net/              conexão por cabo: links.py (sysfs) · dhcp.py (servidor DHCP mínimo) · gadget.py (modo USB) · manager.py
+  cover.py          capa do Ports no tema escolhido (PNG sem dependências + edição cuidadosa do gamelist.xml)
   console_ui/       menu no console: display.py (SDL2/ctypes) · gamepad.py (evdev) · render.py · theme.py · qr.py · font_data.py
 server/vendor/linux-aarch64/   libturbojpeg.so.0 (libjpeg-turbo 2.0.2, glibc ≥ 2.17)
 client/web/         index.html, app.js, style.css, logo.svg, manifest.json, sw.js, icons/ (iPad e PC, PWA)
@@ -98,6 +99,7 @@ Otimizações:
 - **Controle de fluxo por ack**: no máximo `max_inflight` quadros não confirmados por cliente (1 = latência mínima, 2 = padrão para Wi-Fi). Cliente atrasado recebe o **quadro mais novo**, nunca uma fila. Se o socket acumular >512 KB, descartamos.
 - **Sem demanda, sem captura**: o `FramePump` só captura quando algum cliente pode receber; após `idle_release_s` sem espectadores, os mapeamentos DRM são liberados.
 - Watchdog: ack perdido por >1 s libera o cliente.
+- Economia de energia do Wi‑Fi desligada enquanto há espectador (`system/wifi.py`): com ela ligada o chip cochila entre beacons e segura pacotes por dezenas a centenas de ms. O estado anterior é restaurado quando ninguém assiste e ao fechar; nada fica gravado.
 
 ### 4. Latência medida
 
@@ -113,7 +115,7 @@ O RTT vem de `ping`/`pong` a cada segundo. Não inclui o atraso de varredura do 
 | Modo (cliente) | Dispositivo no console | Quem consegue ler |
 |---|---|---|
 | `touch` | `ScreenBridge Touchscreen` (uinput, ST + MT slot 0, `INPUT_PROP_DIRECT`, faixa 0–639 × 0–479) | udev classifica como touchscreen; RetroArch (driver udev) e apps SDL2 com suporte a toque |
-| `absmouse` | `ScreenBridge Pointer` (ABS_X/Y + botões) | udev o classifica como mouse absoluto; RetroArch/SDL como mouse |
+| `absmouse` | `ScreenBridge Pointer` (ABS_X/Y + botões) **e** `ScreenBridge Mouse` (REL) | o ponteiro absoluto para quem lê posição; o relativo é levado ao mesmo ponto (empurrado ao canto quando a posição é desconhecida ou num clique, depois movido em pixels inteiros) para apps que só leem mouse relativo. O evento absoluto vai por último, então quem lê os dois termina no ponto certo |
 | `mouse` | `ScreenBridge Mouse` (REL_X/Y) | qualquer app que leia mouse |
 | `stick` | **clone do gamepad físico** (gamepad merge, experimental) | emuladores que movem a stylus pelo analógico (DraStic): analógico e botão **detectados** ou automáticos |
 

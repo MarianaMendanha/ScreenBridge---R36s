@@ -24,7 +24,7 @@ Este guia tem duas partes:
 | **Console** | R36S (ou outro com chip RK3326) com **Arch‑R**, **ROCKNIX**, **AmberELEC**, **dArkOS** ou **ArkOS** |
 | **Wi‑Fi no console** | O R36S **não tem Wi‑Fi interno**: use um adaptador Wi‑Fi USB na porta OTG e conecte o console à rede de casa |
 | **PC ou iPad** | Na **mesma rede Wi‑Fi** do console |
-| **Arquivos** | `ScreenBridge-0.2.0-console.zip` (console) e, se quiser o app do PC, `ScreenBridge.exe` |
+| **Arquivos** | `ScreenBridge-0.2.1-console.zip` (console) e, se quiser o app do PC, `ScreenBridge.exe` |
 
 > **Importante: Wi‑Fi ligado e na mesma rede.** O jeito padrão do ScreenBridge é pelo **Wi‑Fi** (Bluetooth não é usado). Também dá para usar cabo, com um adaptador: veja o [Passo 8](#passo-8--usar-com-cabo-opcional). Para o Wi‑Fi, antes de usar, sempre:
 >
@@ -37,7 +37,7 @@ Este guia tem duas partes:
 
 1. Desligue o console e coloque o cartão SD no PC.
 2. Abra a parte do cartão onde ficam os jogos. Ela tem pastas como `gba`, `nes`, `psx`… e uma pasta **`ports`**.
-3. Abra o arquivo `ScreenBridge-0.2.0-console.zip` e copie **os dois itens** de dentro dele para a pasta **`ports`**:
+3. Abra o arquivo `ScreenBridge-0.2.1-console.zip` e copie **os dois itens** de dentro dele para a pasta **`ports`**:
 
 ![Pasta ports com ScreenBridge e ScreenBridge.sh](docs/img/cartao-sd.png)
 
@@ -67,6 +67,10 @@ Este guia tem duas partes:
 
 > Não achou o ScreenBridge em Ports? Reinicie o console ou atualize a lista de jogos pelo menu Start.
 
+**Capa no Ports:** o ScreenBridge cria sozinho uma capa para ele na lista do Ports, com as cores do tema escolhido (Passo 7). A capa aparece depois que a lista de jogos é recarregada (reinicie o console ou atualize a lista pelo menu Start). Se você já tinha escolhido outra imagem para o ScreenBridge, ela é mantida.
+
+![Capa do ScreenBridge no Ports em quatro temas](docs/img/capa-ports.png)
+
 Saia do menu (**SELECT** ou **Sair**) e abra o seu jogo normalmente. A transmissão continua funcionando por trás, e os controles físicos funcionam como sempre.
 
 ### Passo 3a — Ver no PC
@@ -87,7 +91,7 @@ Primeiro aparece a tela inicial com o logo. O botão **Iniciar** mostra a tela d
 
 > O Windows pode perguntar sobre o **firewall**: clique em **Permitir**, senão ele não acha o console. Também pode aparecer o aviso "O Windows protegeu o computador": clique em **Mais informações → Executar assim mesmo**.
 
-Sem o `.exe`? O pacote `ScreenBridge-0.2.0-pc.zip` faz a mesma coisa. Extraia e dê dois cliques em **`ScreenBridge.bat`** (Windows) ou rode `screenbridge-desktop.sh` (macOS/Linux). Ele precisa do [Python 3](https://www.python.org/downloads/): na instalação, marque "Add python.exe to PATH".
+Sem o `.exe`? O pacote `ScreenBridge-0.2.1-pc.zip` faz a mesma coisa. Extraia e dê dois cliques em **`ScreenBridge.bat`** (Windows) ou rode `screenbridge-desktop.sh` (macOS/Linux). Ele precisa do [Python 3](https://www.python.org/downloads/): na instalação, marque "Add python.exe to PATH".
 
 #### Tela cheia no PC
 
@@ -150,7 +154,8 @@ Os controles do console continuam funcionando normalmente. O PC e o iPad são um
 | Modo (no seletor da barra) | Para quê |
 |---|---|
 | **Toque (touchscreen)** | o toque no iPad (ou clique no PC) vira toque na tela do console |
-| **Mouse absoluto** / **Mouse relativo** | ponteiro de mouse no console |
+| **Mouse absoluto** | o ponteiro do console vai para onde você tocou ou clicou (funciona também nos jogos que só aceitam mouse comum) |
+| **Mouse relativo** | ponteiro de mouse que se move como num notebook |
 | **Stylus do DS (analógico)** | **DraStic** (emulador de DS): move a stylus pelo analógico, como no console |
 
 **Stylus pelo analógico (DraStic e parecidos):** no console, o emulador de DS move a stylus com um **analógico** e "toca" a tela com um **botão**. Isso muda de console para console: no R36S costuma ser o **analógico direito** com **R2** ou **R3**. O ScreenBridge imita o mesmo analógico e o mesmo botão, então ele precisa saber quais são. Há duas formas:
@@ -191,7 +196,7 @@ São 10 temas: **Escuro** ou **Claro**, cada um em **Grafite**, **Rubi**, **Amet
 
 ![Os 10 temas](docs/img/temas.png)
 
-- **No console:** menu → **Tema** (Esquerda/Direita troca). O PC e o iPad passam a usar o mesmo tema.
+- **No console:** menu → **Tema** (Esquerda/Direita troca). O PC e o iPad passam a usar o mesmo tema, e a **capa do ScreenBridge no Ports** muda para as mesmas cores. A escolha fica salva.
 - **No PC ou iPad:** ⚙ → **Aparência**. Escolha Escuro, Claro ou Automático (segue o sistema) e a cor. As bolinhas embaixo do logo, na tela inicial, também trocam a cor. A escolha fica só naquele aparelho. Para voltar a seguir o console, toque em **Usar o tema escolhido no console**.
 
 ![Aparência no PC](docs/img/pc-settings-aparencia.png)
@@ -284,6 +289,7 @@ O arquivo é comentado (formato INI). As opções mais úteis:
 | `[input] gamepad_merge` | `false` | liga a stylus pelo analógico |
 | `[input] stick_axes` / `stylus_button` | `auto` / `auto` | qual analógico e botão a stylus usa (ex.: `ABS_RX,ABS_RY` / `BTN_TR2` = direito + R2; `BTN_THUMBR` = R3) |
 | `[input] stick_gain` | `40` | velocidade da stylus |
+| `[network] wifi_powersave_off` | `true` | desliga a economia de energia do Wi‑Fi enquanto alguém assiste (menos atraso); volta ao normal depois |
 | `[system] nice` | `10` | prioridade menor que a do jogo (não tire FPS do jogo) |
 | `[ui] theme` / `appearance` | `ametista` / `dark` | tema do menu do console e padrão do PC/iPad |
 
@@ -357,7 +363,10 @@ O menu do console também roda no computador para testes: `python3 -m screenbrid
 | Menu do console mostra "Sem rede Wi‑Fi" | Conecte o adaptador Wi‑Fi USB, ligue o Wi‑Fi nas configurações de rede do sistema e conecte na rede de casa. Depois abra o ScreenBridge de novo. |
 | O PC/iPad não abre o endereço | Os dois estão na **mesma rede Wi‑Fi**? Redes "convidado" costumam bloquear aparelhos entre si. Confira o endereço no menu do console. |
 | O app do PC não acha o console | Permita o app no **firewall** do Windows (rede privada) ou digite o IP em ⚙ → Console. |
-| Imagem travando ou atrasada | Perfil **Latência mínima** (rede boa) ou **Economia** (rede ruim). Deixe o roteador perto. |
+| Imagem travando ou atrasada | O ScreenBridge já desliga a economia de energia do Wi‑Fi enquanto você assiste. Se ainda atrasar: perfil **Latência mínima** (rede boa) ou **Economia** (rede ruim), e deixe o roteador perto. |
+| O menu mostra DESLIGADO, mas a imagem continua no PC/iPad | Corrigido na versão 0.2.1 (o console ocupado demorava a responder). Atualize o ScreenBridge. |
+| No iPad deitado, a parte de baixo da imagem fica cortada | Corrigido na versão 0.2.1. Atualize e recarregue a página no Safari. |
+| Mouse absoluto não mexe no jogo | Atualize para a 0.2.1: o modo passou a mover também um mouse comum, que mais jogos aceitam. Se o jogo não usa mouse de jeito nenhum, use **Toque** ou **Stylus do DS**. |
 | O jogo ficou mais lento | Perfil **Economia** (20 FPS, meia resolução). A transmissão para sozinha quando ninguém está assistindo. |
 | Tela preta, mas conectado | No console: menu → **Diagnóstico** (imagem abaixo). Se a captura falhar, anote a mensagem e veja `docs/TROUBLESHOOTING.md`. |
 | A stylus não mexe no DraStic | Ligue **Stylus (DS)** **antes** de abrir o jogo e use o modo **Stylus do DS** no PC/iPad. |

@@ -22,6 +22,8 @@ sh ../scripts/diagnostics.sh       # sistema, dispositivos, rede (somente leitur
 - **Aparece uma pasta "ScreenBridge" com scripts na lista de Ports**: a instalação não terminou, então a pasta do pacote não foi apagada. Abra *ScreenBridge* de novo e veja o log.
 - **O menu não abre (volta direto ao frontend)**: o menu usa SDL2 (KMSDRM). Veja `/tmp/screenbridge-menu.log`. Mesmo assim, o launcher liga a transmissão (`ctl start`). O endereço fica em `python3 -m screenbridge.ctl status`.
 - **Menu de lado**: em painéis nativos em retrato ele gira sozinho. Para forçar: `SB_UI_ROTATE=0|90|180|270`.
+- **Menu mostra DESLIGADO, mas a imagem continua no PC/iPad, e Ligar dava "falha"** (até a 0.2.0): o servidor ocupado transmitindo demorava mais que 0,4 s para responder e parecia desligado; **Ligar** então tentava abrir outra cópia. Desde a 0.2.1 o status espera até 2 s e também confere a porta e o serviço.
+- **Capa do Ports não aparece**: o frontend só lê o `gamelist.xml` ao iniciar, então reinicie o console. Confira `ports/images/ScreenBridge-image.png` e rode `python3 -m screenbridge.cover` (mostra o que fez em cada pasta). Se você escolheu outra imagem para o ScreenBridge, ela é mantida de propósito.
 - **ArkOS/dArkOS**: os scripts de menu rodam como `ark`. O launcher usa `sudo` (sem senha nesses sistemas).
 
 ## Não encontra o console
@@ -54,6 +56,7 @@ sh ../scripts/diagnostics.sh       # sistema, dispositivos, rede (somente leitur
 
 ## Latência alta ou travadas
 
+- A economia de energia do Wi‑Fi fica desligada enquanto alguém assiste (`[network] wifi_powersave_off = true`, usa `iw`/`iwconfig`; volta ao estado anterior quando ninguém assiste há `idle_release_s` e ao fechar o servidor). Confira com `iw dev wlan0 get power_save` durante a transmissão.
 - Wi‑Fi 5 GHz ou USB‑Ethernet; aparelho perto do roteador.
 - Perfil **Latência mínima** em rede boa, **Equilibrado** em rede instável.
 - **Economia** (20 FPS, 50%) se o console estiver sobrecarregado.
@@ -67,7 +70,7 @@ sh ../scripts/diagnostics.sh       # sistema, dispositivos, rede (somente leitur
 
 ## Toque não funciona no jogo
 
-1. O diagnóstico deve listar `ScreenBridge Touchscreen` e `ScreenBridge Pointer`.
+1. O diagnóstico deve listar `ScreenBridge Touchscreen`, `ScreenBridge Pointer` e `ScreenBridge Mouse` (este último é usado pelo modo Mouse absoluto desde a 0.2.1, para jogos que só leem mouse relativo).
 2. `/dev/uinput` ausente → `modprobe uinput`.
 3. O emulador precisa ler touchscreen ou mouse (ver [ARCHITECTURE.md](ARCHITECTURE.md#limitações-conhecidas)). Teste Toque, Mouse absoluto e Stylus do DS.
 4. Dispositivos criados **depois** que o emulador abriu podem ser ignorados: ligue o ScreenBridge antes do jogo.
@@ -84,6 +87,7 @@ sh ../scripts/diagnostics.sh       # sistema, dispositivos, rede (somente leitur
 ## iPad
 
 - Abra como `http://IP:8090/` (não `https`).
+- Imagem cortada embaixo com o iPad deitado: corrigido na 0.2.1 (a imagem agora se reajusta quando a área muda de tamanho). Recarregue a página.
 - Tela cheia: *Adicionar à Tela de Início* e abrir pelo ícone.
 - A página não rola nem dá zoom. Se o Safari ainda mostrar a barra ou sair da tela cheia com um gesto de cima para baixo, use o app da Tela de Início, que não tem esses gestos.
 - O iPad girou sozinho: ative o Bloqueio de Rotação na Central de Controle. Uma página web não consegue travar a orientação no iPad.
