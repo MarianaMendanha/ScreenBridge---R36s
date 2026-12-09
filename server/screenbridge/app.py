@@ -23,12 +23,14 @@ import json
 import logging
 import mimetypes
 import os
+import secrets
 import signal
 import socket
 import sys
 import threading
 import time
 import zlib
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from . import __version__
@@ -133,6 +135,10 @@ def ua_device(ua: str) -> str:
     return ("iPad" if "ipad" in ua_l else "iPhone" if "iphone" in ua_l else "Android" if "android" in ua_l
             else "Mac/iPad" if "macintosh" in ua_l else "Windows" if "windows" in ua_l
             else "Linux" if "linux" in ua_l else "")
+
+
+class SavesFailed(Exception):
+    pass
 
 
 class Client:
@@ -515,6 +521,7 @@ class App:
             "audio": self.audio.available,
             "pin_required": self.pairing.enabled,
             "viewers": self.viewers(),
+            "saves": True,  # /api/saves (copy game saves to the PC/iPad and back)
         }
 
     def viewers(self) -> list:
@@ -820,6 +827,8 @@ class App:
             return reply({"ok": False, "error": "token inválido"}, 403)
         if not self.trusted(writer, headers.get("x-screenbridge-key") or query.get("key", [""])[0]):
             return reply({"ok": False, "error": "digite o PIN do console", "pin_required": True}, 403)
+        if path.startswith("/api/saves"):
+            return await self.handle_saves(reader, writer, method, path, headers, query, reply)
         body = {}
         if method == "POST":
             n = int(headers.get("content-length", "0") or 0)
@@ -939,8 +948,122 @@ class App:
         if self.loop and self.stop_event:
             self.loop.call_later(0.4, self.stop_event.set)
 
+    # -- saves: copy game saves to the PC/iPad and back -----------------------------------
+    # The work (scanning the cards, zipping, writing) runs in its own process
+    # (python3 -m screenbridge.saves) at the lowest CPU and disk priority, one
+    # request at a time, and only while no game is running.
+    SAVES_UPLOAD_MAX = 256 * 1024 * 1024
+
+    async def saves_worker(self, *args, timeout=180.0) -> bytes:
+        env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parent.parent))
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable, "-m", "screenbridge.saves", *args, env=env,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        try:
+            out, err = await asyncio.wait_for(proc.communicate(), timeout)
+        except asyncio.TimeoutError:
+            proc.kill()
+            raise SavesFailed("O console demorou demais. Tente de novo.")
+        if proc.returncode != 0:
+            raise SavesFailed(err.decode("utf-8", "replace").strip().splitlines()[-1:][0]
+                              if err.strip() else "não deu certo")
+        return out
+
+    def saves_tmp(self) -> Path:
+        d = config_mod.PROJECT_ROOT / "tmp"
+        d.mkdir(exist_ok=True)
+        now = time.time()
+        for f in d.glob("saves-upload-*"):  # older than an hour: the page was closed
+            try:
+                if now - f.stat().st_mtime > 3600:
+                    f.unlink()
+            except OSError:
+                pass
+        return d
+
+    async def handle_saves(self, reader, writer, method, path, headers, query, reply):
+        writes = method == "POST" and path in ("/api/saves/upload", "/api/saves/apply")
+        if writes and getattr(self, "saves_busy", False):  # reading may overlap, writing never
+            return reply({"ok": False, "error": "O console ainda está gravando o envio anterior."}, 409)
+        if writes:
+            self.saves_busy = True
+        try:
+            if path == "/api/saves/upload" and method == "POST":
+                n = int(headers.get("content-length", "0") or 0)
+                if n <= 0 or n > self.SAVES_UPLOAD_MAX:
+                    return reply({"ok": False, "error": "Arquivo vazio ou grande demais (até 256 MB)."}, 400)
+                name = os.path.basename(str(query.get("name", ["save"])[0]))[:200] or "save"
+                token = secrets.token_hex(8)
+                dest = self.saves_tmp() / f"saves-upload-{token}"
+                try:
+                    with open(dest, "wb") as f:
+                        left = n
+                        while left:
+                            chunk = await asyncio.wait_for(reader.read(min(left, 256 * 1024)), 30)
+                            if not chunk:
+                                raise asyncio.IncompleteReadError(b"", left)
+                            f.write(chunk)
+                            left -= len(chunk)
+                    (dest.parent / (dest.name + ".name")).write_text(name)
+                except (asyncio.IncompleteReadError, asyncio.TimeoutError, OSError):
+                    try:
+                        dest.unlink()
+                    except OSError:
+                        pass
+                    return reply({"ok": False, "error": "O envio foi interrompido."}, 400)
+                plan = json.loads(await self.saves_worker("plan", str(dest), name))
+                return reply({"ok": True, "upload": token, "name": name, "rows": plan["rows"]})
+            body = {}
+            if method == "POST":
+                n = int(headers.get("content-length", "0") or 0)
+                if n > 256 * 1024:
+                    return reply({"ok": False, "error": "corpo muito grande"}, 400)
+                try:
+                    raw = await asyncio.wait_for(reader.readexactly(n), 10) if n else b"{}"
+                    body = json.loads(raw or b"{}")
+                except (ValueError, asyncio.IncompleteReadError, asyncio.TimeoutError):
+                    return reply({"ok": False, "error": "JSON inválido"}, 400)
+            if path == "/api/saves" and method == "GET":
+                return reply({"ok": True, **json.loads(await self.saves_worker("list"))})
+            if path == "/api/saves/image" and method == "GET":
+                data = await self.saves_worker("image", str(query.get("ref", [""])[0])[:400], timeout=20)
+                ctype = "image/png" if data[:4] == b"\x89PNG" else "image/jpeg"
+                return self._respond(writer, 200, data, ctype)
+            if path == "/api/saves/download" and method == "POST":
+                refs = [str(i)[:400] for i in body.get("refs") or [] if ":" in str(i)][:5000]
+                if not refs and not body.get("all"):
+                    return reply({"ok": False, "error": "Nenhum save escolhido."}, 400)
+                data = await self.saves_worker("pack", *(["--all"] if body.get("all") else refs), timeout=300)
+                return self._respond(writer, 200, data, "application/zip")
+            if path == "/api/saves/apply" and method == "POST":
+                token = str(body.get("upload", ""))
+                if not token.isalnum():
+                    return reply({"ok": False, "error": "envio desconhecido"}, 400)
+                src = self.saves_tmp() / f"saves-upload-{token}"
+                if not src.is_file():
+                    return reply({"ok": False, "error": "O arquivo enviado expirou. Mande de novo."}, 400)
+                name = (src.parent / (src.name + ".name")).read_text()
+                picks = [str(int(p)) for p in body.get("picks") or [] if str(p).isdigit()]
+                try:
+                    res = json.loads(await self.saves_worker("apply", str(src), name, *picks))
+                finally:
+                    for f in (src, src.parent / (src.name + ".name")):
+                        try:
+                            f.unlink()
+                        except OSError:
+                            pass
+                log.info("saves sent from %s: %d written", writer.get_extra_info("peername"), len(res["done"]))
+                return reply(res)
+            return reply({"ok": False, "error": "não encontrado"}, 404)
+        except SavesFailed as e:
+            return reply({"ok": False, "error": str(e)}, 409)
+        finally:
+            if writes:
+                self.saves_busy = False
+
     def _respond(self, writer, status: int, body: bytes, ctype: str, head_only=False):
-        reason = {200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed"}.get(status, "OK")
+        reason = {200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
+                  409: "Conflict"}.get(status, "OK")
         hdr = (f"HTTP/1.1 {status} {reason}\r\nContent-Type: {ctype}\r\nContent-Length: {len(body)}\r\n"
                "Cache-Control: no-cache\r\nAccess-Control-Allow-Origin: *\r\n"
                "Access-Control-Allow-Headers: Content-Type, X-ScreenBridge-Token, X-ScreenBridge-Key\r\n"
