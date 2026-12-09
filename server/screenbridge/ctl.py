@@ -126,11 +126,13 @@ class Controller:
             return None
 
     def set_connection(self, mode: str):
-        r = self._post("/api/connection", {"mode": mode}, timeout=15)
+        r = self._post("/api/connection", {"mode": mode}, timeout=60)  # creating a Wi-Fi network takes a while
         if r is not None:
             return bool(r.get("ok")), r.get("message") or r.get("error", "")
         if mode == "usb":
             return False, "Ligue a transmissão primeiro (o modo cabo USB roda junto com o servidor)."
+        if mode == "hotspot":
+            return False, "Ligue a transmissão primeiro (a rede do console roda junto com o servidor)."
         settings_store.apply_changes({"network": {"mode": mode}})
         return True, "Salvo (vale na próxima vez que ligar)"
 

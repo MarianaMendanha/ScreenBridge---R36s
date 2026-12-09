@@ -41,10 +41,13 @@ UPD_DEMO = {"state": "available", "msg": "", "stage": "", "frac": 0.0,
             "info": {"current": __version__, "newer": True, "size": 7300000,
                      "latest": ".".join(__version__.split(".")[:2] + [str(int(__version__.split(".")[2]) + 1)])
                      if __version__.count(".") == 2 and __version__.split(".")[2].isdigit() else "0.9.0"}}
-CONN_LABELS = {"wifi": "Wi-Fi", "ethernet": "Cabo de rede", "usb": "Cabo USB"}
+CONN_LABELS = {"wifi": "Wi-Fi", "ethernet": "Cabo de rede", "usb": "Cabo USB", "hotspot": "Rede do console"}
 BADGES = {"active": "EM USO", "chosen": "ESCOLHIDO", "ready": "PRONTO", "possible": "POSSÍVEL", "unavailable": "INDISPONÍVEL"}
 CONN_DEMO = {"mode": "wifi", "message": "", "peers": [], "options": [
     {"id": "wifi", "label": "Wi-Fi", "state": "active", "detail": "Conectado · 192.168.1.50"},
+    {"id": "hotspot", "label": "Rede do console", "state": "possible",
+     "detail": "Para quando o roteador não deixa o iPad chegar no console. O console cria a própria rede "
+               "Wi-Fi (e sai da de casa enquanto isso)."},
     {"id": "ethernet", "label": "Cabo de rede", "state": "possible",
      "detail": "Ligue um adaptador USB-Ethernet (Realtek RTL8152/8153 ou ASIX) na porta OTG."},
     {"id": "usb", "label": "Cabo USB", "state": "possible",
@@ -95,7 +98,7 @@ class MenuApp:
     def _demo_status():
         return {"version": __version__, "running": True, "clients": 1, "capture": "drm",
                 "urls": ["http://192.168.1.50:8090/"], "hostname": "r36s", "autostart": False,
-                "profile": {"preset": "equilibrado", "stylus": "r3"}, "platform": "Arch R", "capture_error": None,
+                "profile": {"preset": "equilibrado", "stylus": "off"}, "platform": "Arch R", "capture_error": None,
                 "ui": {"theme": "ametista", "appearance": "dark"}, "connection": {"mode": "wifi"},
                 "alt_port": 80, "visitors": [{"ip": "192.168.1.23", "kind": "ws", "device": "iPad", "ago": 4}]}
 
@@ -204,8 +207,10 @@ class MenuApp:
         def work():
             r = self.ctl.set_connection(mode)
             self.poll_conn(force=True)
+            if mode == "hotspot" and r[0]:
+                self.screen = "qr"  # step 1 (join the network) and step 2 (open the page), as QR codes
             return r
-        self.run_bg(work)
+        self.run_bg(work, "Criando a rede do console…" if mode == "hotspot" else None)
 
     def theme_label(self) -> str:
         ui = self.st.get("ui") or {}
@@ -443,7 +448,14 @@ class MenuApp:
         px0, pw = 402, 222
         c.round_rect(px0, 70, pw, 330, PANEL, 12)
         st = self.st
-        if st["running"] and st["urls"]:
+        hs = self.hotspot()
+        if st["running"] and hs:
+            c.qr(px0 + 8, 78, pw - 16, QrCode(hs["qr"]).modules)
+            c.text(px0 + pw // 2, 292, "Entre na rede do console:", 16, TEXT, PANEL, align="center")
+            c.text(px0 + pw // 2, 313, hs["ssid"], 16, ACCENT, PANEL, max_w=pw - 16, align="center")
+            c.text(px0 + pw // 2, 340, "senha " + hs["psk"], 16, TEXT, PANEL, max_w=pw - 16, align="center")
+            c.text(px0 + pw // 2, 368, "depois: QR code e endereço", 16, MUTED, PANEL, max_w=pw - 16, align="center")
+        elif st["running"] and st["urls"]:
             url = st["urls"][0]
             c.qr(px0 + 8, 78, pw - 16, QrCode(url).modules)  # centred, as big as the panel allows
             c.text(px0 + pw // 2, 292, "Aponte a câmera do iPad", 16, TEXT, PANEL, align="center")
@@ -459,6 +471,10 @@ class MenuApp:
 
     def _draw_qr_screen(self, c: Canvas):
         st = self.st
+        hs = self.hotspot()
+        if hs:
+            self._draw_hotspot_qr(c, hs)
+            return
         if not st["urls"]:
             c.text(W // 2, 200, "Sem rede — conecte o Wi-Fi", 20, BAD, BG, align="center")
             return
@@ -472,6 +488,26 @@ class MenuApp:
         else:
             line, col = self.visitor_line()
         c.text(W // 2, 404, line, 16, col, BG, max_w=W - 32, align="center")
+
+    def hotspot(self) -> dict:
+        """Name/password of the console's own network while it is on, else {}."""
+        return (self.st.get("connection") or {}).get("hotspot") or {}
+
+    def _draw_hotspot_qr(self, c: Canvas, hs: dict):
+        """Two steps side by side: join the console's network, then open the page."""
+        url = next((u for u in self.st.get("urls") or [] if f"//{hs['ip']}:" in u), f"http://{hs['ip']}:8090/")
+        for x, title, text in ((24, "1. Entre na rede do console", hs["qr"]), (W // 2 + 8, "2. Abra o ScreenBridge", url)):
+            cx = x + (W // 2 - 32) // 2
+            c.text(cx, 64, title, 16, TEXT, BG, align="center")
+            c.qr(cx - 120, 88, 240, QrCode(text).modules)
+        c.text(W // 4 + 4, 336, hs["ssid"], 20, ACCENT, BG, max_w=W // 2 - 24, align="center")
+        c.text(W // 4 + 4, 362, "senha: " + hs["psk"], 20, TEXT, BG, max_w=W // 2 - 24, align="center")
+        c.text(3 * W // 4 - 4, 336, url.replace("http://", ""), 20, ACCENT, BG, max_w=W // 2 - 24, align="center")
+        c.text(3 * W // 4 - 4, 362, "no Safari ou Chrome", 16, MUTED, BG, align="center")
+        n = len(hs.get("clients") or [])
+        line = (f"{n} aparelho(s) na rede do console" if n else
+                "Aponte a câmera do iPad/celular para o primeiro QR e toque em Entrar")
+        c.text(W // 2, 404, line, 16, OK if n else MUTED, BG, max_w=W - 32, align="center")
 
     def visitor_line(self):
         """Who reached the console: tells a blocked network from a browser problem."""
@@ -495,19 +531,19 @@ class MenuApp:
         if not opts:
             c.text(W // 2, 200, st.get("message", ""), 16, BAD, BG, max_w=W - 40, align="center")
             return
-        y = 96
+        y, rowh = 94, 74
         for i, o in enumerate(opts):
             sel = i == self.conn_sel % len(opts)
             bg = PANEL if sel else BG
-            c.round_rect(16, y, W - 32, 84, bg, 10)
+            c.round_rect(16, y, W - 32, rowh - 4, bg, 10)
             if sel:
-                c.round_rect(16, y, 5, 84, ACCENT, 2)
-            c.text(32, y + 8, o["label"], 20, TEXT, bg)
+                c.round_rect(16, y, 5, rowh - 4, ACCENT, 2)
+            c.text(32, y + 5, o["label"], 20, TEXT, bg)
             col = {"active": OK, "chosen": ACCENT, "ready": ACCENT, "possible": TEXT, "unavailable": BAD}.get(o["state"], MUTED)
-            c.text(W - 32, y + 10, BADGES.get(o["state"], o["state"]), 16, col, bg, align="right")
+            c.text(W - 32, y + 7, BADGES.get(o["state"], o["state"]), 16, col, bg, align="right")
             for j, line in enumerate(wrap(o["detail"], 16, W - 72)):
-                c.text(32, y + 38 + j * 20, line, 16, MUTED, bg)
-            y += 90
+                c.text(32, y + 31 + j * 18, line, 16, MUTED, bg)
+            y += rowh
         if st.get("message") and not self.toast[0]:
             c.text(W // 2, H - 64, st["message"], 16, ACCENT, BG, max_w=W - 40, align="center")
 
@@ -563,8 +599,15 @@ def main(argv=None) -> int:
     ap.add_argument("--demo", action="store_true", help="fake status (docs)")
     ap.add_argument("--start", action="store_true", help="start streaming when the menu opens (plug and play)")
     ap.add_argument("--theme", help="with --demo: theme[:light|dark], e.g. safira:light")
+    ap.add_argument("--hotspot", action="store_true", help="with --demo: the console's own network is on")
     args = ap.parse_args(argv)
     app = MenuApp(Controller(), demo=args.demo)
+    if args.demo and args.hotspot:
+        from ..net.hotspot import IP, wifi_qr
+        app.st["connection"] = {"mode": "hotspot", "hotspot": {"ssid": "ScreenBridge-3F2A", "psk": "kq7mzr4d", "ip": IP,
+                                                                "qr": wifi_qr("ScreenBridge-3F2A", "kq7mzr4d"),
+                                                                "clients": []}}
+        app.st["urls"] = [f"http://{IP}:8090/"]
     if args.demo and args.theme:
         name, _, appearance = args.theme.partition(":")
         app.st["ui"] = {"theme": name, "appearance": appearance or "dark"}
