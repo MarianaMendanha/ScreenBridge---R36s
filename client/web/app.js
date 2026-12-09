@@ -24,7 +24,7 @@
   const prefs = {
     look: store.get("look", store.get("pixel", false) ? "pixel" : "sharp"), hud: store.get("hud", false), input: store.get("input", true),
     autoplay: store.get("autoplay", true), autofs: store.get("autofs", false),
-    smooth: store.get("smooth", true),
+    smooth: store.get("smooth", true), deblock: store.get("deblock", true),
     appearance: store.get("appearance", "dark"), accent: store.get("accent", "ametista"), keep: store.get("keep", false),
     // false = follow the theme chosen on the console (until a theme is picked here)
     ownTheme: store.get("appearance", null) !== null || store.get("accent", null) !== null,
@@ -350,8 +350,10 @@
     lastDrawn = seq;
     draw(img, w, h);
     if (lastImg && lastImg !== img && lastImg.close) lastImg.close();
-    lastImg = img;
+    lastImg = img; lastW = w; lastH = h;
   }
+  let lastW = 0, lastH = 0;
+  function redraw() { try { draw(lastImg, lastW, lastH); } catch { /* image already released */ } }
 
   // ---- smooth motion ("Movimento: Suave") ---------------------------------------
   // Wi-Fi delivers frames in clumps: drawn on arrival, motion stutters even at a
@@ -394,10 +396,51 @@
 
   // "Nítida": enlarge by a whole factor without smoothing (sharp edges, no
   // shimmer), so the browser only blurs the small remaining scale step.
+  // The GPU filters (gl.js) render at about the size shown on screen too.
+  const FILTERS = new Set(["xbr", "fsr", "ia"]);
   function sharpFactor(lw) {
-    if (prefs.look !== "sharp") return 1;
+    if (prefs.look !== "sharp" && !FILTERS.has(prefs.look)) return 1;
     const shown = parseFloat(canvas.style.width) || $("stage").clientWidth || lw;
     return Math.max(1, Math.min(4, Math.ceil(shown * (window.devicePixelRatio || 1) / lw - 0.05)));
+  }
+
+  // ---- "Ampliação" on this device's GPU (gl.js) ------------------------------------
+  let renderer, renderMs = [], toastTimer = null;
+  function toast(text) {
+    const t = $("toast"); t.textContent = text; t.classList.remove("hidden");
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add("hidden"), 5000);
+  }
+  function getRenderer() {
+    if (renderer === undefined) renderer = window.SBRender ? window.SBRender.create() : null;
+    return renderer;
+  }
+  function filterFallback(why) {
+    const to = prefs.look === "ia" && renderer && renderer.supports("fsr") ? "fsr" : "sharp";
+    toast(why + (to === "fsr" ? " Voltei para 3D (FSR)." : " Voltei para Nítida."));
+    setLook(to);
+  }
+  // Enhanced copy of the frame, or the frame itself (filter off / still loading).
+  function enhance(img, w, h, kk) {
+    if (!FILTERS.has(prefs.look)) return img;
+    const r = getRenderer();
+    if (!r || !r.supports(prefs.look)) { filterFallback("Este aparelho não tem o recurso de vídeo (WebGL 2) que esse modo precisa."); return img; }
+    const t0 = performance.now();
+    let out = null;
+    try {
+      out = r.render(img, w, h, w * kk, h * kk, { mode: prefs.look, deblock: prefs.deblock, sharpen: 0.6 });
+    } catch (e) {
+      console.warn("ScreenBridge render:", e);
+      filterFallback("Esse modo de ampliação falhou neste aparelho.");
+      return img;
+    }
+    if (r.lastError) { r.lastError = null; filterFallback("Esse modo de ampliação não carregou neste aparelho."); return img; }
+    if (out && prefs.look === "ia") {
+      // too heavy for this GPU: the page starts waiting on it, frames pile up
+      renderMs.push(performance.now() - t0);
+      if (renderMs.length > 45) renderMs.shift();
+      if (renderMs.length === 45 && renderMs.reduce((a, b) => a + b, 0) / 45 > 28) { renderMs = []; filterFallback("A IA ficou pesada demais para este aparelho."); }
+    }
+    return out || img;
   }
   function draw(img, w, h) {
     const rot = effectiveRotation();
@@ -408,9 +451,10 @@
       if (lw !== logW || lh !== logH) { logW = lw; logH = lh; layout(); }
     }
     k = kk;
+    const src = enhance(img, w, h, kk);
     rotTransform(rot, canvas.width, canvas.height);
-    ctx.imageSmoothingEnabled = prefs.look === "smooth";
-    ctx.drawImage(img, 0, 0, w * k, h * k);
+    ctx.imageSmoothingEnabled = prefs.look === "smooth" || (FILTERS.has(prefs.look) && src === img);
+    ctx.drawImage(src, 0, 0, w * k, h * k);
     drawn++;
     if (!hasFrame) hasFrame = true;
     if (playing && (msg || document.body.classList.contains("idle"))) overlay(null);
@@ -467,23 +511,40 @@
   function applySettingsToUI(s) {
     if (!s) return;
     $("in-quality").value = s.quality; $("out-quality").textContent = s.quality;
+    $("in-subsampling").value = s.subsampling === "444" ? "444" : "420";
     $("in-fps").value = String(s.fps);
     $("in-scale").value = String(s.scale);
     $("in-inflight").value = String(Math.min(3, s.max_inflight));
   }
   function pushSettings() {
     send({ t: "settings", quality: +$("in-quality").value, fps: +$("in-fps").value,
-      scale: +$("in-scale").value, max_inflight: +$("in-inflight").value });
+      scale: +$("in-scale").value, max_inflight: +$("in-inflight").value, subsampling: $("in-subsampling").value });
   }
   $("in-quality").addEventListener("input", () => { $("out-quality").textContent = $("in-quality").value; });
-  for (const id of ["in-quality", "in-fps", "in-scale", "in-inflight"]) $(id).addEventListener("change", pushSettings);
+  for (const id of ["in-quality", "in-fps", "in-scale", "in-inflight", "in-subsampling"]) $(id).addEventListener("change", pushSettings);
+  const LOOK_HINTS = {
+    sharp: "Nítida amplia a imagem do console sem borrar e realça um pouco as cores.",
+    smooth: "Suave amplia com borda macia (pode borrar um pouco).",
+    pixel: "Pixels quadrados mostra cada pixel do console como um quadrado.",
+    xbr: "Pixel art redesenha as bordas em escada como linhas lisas, sem misturar as cores. Melhor em jogos 2D (GBA, SNES, sprites).",
+    fsr: "3D amplia seguindo as bordas e dá um reforço de nitidez. Melhor em jogos 3D (DS, PSP, N64).",
+    ia: "IA reconstrói o traço de jogos com cara de desenho. Usa bastante a placa de vídeo deste aparelho: se ficar pesado, o app volta sozinho para 3D.",
+  };
   function applyLook() {
     canvas.classList.toggle("pixel", prefs.look === "pixel");
     canvas.classList.toggle("sharp", prefs.look === "sharp");
     $("in-look").value = prefs.look;
+    $("row-deblock").classList.toggle("hidden", !FILTERS.has(prefs.look));
+    $("look-hint").textContent = (LOOK_HINTS[prefs.look] || "") + (FILTERS.has(prefs.look) ? " Roda só neste aparelho: o console não faz nada a mais." : "");
+    renderMs = [];
+    if (lastImg && hasFrame) redraw();
   }
+  function setLook(v) { prefs.look = v; store.set("look", v); applyLook(); }
+  if (!LOOK_HINTS[prefs.look]) prefs.look = "sharp";
   applyLook();
-  $("in-look").addEventListener("change", () => { prefs.look = $("in-look").value; store.set("look", prefs.look); applyLook(); });
+  $("in-look").addEventListener("change", () => setLook($("in-look").value));
+  $("in-deblock").checked = prefs.deblock;
+  $("in-deblock").addEventListener("change", () => { prefs.deblock = $("in-deblock").checked; store.set("deblock", prefs.deblock); if (lastImg && hasFrame) redraw(); });
   $("in-smooth").value = prefs.smooth ? "smooth" : "fast";
   $("in-smooth").addEventListener("change", () => {
     prefs.smooth = $("in-smooth").value === "smooth"; store.set("smooth", prefs.smooth);

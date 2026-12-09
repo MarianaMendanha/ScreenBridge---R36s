@@ -200,7 +200,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     extensions_map = {
         "": "application/octet-stream", ".html": "text/html; charset=utf-8", ".js": "text/javascript",
         ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon",
-        ".json": "application/manifest+json", ".pdf": "application/pdf",
+        ".json": "application/manifest+json", ".pdf": "application/pdf", ".glsl": "text/plain; charset=utf-8",
     }
 
     def __init__(self, request, client_address, server):
