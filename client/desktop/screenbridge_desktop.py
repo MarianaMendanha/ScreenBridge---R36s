@@ -7,6 +7,9 @@ What it does:
   3. Opens the UI in a chromeless Edge/Chrome "app" window (falls back to the
      default browser). Video goes straight from the console to that window;
      this launcher is not in the video path, so it adds zero latency.
+  4. Optional bridge ("Abrir no iPad/celular por este PC"): relays a port of this
+     PC to the console, for networks where the router keeps Wi-Fi devices from
+     reaching each other (client/AP isolation) but lets them reach a PC.
 
 Usage:  python screenbridge_desktop.py [--host 192.168.1.50:8090] [--port 47801] [--no-window]
 """
@@ -43,9 +46,8 @@ def find_web_root() -> Path:
     sys.exit("web client not found (expected client/web next to this file)")
 
 
-def local_broadcasts() -> list[str]:
-    """Broadcast addresses to try: global + each local /24 (works on Windows)."""
-    addrs = {"255.255.255.255"}
+def local_ips() -> list[str]:
+    """This PC's IPv4 addresses on the local network."""
     ips = set()
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -59,10 +61,103 @@ def local_broadcasts() -> list[str]:
             ips.add(info[4][0])
     except OSError:
         pass
-    for ip in ips:
-        if not ip.startswith("127."):
-            addrs.add(".".join(ip.split(".")[:3] + ["255"]))
+    return sorted(ip for ip in ips if not ip.startswith(("127.", "169.254.")))
+
+
+def local_broadcasts() -> list[str]:
+    """Broadcast addresses to try: global + each local /24 (works on Windows)."""
+    addrs = {"255.255.255.255"}
+    for ip in local_ips():
+        addrs.add(".".join(ip.split(".")[:3] + ["255"]))
     return sorted(addrs)
+
+
+class Bridge:
+    """Plain TCP relay: <this PC>:port  <->  console:8090. Page, WebSocket video
+    and input all pass through unchanged (the page uses its own address)."""
+
+    def __init__(self):
+        self.sock = None
+        self.target = None
+        self.port = 0
+        self.lock = threading.Lock()
+
+    def start(self, target: str, port: int = 47802) -> int:
+        host, _, p = target.rpartition(":") if ":" in target else (target, "", "8090")
+        dest = (host or target, int(p or 8090))
+        with self.lock:
+            self.target = dest
+            if self.sock is not None:
+                return self.port
+            for cand in range(port, port + 20):
+                s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                try:
+                    s.bind(("0.0.0.0", cand))
+                except OSError:
+                    s.close()
+                    continue
+                s.listen(16)
+                self.sock, self.port = s, cand
+                threading.Thread(target=self._accept, args=(s,), daemon=True).start()
+                return cand
+        raise OSError("no free port for the bridge")
+
+    def stop(self) -> None:
+        with self.lock:
+            if self.sock is not None:
+                try:
+                    self.sock.close()
+                except OSError:
+                    pass
+            self.sock, self.port = None, 0
+
+    def _accept(self, s) -> None:
+        while True:
+            try:
+                c, _addr = s.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._serve, args=(c,), daemon=True).start()
+
+    def _serve(self, c) -> None:
+        try:
+            u = socket.create_connection(self.target, timeout=5)
+        except OSError:
+            c.close()
+            return
+        u.settimeout(None)
+        for x in (c, u):
+            try:
+                x.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError:
+                pass
+
+        def pipe(a, b):
+            try:
+                while True:
+                    d = a.recv(65536)
+                    if not d:
+                        break
+                    b.sendall(d)
+            except OSError:
+                pass
+            for x in (a, b):
+                try:
+                    x.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                x.close()
+        threading.Thread(target=pipe, args=(u, c), daemon=True).start()
+        pipe(c, u)
+
+    def status(self) -> dict:
+        on = self.sock is not None
+        return {"on": on, "port": self.port, "target": f"{self.target[0]}:{self.target[1]}" if self.target else None,
+                "urls": [f"http://{ip}:{self.port}/" for ip in local_ips()] if on else []}
+
+
+BRIDGE = Bridge()
 
 
 def discover(timeout: float = 1.2) -> list[dict]:
@@ -132,7 +227,28 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._json({"role": "launcher", "version": VERSION})
         if path == "/api/discover":
             return self._json(discover())
+        if path == "/api/share":
+            return self._json(BRIDGE.status())
         return super().do_GET()
+
+    def do_POST(self):
+        if self.path.split("?", 1)[0] != "/api/share":
+            return self._json({"error": "not found"}, 404)
+        try:
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        except ValueError:
+            body = {}
+        if body.get("on") is False:
+            BRIDGE.stop()
+            return self._json(BRIDGE.status())
+        target = str(body.get("host") or "").strip()
+        if not target:
+            return self._json({"error": "host missing"}, 400)
+        try:
+            BRIDGE.start(target)
+        except OSError as e:
+            return self._json({"error": str(e)}, 500)
+        return self._json(BRIDGE.status())
 
 
 class LauncherServer(http.server.ThreadingHTTPServer):

@@ -1003,6 +1003,30 @@
       list.appendChild(el);
     }
   }
+  // "Abrir no iPad/celular por este PC": the launcher relays a port of this PC to the console
+  function showShare(st) {
+    const b = $("btn-share").querySelector("span");
+    if (st && st.on) {
+      b.textContent = "Parar de repassar";
+      $("share-hint").textContent = `No iPad/celular, abra no Safari ou Chrome: ${st.urls.join("  ou  ")}  ` +
+        "(o PC precisa ficar com este app aberto; se o Windows perguntar sobre o firewall, permita em Rede privada).";
+    } else {
+      b.textContent = "Abrir no iPad/celular por este PC";
+    }
+  }
+  $("btn-share").addEventListener("click", async () => {
+    try {
+      const on = $("btn-share").querySelector("span").textContent.startsWith("Parar");
+      if (!on && !host) { $("share-hint").textContent = "Escolha o console primeiro."; return; }
+      const r = await fetch("/api/share", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(on ? { on: false } : { host }) });
+      const st = await r.json();
+      if (st.error) throw new Error(st.error);
+      showShare(st);
+    } catch (e) { $("share-hint").textContent = "Não foi possível: " + e.message; }
+  });
+  async function loadShare() { try { showShare(await (await fetch("/api/share", { cache: "no-store" })).json()); } catch { /* old launcher */ } }
+
   async function scan() {
     if (!launcher) return;
     $("scan-status").textContent = "Procurando…";
@@ -1034,6 +1058,7 @@
     } catch { /* served by the console itself */ }
     if (!launcher && !host) host = location.host;
     if (launcher) {
+      loadShare();
       $("sec-devices").classList.remove("hidden");
       host = host || store.get("lastHost", "");
       if (host) $("host-input").value = host;
