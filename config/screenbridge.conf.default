@@ -25,6 +25,8 @@ quality = 80
 # 1.0 native | 0.75 (needs Pillow) | 0.5 (no dependency)
 scale = 1.0
 subsampling = 420
+# send only the parts of the screen that changed (true) or always the whole frame
+delta = true
 # frames sent before the viewer confirms: 1 = lowest latency, 3 = smooth on Wi-Fi
 max_inflight = 3
 idle_release_s = 10

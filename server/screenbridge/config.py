@@ -43,6 +43,8 @@ DEFAULTS: dict[str, dict[str, str]] = {
         "scale": "1.0",
         # 420 (fastest, smallest) | 422 | 444 (sharpest)
         "subsampling": "420",
+        # Send only the strips of the screen that changed (less to encode and send).
+        "delta": "true",
         # Frames in flight per client before we wait for an ack.
         "max_inflight": "3",
         # Release capture resources after N seconds without viewers.

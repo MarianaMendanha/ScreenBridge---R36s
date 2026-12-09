@@ -14,7 +14,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
 
 from screenbridge import config as config_mod  # noqa: E402
 from screenbridge.app import App  # noqa: E402
-from screenbridge.streaming.protocol import unpack_frame_header  # noqa: E402
+from screenbridge.streaming.delta import parse_patches  # noqa: E402
+from screenbridge.streaming.protocol import BASE_ALL, KIND_JPEG, KIND_PATCHES, unpack_frame_header  # noqa: E402
 from screenbridge.streaming.websocket import OP_BINARY, WebSocket  # noqa: E402
 
 
@@ -107,16 +108,29 @@ class TestEndToEnd(unittest.TestCase):
             hello = await next_json(ws, "hello")
             self.assertIn("touch", hello["input"]["modes"])
             ws.send_text(json.dumps({"t": "start"}))
-            seqs = []
+            seqs, kinds = [], []
             t0 = time.monotonic()
             while len(seqs) < 20:
                 op, p = await asyncio.wait_for(ws.recv(), 5)
                 if op == OP_BINARY:
                     h = unpack_frame_header(p)
-                    self.assertEqual(p[28:30], b"\xff\xd8")
+                    kinds.append(h["kind"])
+                    if h["kind"] == KIND_JPEG:
+                        self.assertEqual(p[28:30], b"\xff\xd8")
+                    else:  # only the strips that changed, each a JPEG, inside the frame
+                        self.assertEqual(h["kind"], KIND_PATCHES)
+                        base, parts = parse_patches(p[28:])
+                        self.assertTrue(parts)
+                        self.assertTrue(base == BASE_ALL or base < h["seq"])
+                        for y, ph, jpeg in parts:
+                            self.assertEqual(jpeg[:2], b"\xff\xd8")
+                            self.assertLessEqual(y + ph, h["height"])
+                            self.assertEqual(y % 16, 0)
                     seqs.append(h["seq"])
                     ws.send_text(json.dumps({"t": "ack", "seq": h["seq"], "tc": h["t_capture"]}))
             self.assertEqual(seqs, sorted(seqs))
+            self.assertEqual(kinds[0], KIND_JPEG)          # a new viewer gets the whole picture first
+            self.assertIn(KIND_PATCHES, kinds)              # then only what moves (the synthetic block)
             self.assertLess(time.monotonic() - t0, 5)
             # settings are clamped and broadcast
             ws.send_text(json.dumps({"t": "settings", "quality": 500, "scale": 0.5, "fps": 20}))

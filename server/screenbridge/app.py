@@ -38,7 +38,7 @@ from .capture import create_source
 from .input.manager import InputManager
 from .input.simulated import PointerState
 from .streaming.encoder import create_encoder, scale_frame
-from .streaming.protocol import pack_frame_header
+from .streaming.delta import DeltaEncoder, build_message
 from .streaming.websocket import OP_TEXT, WebSocket, accept_key
 from .system import priority
 from .system.discovery import local_ipv4_addresses, start_responder
@@ -50,11 +50,24 @@ SCALES = (1.0, 0.75, 0.5)
 
 
 class EncodedFrame:
-    __slots__ = ("seq", "payload", "width", "height", "t_capture", "nbytes")
+    """One captured frame: the patches that make it up (streaming/delta.py).
+    The bytes sent depend on what each viewer already shows (`base`)."""
+    __slots__ = ("seq", "patches", "width", "height", "t_capture", "capture_ms", "encode_ms", "flags", "_msgs")
 
-    def __init__(self, seq, payload, width, height, t_capture):
-        self.seq, self.payload, self.width, self.height, self.t_capture = seq, payload, width, height, t_capture
-        self.nbytes = len(payload)
+    def __init__(self, seq, patches, width, height, t_capture, capture_ms=0.0, encode_ms=0.0, flags=0):
+        self.seq, self.patches, self.width, self.height = seq, patches, width, height
+        self.t_capture, self.capture_ms, self.encode_ms, self.flags = t_capture, capture_ms, encode_ms, flags
+        self._msgs = {}
+
+    def message(self, base: int) -> bytes:
+        m = self._msgs.get(base)
+        if m is None:
+            m = build_message(self.patches, base, self.seq, self.t_capture, self.capture_ms, self.encode_ms,
+                              self.width, self.height, self.flags)
+            if len(self._msgs) > 8:
+                self._msgs.clear()
+            self._msgs[base] = m
+        return m
 
 
 class Settings:
@@ -64,6 +77,7 @@ class Settings:
         self.scale = cfg.getfloat("stream", "scale")
         self.subsampling = cfg.get("stream", "subsampling")
         self.max_inflight = cfg.getint("stream", "max_inflight")
+        self.delta = cfg.getbool("stream", "delta")
         self.sanitize()
 
     def sanitize(self):
@@ -81,11 +95,13 @@ class Settings:
                     setattr(self, k, type(getattr(self, k))(d[k]))
                 except (TypeError, ValueError):
                     pass
+        if "delta" in d:
+            self.delta = d["delta"] in (True, 1, "1", "true", "on")
         self.sanitize()
 
     def as_dict(self):
         return {"fps": self.fps, "quality": self.quality, "scale": self.scale,
-                "subsampling": self.subsampling, "max_inflight": self.max_inflight}
+                "subsampling": self.subsampling, "max_inflight": self.max_inflight, "delta": self.delta}
 
 
 class Client:
@@ -99,7 +115,10 @@ class Client:
         self.inflight = 0
         self.link = {"kind": "other", "label": "Rede"}
         self.pending: EncodedFrame | None = None
-        self.last_seq = -1
+        self.last_seq = -1      # newest frame sent
+        self.acked = -1         # newest frame the viewer confirmed showing
+        self.need_all = True    # next frame: send every patch (viewer has no picture yet)
+        self.unreliable = False  # frames over a channel that may lose them (WebRTC)
         self.last_send = 0.0
         self.sent = RateCounter()
         self.e2e = Ewma(0.15)
@@ -121,6 +140,8 @@ class FramePump(threading.Thread):
         self.capture_ms = Ewma()
         self.encode_ms = Ewma()
         self.frame_kb = Ewma()
+        self.area = Ewma(0.1)   # share of the screen re-encoded per frame
+        self.delta = DeltaEncoder()
         self.skipped = 0
         self.error: str | None = None
         self.info: dict = {}
@@ -242,19 +263,27 @@ class FramePump(threading.Thread):
             try:
                 t0 = time.perf_counter()
                 scaled = scale_frame(frame, s.scale)
-                jpeg = self.encoder.encode(scaled, s.quality, s.subsampling)
+                if force:
+                    self.delta.reset()
+                res = self.delta.encode(scaled, self.seq + 1,
+                                        lambda f: self.encoder.encode(f, s.quality, s.subsampling), s.delta)
                 enc_ms = (time.perf_counter() - t0) * 1000.0
             except Exception as e:  # noqa: BLE001
                 self.error = f"encode failed: {e}"
                 log.error(self.error)
+                self.delta.reset()
                 time.sleep(1.0)
                 continue
+            if res is None:  # no strip changed
+                self.skipped += 1
+                continue
+            patches, nbytes = res
             self.encode_ms.add(enc_ms)
-            self.frame_kb.add(len(jpeg) / 1024.0)
+            self.frame_kb.add(nbytes / 1024.0)
+            self.area.add(self.delta.last_area)
             self.seq += 1
-            head = pack_frame_header(self.seq, frame.t_capture, frame.capture_ms, enc_ms, scaled.width, scaled.height,
-                                     flags=1 if force else 0)
-            ef = EncodedFrame(self.seq, head + jpeg, scaled.width, scaled.height, frame.t_capture)
+            ef = EncodedFrame(self.seq, patches, scaled.width, scaled.height, frame.t_capture,
+                              frame.capture_ms, enc_ms, 1 if force else 0)
             self.info.update({"width": frame.width, "height": frame.height})
             app.loop.call_soon_threadsafe(app.publish, ef)
         self._release()
@@ -315,14 +344,19 @@ class App:
         if c.ws.buffered() > 512 * 1024:  # socket congested: keep only newest
             c.pending = ef
             return
+        # What the viewer already shows: everything sent (in-order, reliable
+        # WebSocket), or only what it confirmed (WebRTC may lose frames).
+        base = -1 if c.need_all else (c.acked if c.unreliable else c.last_seq)
+        data = ef.message(base)
         try:
-            c.ws.send_binary(ef.payload)
+            c.ws.send_binary(data)
         except Exception:
             return
+        c.need_all = False
         c.last_seq = ef.seq
         c.inflight += 1
         c.last_send = time.monotonic()
-        c.sent.add(ef.nbytes)
+        c.sent.add(len(data))
 
     def update_demand(self):
         mx = self.settings.max_inflight
@@ -387,6 +421,8 @@ class App:
         t = msg.get("t")
         if t == "ack":
             c.inflight = max(0, c.inflight - 1)
+            if isinstance(msg.get("seq"), int) and msg["seq"] > c.acked and msg.get("ok", True):
+                c.acked = msg["seq"]
             tc = msg.get("tc")
             if isinstance(tc, (int, float)):
                 c.e2e.add(time.monotonic() * 1000.0 - tc)
@@ -404,6 +440,7 @@ class App:
             if not self.any_streaming and self.loop:  # first viewer: Wi-Fi power saving off (subprocess: off-loop)
                 self.loop.run_in_executor(None, self.wifi_ps.watching)
             c.streaming = True
+            c.need_all = True
             self.force_frame = True
             if self.last_frame is not None and c.inflight < self.settings.max_inflight:
                 self._send_frame(c, self.last_frame)
@@ -413,6 +450,9 @@ class App:
             c.pending = None
             c.inflight = 0
             self.update_demand()
+        elif t == "refresh":  # the viewer lost track of the picture: send all of it again
+            c.need_all = True
+            c.acked = -1
         elif t == "settings":
             self.settings.update(msg)
             self.force_frame = True
@@ -445,7 +485,7 @@ class App:
                     "capture_fps": round(p.cap_rate.rate, 1), "sent_fps": round(c.sent.rate, 1),
                     "kbps": round(c.sent.bps / 1000.0), "capture_ms": round(p.capture_ms.get(), 2),
                     "encode_ms": round(p.encode_ms.get(), 2), "frame_kb": round(p.frame_kb.get(), 1),
-                    "skipped_unchanged": p.skipped, "e2e_ms": round(c.e2e.get(), 1),
+                    "skipped_unchanged": p.skipped, "area_pct": round(p.area.get() * 100), "e2e_ms": round(c.e2e.get(), 1),
                     "client_decode_ms": round(c.decode.get(), 2), "clients": len(self.clients),
                     "backend": p.info.get("backend"), "encoder": p.info.get("encoder"),
                     "error": p.error, "paced": "flip" if p.flip_paced else "timer",
