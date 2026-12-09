@@ -232,6 +232,7 @@ class PcFolderTest(Base):
     def test_folder_names_work_on_windows(self):
         self.assertEqual(desk.safe_part('Pokémon: "Black"?'), "Pokémon_ _Black__")
         self.assertEqual(desk.safe_part("..."), "save")
+        self.assertFalse(desk.safe_part("x" * 79 + " from Earth").endswith(" "))
         listing = desk.list_dir(self.base)
         self.assertIn("tf1", listing["dirs"])
 

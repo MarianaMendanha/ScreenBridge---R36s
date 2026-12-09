@@ -226,8 +226,8 @@ def backup_root() -> Path:
 
 def safe_part(name: str, fallback: str = "save") -> str:
     """A folder name that works on Windows, macOS and Linux."""
-    s = "".join("_" if c in _BAD_CHARS or ord(c) < 32 else c for c in str(name)).strip().rstrip(". ")
-    return s[:80] or fallback
+    s = "".join("_" if c in _BAD_CHARS or ord(c) < 32 else c for c in str(name)).strip()
+    return s[:80].rstrip(". ") or fallback  # Windows refuses names ending in a space or a dot
 
 
 def content_hash(pairs) -> str:
