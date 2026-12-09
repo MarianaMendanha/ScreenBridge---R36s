@@ -54,7 +54,7 @@ python3 scripts/deploy_from_pc.py 192.168.1.50 --user ark   # ArkOS / dArkOS
 | Aparelho | Como |
 |---|---|
 | Qualquer um | navegador em `http://IP-DO-CONSOLE:8090/` |
-| Windows | `ScreenBridge.exe` (sem instalar nada) ou `ScreenBridge.bat` do `-pc.zip` (Python 3) |
+| Windows | `ScreenBridge-<versão>-windows.zip`: extraia e abra `ScreenBridge.exe` (sem instalar nada) ou `ScreenBridge.bat` do `-pc.zip` (Python 3) |
 | macOS / Linux | `screenbridge-desktop.sh` do `-pc.zip`, ou `python3 client/desktop/screenbridge_desktop.py` |
 | iPad | escaneie o QR do console → Safari → *Compartilhar › Adicionar à Tela de Início* |
 
@@ -79,7 +79,7 @@ Tudo isso também está no menu do console e em ⚙ › *No console* na página.
 
 ```bash
 python3 tools/build_release.py        # dist/*-console.zip e *-pc.zip
-python tools/build_exe.py             # dist/ScreenBridge.exe (rodar no Windows; ou pela CI em cada tag v*)
+python tools/build_exe.py             # dist/ScreenBridge/ScreenBridge.exe + dist/ScreenBridge-<ver>-windows.zip (rodar no Windows; ou pela CI em cada tag v*)
 python3 tools/make_screenshots.py --themes && python3 tools/build_guide_pdf.py   # imagens + GUIA.pdf
 ```
 

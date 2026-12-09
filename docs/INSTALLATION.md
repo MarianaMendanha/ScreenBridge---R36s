@@ -7,7 +7,7 @@
 | Lado | Requisito |
 |---|---|
 | Console | RK3326 (R36S e similares) com Arch‑R, ROCKNIX, AmberELEC, dArkOS ou ArkOS — ver [COMPATIBILITY.md](COMPATIBILITY.md). Python ≥ 3.7 (já vem em todos). Rede: adaptador Wi‑Fi USB (o R36S não tem Wi‑Fi) ou USB‑Ethernet. |
-| PC | Windows: `ScreenBridge.exe` (sem dependências) **ou** Python ≥ 3.9 para o pacote `-pc.zip`. macOS/Linux: Python 3. Qualquer navegador moderno também serve. |
+| PC | Windows: `ScreenBridge-<versão>-windows.zip` (sem dependências) **ou** Python ≥ 3.9 para o pacote `-pc.zip`. macOS/Linux: Python 3. Qualquer navegador moderno também serve. |
 | iPad | Safari na mesma rede. |
 
 O encoder JPEG para aarch64 (libjpeg‑turbo 2.0.2, glibc ≥ 2.17) **vem junto** em `server/vendor/linux-aarch64/`, então nenhum pacote precisa ser instalado no console. Se a biblioteca do sistema existir, ela tem preferência.
@@ -20,7 +20,7 @@ Gerados por `python3 tools/build_release.py` (e pela CI em cada tag `v*`):
 |---|---|
 | `ScreenBridge-<versão>-console.zip` | `ScreenBridge.sh` + pasta `ScreenBridge/` — copiar para a pasta `ports` |
 | `ScreenBridge-<versão>-pc.zip` | `ScreenBridge.bat`, `screenbridge-desktop.sh`, `screenbridge_desktop.py`, `web/` |
-| `ScreenBridge.exe` | app do PC para Windows (PyInstaller, gerado na CI ou com `tools/build_windows.bat`) |
+| `ScreenBridge-<versão>-windows.zip` | app do PC para Windows: extraia a pasta e abra `ScreenBridge.exe` (PyInstaller, gerado na CI ou com `tools/build_windows.bat`) |
 
 ## Opção A — Cartão SD (plug and play)
 
@@ -85,7 +85,7 @@ Rode o diagnóstico **com um jogo aberto** (via SSH): ele salva `/tmp/screenbrid
 
 ## PC e iPad
 
-- **Windows (app)**: `ScreenBridge.exe`. Procura o console na rede (UDP 47800) e abre uma janela do Edge/Chrome em modo app. Permita no firewall (rede privada).
+- **Windows (app)**: extraia `ScreenBridge-<versão>-windows.zip` e abra `ScreenBridge.exe` de dentro da pasta (não tire ele de lá: a pasta `_internal` precisa estar junto). Se o Windows mostrar "O Windows protegeu o computador", clique em **Mais informações › Executar assim mesmo**: o aviso aparece para qualquer programa sem certificado de assinatura pago, não é vírus. Procura o console na rede (UDP 47800) e abre uma janela do Edge/Chrome em modo app. Permita no firewall (rede privada).
 - **Windows/macOS/Linux (Python)**: `ScreenBridge.bat` ou `screenbridge-desktop.sh` do pacote `-pc.zip`, ou `python3 client/desktop/screenbridge_desktop.py`.
 - **Qualquer navegador**: `http://IP-DO-CONSOLE:8090/`.
 - **iPad**: escaneie o QR do console, abra no Safari e use *Compartilhar › Adicionar à Tela de Início*. O ícone abre em tela cheia, como um app.
@@ -94,7 +94,7 @@ Rode o diagnóstico **com um jogo aberto** (via SSH): ele salva `/tmp/screenbrid
 
 ```bash
 pip install pyinstaller
-python tools/build_exe.py           # dist/ScreenBridge.exe no Windows (dist/ScreenBridge no macOS/Linux)
+python tools/build_exe.py           # dist/ScreenBridge/ (pasta) e dist/ScreenBridge-<ver>-windows.zip no Windows
 ```
 
 Ou `tools\build_windows.bat`. O workflow `.github/workflows/release.yml` roda os testes, gera os zips e o `.exe` (com teste de fumaça) e anexa tudo ao release da tag.

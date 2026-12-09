@@ -15,6 +15,7 @@
 | Conexão | Wi‑Fi (padrão), Cabo de rede, Cabo USB (experimental), com selo EM USO/ESCOLHIDO/PRONTO/POSSÍVEL/INDISPONÍVEL e o motivo. **A** ativa. Veja [Conexão por cabo](#conexão-por-cabo) |
 | Iniciar com o console | autostart (systemd) |
 | Tema | 10 temas: Grafite, Rubi, Ametista, Safira, Esmeralda × Escuro/Claro (←/→). A capa do ScreenBridge no Ports segue o tema |
+| Atualização | mostra se há versão nova no GitHub; **A** baixa (SHA-256 conferido), instala mantendo a configuração e reabre o menu. Também `python3 -m screenbridge.ctl update [check]` |
 | QR code e endereço | QR em tela cheia para o iPad |
 | Diagnóstico | encoder, uinput, servidor/captura, sistema, endereço |
 | Sair | fecha o menu; **a transmissão continua** |

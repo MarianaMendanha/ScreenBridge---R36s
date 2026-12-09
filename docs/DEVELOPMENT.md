@@ -56,7 +56,7 @@ A CI (`.github/workflows/release.yml`) roda a suíte em contêineres Python 3.7 
 | Comando | Gera |
 |---|---|
 | `python3 tools/build_release.py` | `dist/ScreenBridge-<versão>-console.zip` e `-pc.zip` |
-| `python tools/build_exe.py` (ou `tools\build_windows.bat`) | `dist/ScreenBridge.exe` (PyInstaller, rodar no Windows) |
+| `python tools/build_exe.py` (ou `tools\build_windows.bat`) | `dist/ScreenBridge/ScreenBridge.exe` e `dist/ScreenBridge-<ver>-windows.zip` (PyInstaller em pasta, sem UPX, com dados de versão; rodar no Windows) |
 | `python3 tools/make_screenshots.py [--themes]` | imagens do guia em `docs/img/` (Chrome headless; precisa de `pip install websocket-client pillow`). Mascara nome do computador e IPs. |
 | `python3 tools/build_guide_pdf.py` | `GUIA.pdf` a partir do `GUIA.md` (pandoc + Chrome) |
 | `python3 tools/make_font.py` | `console_ui/font_data.py` (fonte do menu, com acentos compostos) |

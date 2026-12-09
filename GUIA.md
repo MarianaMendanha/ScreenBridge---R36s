@@ -24,7 +24,7 @@ Este guia tem duas partes:
 | **Console** | R36S (ou outro com chip RK3326) com **Arch‑R**, **ROCKNIX**, **AmberELEC**, **dArkOS** ou **ArkOS** |
 | **Wi‑Fi no console** | O R36S **não tem Wi‑Fi interno**: use um adaptador Wi‑Fi USB na porta OTG e conecte o console à rede de casa |
 | **PC ou iPad** | Na **mesma rede Wi‑Fi** do console |
-| **Arquivos** | `ScreenBridge-0.2.2-console.zip` (console) e, se quiser o app do PC, `ScreenBridge.exe` |
+| **Arquivos** | `ScreenBridge-0.2.3-console.zip` (console) e, se quiser o app do PC, `ScreenBridge-0.2.3-windows.zip` |
 
 > **Importante: Wi‑Fi ligado e na mesma rede.** O jeito padrão do ScreenBridge é pelo **Wi‑Fi** (Bluetooth não é usado). Também dá para usar cabo, com um adaptador: veja o [Passo 8](#passo-8--usar-com-cabo-opcional). Para o Wi‑Fi, antes de usar, sempre:
 >
@@ -37,7 +37,7 @@ Este guia tem duas partes:
 
 1. Desligue o console e coloque o cartão SD no PC.
 2. Abra a parte do cartão onde ficam os jogos. Ela tem pastas como `gba`, `nes`, `psx`… e uma pasta **`ports`**.
-3. Abra o arquivo `ScreenBridge-0.2.2-console.zip` e copie **os dois itens** de dentro dele para a pasta **`ports`**:
+3. Abra o arquivo `ScreenBridge-0.2.3-console.zip` e copie **os dois itens** de dentro dele para a pasta **`ports`**:
 
 ![Pasta ports com ScreenBridge e ScreenBridge.sh](docs/img/cartao-sd.png)
 
@@ -85,13 +85,13 @@ Primeiro aparece a tela inicial com o logo. O botão **Iniciar** mostra a tela d
 
 ![ScreenBridge no navegador do PC](docs/img/pc-browser.png)
 
-**Com o app do PC (Windows):** dê dois cliques em **`ScreenBridge.exe`**. Ele **encontra o console sozinho** na rede e abre a tela numa janela própria.
+**Com o app do PC (Windows):** extraia o `ScreenBridge-0.2.3-windows.zip` (botão direito › **Extrair tudo**) e, dentro da pasta, dê dois cliques em **`ScreenBridge.exe`**. Se aparecer "O Windows protegeu o computador", clique em **Mais informações › Executar assim mesmo** (é o aviso de programa sem assinatura paga, não um vírus). Ele **encontra o console sozinho** na rede e abre a tela numa janela própria.
 
 ![App do PC encontrando o console](docs/img/pc-app.png)
 
 > O Windows pode perguntar sobre o **firewall**: clique em **Permitir**, senão ele não acha o console. Também pode aparecer o aviso "O Windows protegeu o computador": clique em **Mais informações → Executar assim mesmo**.
 
-Sem o `.exe`? O pacote `ScreenBridge-0.2.2-pc.zip` faz a mesma coisa. Extraia e dê dois cliques em **`ScreenBridge.bat`** (Windows) ou rode `screenbridge-desktop.sh` (macOS/Linux). Ele precisa do [Python 3](https://www.python.org/downloads/): na instalação, marque "Add python.exe to PATH".
+Sem o `.exe`? O pacote `ScreenBridge-0.2.3-pc.zip` faz a mesma coisa. Extraia e dê dois cliques em **`ScreenBridge.bat`** (Windows) ou rode `screenbridge-desktop.sh` (macOS/Linux). Ele precisa do [Python 3](https://www.python.org/downloads/): na instalação, marque "Add python.exe to PATH".
 
 #### Tela cheia no PC
 
@@ -207,6 +207,18 @@ São 10 temas: **Escuro** ou **Claro**, cada um em **Grafite**, **Rubi**, **Amet
 ![Tema no menu do console](docs/img/console-menu-tema.png)
 
 **Quando a transmissão para** (botão pausar, ou o console desligou), a tela volta para o papel de parede com o logo. Prefere continuar vendo a última imagem? Ligue **Manter a última imagem quando parar ou desconectar** em **Aparência**.
+
+### Atualizar pelo próprio console
+
+Com o console no Wi‑Fi, o ScreenBridge confere sozinho, ao abrir, se saiu uma versão nova no GitHub. Se tiver, aparece um aviso e o item **Atualização** do menu mostra **vX.Y.Z disponível** em verde.
+
+1. No menu, desça até **Atualização** e aperte **A**.
+2. Na tela de atualização, aperte **A** de novo. A barra mostra o download (uns 7 MB), depois a conferência do arquivo e a instalação.
+3. No fim, o ScreenBridge **reabre sozinho** já na versão nova. Se a transmissão estava ligada, ela é reiniciada com a versão nova. Suas configurações ficam.
+
+Não desligue o console durante a atualização. Se algo falhar (sem internet, arquivo incompleto), nada é instalado e a versão atual continua funcionando; aperte **A** para tentar de novo. Pelo SSH também dá: `python3 -m screenbridge.ctl update`.
+
+![Atualização no menu do console](docs/img/console-update.png)
 
 ### Passo 8 — Usar com cabo (opcional)
 
@@ -367,6 +379,8 @@ O menu do console também roda no computador para testes: `python3 -m screenbrid
 | Menu do console mostra "Sem rede Wi‑Fi" | Conecte o adaptador Wi‑Fi USB, ligue o Wi‑Fi nas configurações de rede do sistema e conecte na rede de casa. Depois abra o ScreenBridge de novo. |
 | O PC/iPad não abre o endereço | Os dois estão na **mesma rede Wi‑Fi**? Redes "convidado" costumam bloquear aparelhos entre si. Confira o endereço no menu do console. |
 | iPhone/iPad: "o servidor parou de responder" | Atualize para a 0.2.2. Depois: digite com `http://` na frente, desligue a VPN do aparelho e desative o **isolamento de clientes** (ou "isolamento de AP") no roteador. Se o PC no cabo abre e os aparelhos no Wi‑Fi não, é isso. |
+| O menu diz "Sem conexão" em Atualização | O console precisa estar no Wi‑Fi com internet. Se a data do console estiver errada, o certificado do GitHub não é aceito: ligue o Wi‑Fi para ele acertar a hora e abra o ScreenBridge de novo. |
+| O Windows ou o antivírus diz que o `ScreenBridge.exe` não é confiável | O aviso aparece para programas sem certificado de assinatura (que é pago). Desde a 0.2.3 o app vem em pasta, sem compactação, com dados de versão, o que reduz esses alarmes. Clique em **Mais informações › Executar assim mesmo**, ou use o `-pc.zip` com Python, ou só o navegador no endereço do console. |
 | Os botões do console pararam de funcionar nos jogos | Era a stylus das versões 0.2.0 e 0.2.1. Atualize para a 0.2.2 e reinicie o console uma vez. |
 | O app do PC não acha o console | Permita o app no **firewall** do Windows (rede privada) ou digite o IP em ⚙ → Console. |
 | Imagem travando ou atrasada | O ScreenBridge já desliga a economia de energia do Wi‑Fi enquanto você assiste. Se ainda atrasar: perfil **Latência mínima** (rede boa) ou **Economia** (rede ruim), e deixe o roteador perto. |

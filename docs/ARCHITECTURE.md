@@ -51,7 +51,7 @@ scripts/            ScreenBridge.sh (entrada de menu) · install/uninstall/start
 config/             screenbridge.conf.default (o screenbridge.conf do usuário nunca vem no pacote)
 tools/              build_release · build_exe · build_guide_pdf · make_screenshots · make_font
 tests/              unittest + checagem uinput para Linux
-.github/workflows/  release.yml (testes, zips, ScreenBridge.exe)
+.github/workflows/  release.yml (testes, zips, app do Windows)
 ```
 
 Diferença em relação à estrutura sugerida: em vez de `server/capture` etc. soltos, o servidor é um pacote Python (`server/screenbridge/…`) — roda com `python3 -m screenbridge` sem instalar nada. Os clientes de PC e iPad compartilham **a mesma interface web**; o app do PC é um lançador que descobre o console e abre essa interface numa janela do Edge/Chrome sem barra de endereço.
