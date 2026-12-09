@@ -16,6 +16,7 @@ import time
 from .. import __version__
 from .. import cover
 from ..ctl import Controller
+from ..pairing import Pairing
 from ..settings_store import APPEARANCES, PRESETS, THEMES
 from . import theme as themes
 from .qr import QrCode
@@ -93,6 +94,14 @@ class MenuApp:
         # "Atualização": state of the check / download / install (updater.py)
         self.upd = dict(UPD_DEMO) if demo else {"state": "checking", "info": None, "msg": "", "stage": "", "frac": 0.0}
         self.reopen = False  # set after an update: the main loop restarts the menu with the new code
+        # "PIN de acesso": the same file the server reads (config/pairing.json)
+        if demo:
+            import tempfile
+            self.pairing = Pairing(os.path.join(tempfile.mkdtemp(), "pairing.json"))
+        else:
+            from .. import config as config_mod
+            self.pairing = Pairing(config_mod.PROJECT_ROOT / "config" / "pairing.json")
+        self.pin_sel = 0
 
     @staticmethod
     def _demo_status():
@@ -110,6 +119,7 @@ class MenuApp:
             ("preset", "Qualidade", SHORT.get(st["profile"]["preset"], st["profile"]["preset"])),
             ("conn", "Conexão", CONN_LABELS.get((st.get("connection") or {}).get("mode", "wifi"), "Wi-Fi")),
             ("auto", "Iniciar com o console", "Sim" if st["autostart"] else "Não"),
+            ("pin", "PIN de acesso", self.pairing.pin if self.pairing.enabled else "Desligado"),
             ("theme", "Tema", self.theme_label()),
             ("update", "Atualização", self.update_value()),
             ("qr", "QR code e endereço", ""),
@@ -225,6 +235,7 @@ class MenuApp:
             return
         self.refreshing = True
         try:
+            self.pairing.reload()  # turned on/off from a PC/iPad too
             if not self.demo:
                 self.st = self.ctl.status()
                 use_theme(self.st.get("ui"))
@@ -275,8 +286,10 @@ class MenuApp:
             except Exception as e:  # noqa: BLE001
                 self.notify(f"Erro: {e}", BAD)
             finally:
-                self.busy = False
-                self.refresh()
+                try:
+                    self.refresh()  # the new state is on screen before "Aguarde…" goes away
+                finally:
+                    self.busy = False
         threading.Thread(target=work, daemon=True).start()
 
     # -- actions ------------------------------------------------------------------
@@ -302,6 +315,28 @@ class MenuApp:
                 self.conn_sel = (self.conn_sel + 1) % n
             elif action == "ok":
                 self.choose_conn()
+            elif action == "back":
+                self.screen = "main"
+            self.dirty = True
+            return True
+        if self.screen == "pin":
+            opts = self.pin_options()
+            if action == "up":
+                self.pin_sel = (self.pin_sel - 1) % len(opts)
+            elif action == "down":
+                self.pin_sel = (self.pin_sel + 1) % len(opts)
+            elif action == "ok":
+                key = opts[self.pin_sel % len(opts)][0]
+                try:
+                    if key == "toggle":
+                        self.pairing.set_enabled(not self.pairing.enabled)
+                        self.notify("PIN ligado" if self.pairing.enabled else "PIN desligado", OK)
+                    elif key == "new":
+                        self.pairing.change_pin()
+                        self.notify("PIN novo: os aparelhos digitam de novo", OK)
+                except OSError as e:
+                    self.notify(f"Não deu para salvar: {e.strerror or e}", BAD)
+                self.pin_sel = min(self.pin_sel, len(self.pin_options()) - 1)
             elif action == "back":
                 self.screen = "main"
             self.dirty = True
@@ -352,6 +387,10 @@ class MenuApp:
                     self.check_update(quiet=False)
             elif key == "auto" and action == "ok":
                 self.run_bg(lambda: self.ctl.set_autostart(not self.st["autostart"]))
+            elif key == "pin" and action == "ok":
+                self.pairing.reload()
+                self.screen = "pin"
+                self.pin_sel = 0
             elif key == "qr" and action == "ok":
                 self.screen = "qr"
             elif key == "diag" and action == "ok":
@@ -410,12 +449,14 @@ class MenuApp:
             self._draw_conn(c)
         elif self.screen == "update":
             self._draw_update(c)
+        elif self.screen == "pin":
+            self._draw_pin(c)
         else:
             self._draw_main(c)
         # footer
         c.rect(0, H - 36, W, 36, PANEL)
         hint = "↑↓ escolher   ←→ mudar   A selecionar   SELECT sair" if self.screen == "main" else "A ou SELECT: voltar"
-        if self.screen == "conn":
+        if self.screen in ("conn", "pin"):
             hint = "Cima/Baixo escolher   A usar   SELECT voltar"
         if self.screen == "update":
             hint = {"available": "A atualizar agora   SELECT voltar", "running": "Não desligue o console",
@@ -461,7 +502,10 @@ class MenuApp:
             c.text(px0 + pw // 2, 292, "Aponte a câmera do iPad", 16, TEXT, PANEL, align="center")
             c.text(px0 + pw // 2, 313, "ou abra no navegador:", 16, MUTED, PANEL, align="center")
             c.text(px0 + pw // 2, 340, url.replace("http://", ""), 16, ACCENT, PANEL, max_w=pw - 16, align="center")
-            c.text(px0 + pw // 2, 368, f"{st['clients']} conectado(s)", 16, MUTED, PANEL, align="center")
+            if self.pairing.enabled:
+                c.text(px0 + pw // 2, 368, f"PIN {self.pairing.pin}", 20, ACCENT, PANEL, align="center")
+            else:
+                c.text(px0 + pw // 2, 368, f"{st['clients']} conectado(s)", 16, MUTED, PANEL, align="center")
         elif st["running"]:
             c.text(px0 + pw // 2, 200, "Sem rede Wi-Fi", 20, BAD, PANEL, align="center")
         else:
@@ -487,7 +531,39 @@ class MenuApp:
             line, col = "Ligue a transmissão no menu para abrir no iPad/PC", MUTED
         else:
             line, col = self.visitor_line()
+        if self.pairing.enabled:
+            line, col = f"PIN {self.pairing.pin}   ·   " + line, col
         c.text(W // 2, 404, line, 16, col, BG, max_w=W - 32, align="center")
+
+    # -- "PIN de acesso" ------------------------------------------------------------------
+    def pin_options(self):
+        if not self.pairing.enabled:
+            return [("toggle", "Ligar o PIN", "Cada PC/iPad digita uma vez o número que aparece aqui")]
+        return [("toggle", "Desligar o PIN", "Qualquer aparelho na rede volta a abrir sem PIN"),
+                ("new", "Trocar o PIN", "Todos os aparelhos precisam digitar o PIN novo")]
+
+    def _draw_pin(self, c: Canvas):
+        p = self.pairing
+        c.text(24, 66, "PIN para ver o console", 20, TEXT, BG)
+        c.round_rect(16, 96, W - 32, 110, PANEL, 12)
+        if p.enabled:
+            c.text(W // 2, 108, "  ".join(p.pin), 30, ACCENT, PANEL, align="center")
+            c.text(W // 2, 150, "Digite este número no PC/iPad quando ele pedir.", 16, TEXT, PANEL, align="center")
+            c.text(W // 2, 174, f"{p.devices} aparelho(s) já entraram com ele", 16, MUTED, PANEL, align="center")
+        else:
+            c.text(W // 2, 120, "Desligado", 30, MUTED, PANEL, align="center")
+            c.text(W // 2, 166, "Qualquer aparelho na mesma rede pode abrir a tela.", 16, MUTED, PANEL, align="center")
+        y, rowh = 222, 64
+        opts = self.pin_options()
+        for i, (_, label, detail) in enumerate(opts):
+            sel = i == self.pin_sel % len(opts)
+            bg = PANEL if sel else BG
+            c.round_rect(16, y, W - 32, rowh - 4, bg, 10)
+            if sel:
+                c.round_rect(16, y, 5, rowh - 4, ACCENT, 2)
+            c.text(32, y + 6, label, 20, TEXT, bg)
+            c.text(32, y + 33, detail, 16, MUTED, bg, max_w=W - 72)
+            y += rowh
 
     def hotspot(self) -> dict:
         """Name/password of the console's own network while it is on, else {}."""
@@ -594,14 +670,17 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="screenbridge.console_ui")
     ap.add_argument("--window", action="store_true", help="windowed (development)")
     ap.add_argument("--screenshot", help="render one screen to PNG and exit (docs)")
-    ap.add_argument("--screen", default="main", choices=["main", "qr", "diag", "conn", "update"])
+    ap.add_argument("--screen", default="main", choices=["main", "qr", "diag", "conn", "update", "pin"])
     ap.add_argument("--select", type=int, default=0)
     ap.add_argument("--demo", action="store_true", help="fake status (docs)")
     ap.add_argument("--start", action="store_true", help="start streaming when the menu opens (plug and play)")
     ap.add_argument("--theme", help="with --demo: theme[:light|dark], e.g. safira:light")
     ap.add_argument("--hotspot", action="store_true", help="with --demo: the console's own network is on")
+    ap.add_argument("--pin", action="store_true", help="with --demo: the PIN is on")
     args = ap.parse_args(argv)
     app = MenuApp(Controller(), demo=args.demo)
+    if args.demo and args.pin:
+        app.pairing.set_enabled(True)
     if args.demo and args.hotspot:
         from ..net.hotspot import IP, wifi_qr
         app.st["connection"] = {"mode": "hotspot", "hotspot": {"ssid": "ScreenBridge-3F2A", "psk": "kq7mzr4d", "ip": IP,
