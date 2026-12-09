@@ -48,6 +48,20 @@ from .system.metrics import Ewma, RateCounter, SystemMetrics
 
 log = logging.getLogger("screenbridge")
 
+
+# System services that serve on port 80 themselves when the user turns them on:
+# ScreenBridge then stays on its own port only (it never takes 80 away from them).
+PORT80_OWNERS = (
+    ("/var/lib/archr/services/simplehttp.conf", "the Arch-R file manager (simple-http-server)"),
+)
+
+
+def port80_owner() -> str:
+    for marker, name in PORT80_OWNERS:
+        if os.path.exists(marker):
+            return name
+    return ""
+
 SCALES = (1.0, 0.75, 0.5)
 
 
@@ -319,6 +333,7 @@ class App:
         # "the iPad never got here" (router blocking) from "it got here and failed")
         self.visitors = collections.OrderedDict()
         self.alt_port = 0  # also listening on port 80 when it is free
+        self.alt_server = None
         # WebRTC only in the "com WebRTC" package (vendor library present) and not turned off
         self.rtc_lib = RtcLib.load() if cfg.get("stream", "webrtc") != "off" else None
         from .system.wifi import PowerSaveGuard
@@ -825,6 +840,16 @@ class App:
             log.info("client %s disconnected", c.id)
 
     # -- lifecycle -------------------------------------------------------------------
+    async def port80_watch(self):
+        """The system's own service turned on later (Arch-R file manager): give port 80 back."""
+        while self.alt_server is not None:
+            await asyncio.sleep(10)
+            owner = port80_owner()
+            if owner:
+                self.alt_server.close()
+                self.alt_server, self.alt_port = None, 0
+                log.info("port 80 given back to %s", owner)
+
     async def run(self):
         self.loop = asyncio.get_running_loop()
         self.priority = priority.apply(self.cfg)
@@ -832,7 +857,10 @@ class App:
         server = await asyncio.start_server(self.handle_conn, host, self.port, reuse_address=True)
         alt = None
         extra = self.cfg.getint("server", "extra_port") if self.cfg.get("server", "extra_port") else 0
-        if extra and extra != self.port and (extra >= 1024 or (sys.platform.startswith("linux") and os.geteuid() == 0)):
+        owner = port80_owner() if extra == 80 else ""
+        if owner:
+            log.info("port 80 left to %s; only %d", owner, self.port)
+        elif extra and extra != self.port and (extra >= 1024 or (sys.platform.startswith("linux") and os.geteuid() == 0)):
             # Port 80 too (http://IP/ with no number): some networks and filters pass
             # only the usual web ports. Optional: skipped if it is taken or not allowed.
             try:
@@ -850,6 +878,9 @@ class App:
         self.pump.start()
         self.conn.start()
         asyncio.create_task(self.stats_loop())
+        if alt and extra == 80:
+            self.alt_server = alt
+            asyncio.create_task(self.port80_watch())
         if self.rtc_lib is not None:
             asyncio.create_task(self.rtc_watchdog())
         urls = ", ".join(f"http://{ip}:{self.port}/" for ip in local_ipv4_addresses(self.conn.prefer())) \
@@ -863,8 +894,8 @@ class App:
                 pass
         async with server:
             await stop.wait()
-        if alt:
-            alt.close()
+        if self.alt_server is not None:
+            self.alt_server.close()
         log.info("shutting down")
         self.pump.stop_flag = True
         self.demand.set()

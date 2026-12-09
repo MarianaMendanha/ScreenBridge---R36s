@@ -24,6 +24,22 @@ from screenbridge.streaming.protocol import HEADER, pack_frame_header, unpack_fr
 from screenbridge.streaming.websocket import OP_TEXT, WebSocket, accept_key, build_frame  # noqa: E402
 
 
+
+class Port80Test(unittest.TestCase):
+    def test_left_to_the_system_file_manager(self):
+        import tempfile
+        from screenbridge import app as app_mod
+        with tempfile.TemporaryDirectory() as d:
+            marker = os.path.join(d, "simplehttp.conf")
+            saved = app_mod.PORT80_OWNERS
+            app_mod.PORT80_OWNERS = ((marker, "file manager"),)
+            try:
+                self.assertEqual(app_mod.port80_owner(), "")
+                open(marker, "w").close()
+                self.assertEqual(app_mod.port80_owner(), "file manager")
+            finally:
+                app_mod.PORT80_OWNERS = saved
+
 class TestKernelABI(unittest.TestCase):
     """Struct sizes / ioctl numbers must match the Linux UAPI headers exactly."""
 
