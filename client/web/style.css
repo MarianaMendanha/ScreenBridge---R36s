@@ -390,3 +390,37 @@ body.adjusting .mini, body.adjusting .hud, body.adjusting .overlay { display: no
 #pin-in { box-sizing: border-box; width: 100%; min-width: 0; font: 600 30px/1.2 ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: .45em; text-indent: .45em;
   text-align: center; padding: 8px; border-radius: 12px; border: 1px solid var(--glass-border); background: transparent; color: inherit; }
 #pin-err { min-height: 1.2em; margin: 0; color: var(--bad, #e5484d); }
+
+/* ---------- saves ---------- */
+#saves-search { width: 100%; box-sizing: border-box; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--glass-border);
+  background: transparent; color: inherit; font: inherit; margin-bottom: 8px; }
+.saves-list { display: grid; gap: 8px; margin: 10px 0; }
+.save-game { border: 1px solid var(--glass-border); border-radius: 12px; overflow: hidden; }
+.save-head { display: grid; grid-template-columns: auto 44px 1fr; gap: 10px; align-items: center; padding: 8px 10px; cursor: pointer; }
+.save-thumb { width: 44px; height: 44px; border-radius: 8px; background: rgba(127, 127, 127, .18); display: grid; place-items: center;
+  font-size: 11px; font-weight: 700; color: var(--muted); overflow: hidden; }
+.save-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.save-title { display: grid; min-width: 0; }
+.save-title b, .save-info > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.save-row { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; padding: 7px 10px 7px 16px;
+  border-top: 1px solid var(--glass-border); cursor: pointer; }
+.save-row.plan { padding-left: 10px; border: 1px solid var(--glass-border); border-radius: 10px; }
+.save-info { display: grid; min-width: 0; }
+.save-info .small { overflow-wrap: anywhere; }
+.badge { font-size: 11px; font-weight: 600; padding: 3px 7px; border-radius: 999px; white-space: nowrap; background: rgba(127, 127, 127, .18); }
+.badge.ok { color: var(--ok, #30a46c); } .badge.warn { color: #d9822b; } .badge.bad { color: var(--bad, #e5484d); } .badge.muted { color: var(--muted); }
+.saves-alert { border-radius: 10px; padding: 10px 12px; margin: 6px 0; background: rgba(217, 130, 43, .15); color: #d9822b; font-size: 13px; }
+#saves-status.bad { color: var(--bad, #e5484d); }
+.save-head.nocheck { grid-template-columns: 44px 1fr; }
+.save-bar { height: 5px; border-radius: 3px; background: rgba(127, 127, 127, .22); overflow: hidden; margin-top: 5px; }
+.save-bar > i { display: block; height: 100%; width: 0; background: var(--accent, #8b5cf6); transition: width .15s; }
+.save-bar.done > i { background: var(--ok, #30a46c); }
+.save-info .bad { color: var(--bad, #e5484d); }
+.saves-root { font: 12px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; overflow-wrap: anywhere; margin: 4px 2px 8px; }
+.saves-picker { border: 1px solid var(--glass-border); border-radius: 12px; padding: 10px; margin: 8px 0; }
+.chips-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.chip-btn { font: inherit; font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--glass-border); background: transparent; color: inherit; cursor: pointer; }
+.dir-list { display: grid; max-height: 220px; overflow-y: auto; border-top: 1px solid var(--glass-border); }
+.dir-btn { text-align: left; font: inherit; font-size: 13px; padding: 7px 6px; border: 0; border-bottom: 1px solid var(--glass-border); background: transparent; color: inherit; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dir-btn:hover, .chip-btn:hover { background: rgba(127, 127, 127, .15); }
+.save-row .btn.save-send { font-size: 12px; padding: 5px 10px; }

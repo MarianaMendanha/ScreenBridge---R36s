@@ -44,6 +44,7 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
   <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="5.5" width="4" height="13" rx="1.4" fill="currentColor"/><rect x="13.5" y="5.5" width="4" height="13" rx="1.4" fill="currentColor"/></symbol>
   <symbol id="i-gear" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M10.3 3.6h3.4l.5 2.3 1.6.9 2.2-.8 1.7 2.9-1.7 1.6v1.9l1.7 1.6-1.7 2.9-2.2-.8-1.6.9-.5 2.3h-3.4l-.5-2.3-1.6-.9-2.2.8-1.7-2.9 1.7-1.6v-1.9L4.3 8.9 6 6l2.2.8 1.6-.9z"/><circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
   <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4.5 9V5.8c0-.7.6-1.3 1.3-1.3H9M15 4.5h3.2c.7 0 1.3.6 1.3 1.3V9M19.5 15v3.2c0 .7-.6 1.3-1.3 1.3H15M9 19.5H5.8c-.7 0-1.3-.6-1.3-1.3V15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M5.5 4.5h10.3l3.7 3.7v10.3c0 .6-.4 1-1 1h-13c-.6 0-1-.4-1-1v-13c0-.6.4-1 1-1z M8 4.5v4.3h7V4.5 M8 19.5v-5.3h8v5.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
   <symbol id="i-close" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
   <symbol id="i-adjust" viewBox="0 0 24 24"><path d="M7 3.5v11.2c0 1.2 1 2.2 2.2 2.2h11.3M3.5 7h11.3c1.2 0 2.2 1 2.2 2.2v11.3" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
   <symbol id="i-rotl" viewBox="0 0 24 24"><path d="M5 9.5A7.5 7.5 0 1 1 6.6 17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M4.4 4.6v5.2h5.2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
@@ -68,6 +69,7 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
   <button id="btn-touch" class="btn icon" title="Toque no console" aria-label="Ligar ou desligar o toque no console"><svg><use href="#i-touch"/></svg></button>
   <button id="btn-pad" class="btn icon hidden" title="Botões na tela" aria-label="Mostrar ou esconder os botões do console na tela"><svg><use href="#i-pad"/></svg></button>
   <button id="btn-play" class="btn primary" title="Iniciar/parar transmissão"><svg><use href="#i-play"/></svg><span>Iniciar</span></button>
+  <button id="btn-saves" class="btn icon hidden" title="Saves dos jogos: copiar para cá e mandar para o console" aria-label="Saves dos jogos"><svg><use href="#i-save"/></svg></button>
   <button id="btn-settings" class="btn icon" title="Configurações (S)" aria-label="Configurações"><svg><use href="#i-gear"/></svg></button>
   <button id="btn-adjust" class="btn icon" title="Ajustar imagem: tamanho, posição e rotação" aria-label="Ajustar imagem"><svg><use href="#i-adjust"/></svg></button>
   <button id="btn-full" class="btn icon" title="Tela cheia (F)" aria-label="Tela cheia"><svg><use href="#i-expand"/></svg></button>
@@ -125,6 +127,53 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
     <div class="idle-themes" id="idle-themes" aria-label="Tema"></div>
   </section>
 </main>
+
+<aside id="saves-panel" class="panel glass hidden" aria-label="Saves dos jogos">
+  <div class="panel-head"><h2>Saves dos jogos</h2><button id="saves-close" class="btn icon ghost" aria-label="Fechar"><svg><use href="#i-close"/></svg></button></div>
+  <div class="panel-body">
+    <p class="hint">Guarde o progresso dos seus jogos fora do console e mande de volta quando precisar (por exemplo, num cartão novo com os mesmos jogos). A transmissão continua normalmente enquanto isso.</p>
+    <div id="saves-playing" class="saves-alert hidden">Feche o jogo no console para copiar ou mandar saves<span id="saves-playing-game"></span>. O emulador pode estar mexendo nesses arquivos agora.</div>
+    <p id="saves-status" class="hint" role="status" aria-live="polite"></p>
+
+    <div id="saves-pc" class="hidden">
+      <h3>Pasta dos backups neste PC</h3>
+      <div class="group">
+        <p id="saves-root" class="saves-root"></p>
+        <div class="row"><button id="saves-change-folder" class="btn">Trocar pasta…</button><button id="saves-open-folder" class="btn">Abrir pasta</button></div>
+        <div id="saves-picker" class="saves-picker hidden">
+          <div class="row"><button id="saves-picker-up" class="btn">↑ Voltar</button><span id="saves-picker-path" class="muted small saves-root"></span></div>
+          <div id="saves-picker-places" class="chips-row"></div>
+          <div id="saves-picker-list" class="dir-list"></div>
+          <div class="row"><button id="saves-picker-use" class="btn primary">Usar esta pasta</button><button id="saves-picker-new" class="btn">Nova pasta</button><button id="saves-picker-cancel" class="btn">Cancelar</button></div>
+        </div>
+        <p class="hint">Cada backup vira uma pasta com a data, dentro da pasta do jogo: um save novo não apaga o backup anterior.</p>
+      </div>
+    </div>
+
+    <h3>Saves no console</h3>
+    <div class="group">
+      <input id="saves-search" type="search" placeholder="Procurar jogo…" autocomplete="off">
+      <label class="check"><span>Mostrar só o que precisa de backup</span><input id="saves-only-missing" type="checkbox" class="switch"></label>
+      <div class="row"><button id="saves-dl-all" class="btn primary">Baixar todos (.zip)</button><button id="saves-dl-sel" class="btn">Baixar os marcados</button><button id="saves-refresh" class="btn">Atualizar</button></div>
+      <div id="saves-zip-bar" class="save-bar hidden"><i></i></div>
+      <div id="saves-list" class="saves-list"></div>
+    </div>
+
+    <h3>Mandar para o console</h3>
+    <div class="group">
+      <div id="saves-versions" class="saves-list"></div>
+      <p class="hint">Ou escolha um arquivo: o .zip de backup, um save (.srm, .sav, .dsv…) ou um .zip com pastas de save do PSP. Antes de gravar, você vê o que vai para onde.</p>
+      <div class="row"><button id="saves-file-btn" class="btn">Escolher arquivo…</button></div>
+      <input id="saves-file" type="file" class="hidden" accept=".zip,.srm,.sav,.dsv,.eep,.fla,.sra,.mpk,.mcd,.mcr,.rtc,.bkr">
+      <div id="saves-up-bar" class="save-bar hidden"><i></i></div>
+      <div id="saves-plan" class="hidden">
+        <div id="saves-plan-list" class="saves-list"></div>
+        <div class="row"><button id="saves-apply" class="btn primary">Gravar no console</button><button id="saves-cancel" class="btn">Cancelar</button></div>
+        <p class="hint">O save que estava no console é guardado antes numa cópia (pasta save-backups do ScreenBridge, no console).</p>
+      </div>
+    </div>
+  </div>
+</aside>
 
 <aside id="panel" class="panel glass hidden" aria-label="Configurações">
   <div class="panel-head"><h2>Configurações</h2><button id="btn-close" class="btn icon ghost" aria-label="Fechar"><svg><use href="#i-close"/></svg></button></div>
@@ -276,5 +325,6 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
     </form>
   </div>
 <script src="app.js"></script>
+<script src="saves.js"></script>
 </body>
 </html>

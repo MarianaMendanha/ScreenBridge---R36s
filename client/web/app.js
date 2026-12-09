@@ -372,6 +372,7 @@
       if (pad) { pad.setSupported(!!(m.input && m.input.modes && m.input.modes.includes("pad"))); syncPad(); }
       rtcAvailable = !!m.webrtc; rtcMaybeStart(); renderRtc();
       $("row-audio").classList.toggle("hidden", !m.audio);
+      if (window.SBsaves) window.SBsaves.available(!!m.saves);
       applySettingsToUI(m.settings);
       if (m.capture_error) overlay("Erro de captura", m.capture_error);
       applyRotation();
@@ -814,7 +815,7 @@
   $("mini-play").addEventListener("click", () => (playing ? stop() : start()));
   $("mini-settings").addEventListener("click", () => $("panel").classList.toggle("hidden"));
   $("mini-exit").addEventListener("click", () => { if (isFullscreen()) toggleFullscreen(); else setImmersive(false); });
-  $("btn-settings").addEventListener("click", () => $("panel").classList.toggle("hidden"));
+  $("btn-settings").addEventListener("click", () => { $("panel").classList.toggle("hidden"); $("saves-panel").classList.add("hidden"); });
   $("idle-settings").addEventListener("click", () => $("panel").classList.toggle("hidden"));
   $("idle-main").addEventListener("click", () => {
     if (!(ws && ws.readyState === 1)) { if (launcher) { $("panel").classList.remove("hidden"); scan(); } else connect(); }
@@ -1050,6 +1051,8 @@
     if (!j.ok) throw new Error(j.error || j.message || r.status);
     return j;
   }
+  window.SBapi = { url: apiUrl, headers: () => ({ "X-ScreenBridge-Token": token || "", "X-ScreenBridge-Key": pinKey() }),
+    launcher: () => launcher };
   function cfgStatus(msg) { $("cfg-status").textContent = msg || ""; }
   function fillSelect(sel, options, value, customLabel) {
     sel.innerHTML = "";
