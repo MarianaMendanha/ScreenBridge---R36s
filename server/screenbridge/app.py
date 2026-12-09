@@ -955,19 +955,22 @@ class App:
     SAVES_UPLOAD_MAX = 256 * 1024 * 1024
 
     async def saves_worker(self, *args, timeout=180.0) -> bytes:
+        # subprocess.run in a helper thread, not asyncio's subprocesses: on Python 3.7
+        # those need the loop in the main thread to notice the child ending.
+        import subprocess
         env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parent.parent))
-        proc = await asyncio.create_subprocess_exec(
-            sys.executable, "-m", "screenbridge.saves", *args, env=env,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+
+        def run():
+            return subprocess.run([sys.executable, "-m", "screenbridge.saves", *args], env=env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
         try:
-            out, err = await asyncio.wait_for(proc.communicate(), timeout)
-        except asyncio.TimeoutError:
-            proc.kill()
+            res = await asyncio.get_running_loop().run_in_executor(None, run)
+        except subprocess.TimeoutExpired:
             raise SavesFailed("O console demorou demais. Tente de novo.")
-        if proc.returncode != 0:
-            raise SavesFailed(err.decode("utf-8", "replace").strip().splitlines()[-1:][0]
-                              if err.strip() else "não deu certo")
-        return out
+        if res.returncode != 0:
+            err = res.stderr.decode("utf-8", "replace").strip().splitlines()
+            raise SavesFailed(err[-1] if err else "não deu certo")
+        return res.stdout
 
     def saves_tmp(self) -> Path:
         d = config_mod.PROJECT_ROOT / "tmp"
