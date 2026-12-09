@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import collections
 import json
 import logging
 import mimetypes
@@ -39,6 +40,7 @@ from .input.manager import InputManager
 from .input.simulated import PointerState
 from .streaming.encoder import create_encoder, scale_frame
 from .streaming.delta import DeltaEncoder, build_message
+from .streaming.rtc import RtcLib, RtcPeer
 from .streaming.websocket import OP_TEXT, WebSocket, accept_key
 from .system import priority
 from .system.discovery import local_ipv4_addresses, start_responder
@@ -119,6 +121,8 @@ class Client:
         self.acked = -1         # newest frame the viewer confirmed showing
         self.need_all = True    # next frame: send every patch (viewer has no picture yet)
         self.unreliable = False  # frames over a channel that may lose them (WebRTC)
+        self.rtc: RtcPeer | None = None
+        self.unacked = collections.deque()  # (seq, time sent) of frames not confirmed yet
         self.last_send = 0.0
         self.sent = RateCounter()
         self.e2e = Ewma(0.15)
@@ -313,9 +317,10 @@ class App:
         self.learn = None  # running "Detectar stylus" session (input/learn.py)
         # Devices that reached the server lately (shown on the console: tells
         # "the iPad never got here" (router blocking) from "it got here and failed")
-        import collections
         self.visitors = collections.OrderedDict()
         self.alt_port = 0  # also listening on port 80 when it is free
+        # WebRTC only in the "com WebRTC" package (vendor library present) and not turned off
+        self.rtc_lib = RtcLib.load() if cfg.get("stream", "webrtc") != "off" else None
         from .system.wifi import PowerSaveGuard
         self.wifi_ps = PowerSaveGuard(cfg.getbool("network", "wifi_powersave_off") and sys.platform.startswith("linux"))
         from .net.manager import ConnectionManager
@@ -348,14 +353,22 @@ class App:
         # WebSocket), or only what it confirmed (WebRTC may lose frames).
         base = -1 if c.need_all else (c.acked if c.unreliable else c.last_seq)
         data = ef.message(base)
-        try:
-            c.ws.send_binary(data)
-        except Exception:
-            return
+        sent = False
+        if c.unreliable and c.rtc is not None:
+            if c.rtc.buffered() > 256 * 1024:  # the channel is backed up: keep only newest
+                c.pending = ef
+                return
+            sent = c.rtc.send(data)
+        if not sent:  # WebSocket (also for a frame too big for the data channel)
+            try:
+                c.ws.send_binary(data)
+            except Exception:
+                return
         c.need_all = False
         c.last_seq = ef.seq
         c.inflight += 1
         c.last_send = time.monotonic()
+        c.unacked.append((ef.seq, c.last_send))
         c.sent.add(len(data))
 
     def update_demand(self):
@@ -415,14 +428,22 @@ class App:
             "token_required": bool(self.token), "last_frame": lf.seq if lf else None,
             "ui": settings_store.current_ui(config_mod.load()),
             "visitors": self.visitors_list(), "alt_port": self.alt_port,
+            "webrtc": self.rtc_lib is not None,
         }
 
     def handle_message(self, c: Client, msg: dict):
         t = msg.get("t")
         if t == "ack":
-            c.inflight = max(0, c.inflight - 1)
-            if isinstance(msg.get("seq"), int) and msg["seq"] > c.acked and msg.get("ok", True):
-                c.acked = msg["seq"]
+            seq = msg.get("seq")
+            if isinstance(seq, int):
+                if seq > c.acked and msg.get("ok", True):
+                    c.acked = seq
+                # frames sent before this one and never confirmed were lost (WebRTC drops, never resends)
+                while c.unacked and c.unacked[0][0] <= seq:
+                    c.unacked.popleft()
+                c.inflight = len(c.unacked)
+            else:
+                c.inflight = max(0, c.inflight - 1)
             tc = msg.get("tc")
             if isinstance(tc, (int, float)):
                 c.e2e.add(time.monotonic() * 1000.0 - tc)
@@ -449,7 +470,16 @@ class App:
             c.streaming = False
             c.pending = None
             c.inflight = 0
+            c.unacked.clear()
             self.update_demand()
+        elif t == "rtc_start":
+            self.rtc_start(c)
+        elif t == "rtc_answer" and c.rtc is not None:
+            c.rtc.answer(str(msg.get("sdp", "")))
+        elif t == "rtc_cand" and c.rtc is not None:
+            c.rtc.add_candidate(str(msg.get("cand", "")), msg.get("mid"))
+        elif t == "rtc_stop":
+            self.rtc_stop(c)
         elif t == "refresh":  # the viewer lost track of the picture: send all of it again
             c.need_all = True
             c.acked = -1
@@ -461,6 +491,72 @@ class App:
         elif t == "hello":
             c.kind = str(msg.get("client", "web"))[:16]
             c.ws.send_text(json.dumps({**self.info(), "link": c.link}))
+
+    # -- WebRTC ------------------------------------------------------------------
+    def rtc_start(self, c: Client):
+        if self.rtc_lib is None or c.rtc is not None:
+            return
+        loop = self.loop
+        holder = {}
+
+        def on_event(ev):  # libdatachannel thread -> loop
+            loop.call_soon_threadsafe(self._rtc_event, c, holder.get("peer"), ev)
+        try:
+            holder["peer"] = c.rtc = RtcPeer(self.rtc_lib, on_event)
+        except Exception as e:  # noqa: BLE001
+            log.warning("WebRTC for %s failed: %s", c.id, e)
+            c.ws.send_text(json.dumps({"t": "rtc_state", "state": "failed", "why": str(e)}))
+
+    def _rtc_event(self, c: Client, peer, ev):
+        if peer is None or c.rtc is not peer:
+            return  # an old connection of this viewer
+        t = ev.get("t")
+        try:
+            if t == "offer":
+                c.ws.send_text(json.dumps({"t": "rtc_offer", "sdp": ev["sdp"]}))
+            elif t == "open":
+                c.unreliable = True
+                log.info("client %s: frames over WebRTC", c.id)
+                c.ws.send_text(json.dumps({"t": "rtc_state", "state": "open"}))
+            elif t == "closed":
+                self.rtc_stop(c, ev.get("why"))
+        except Exception:  # noqa: BLE001 - viewer gone
+            pass
+
+    def rtc_stop(self, c: Client, why=None):
+        peer, c.rtc = c.rtc, None
+        if c.unreliable:
+            log.info("client %s: back to WebSocket (%s)", c.id, why or "pedido")
+        c.unreliable = False
+        if peer is not None:
+            peer.close()
+            try:
+                c.ws.send_text(json.dumps({"t": "rtc_state", "state": "closed", "why": why or ""}))
+            except Exception:  # noqa: BLE001
+                pass
+
+    async def rtc_watchdog(self):
+        """Frames lost on the data channel are never confirmed: count them as
+        lost after a short wait so the console keeps capturing."""
+        while True:
+            await asyncio.sleep(0.05)
+            self.expire_lost(time.monotonic())
+
+    def expire_lost(self, now: float) -> None:
+        for c in list(self.clients.values()):
+            if not c.unreliable or not c.unacked:
+                continue
+            limit = min(0.5, max(0.15, 3 * c.e2e.get(50.0) / 1000.0))
+            changed = False
+            while c.unacked and now - c.unacked[0][1] > limit:
+                c.unacked.popleft()
+                changed = True
+            if changed:
+                c.inflight = len(c.unacked)
+                if c.pending is not None and c.inflight < self.settings.max_inflight:
+                    ef, c.pending = c.pending, None
+                    self._send_frame(c, ef)
+                self.update_demand()
 
     # -- stats -------------------------------------------------------------------
     async def stats_loop(self):
@@ -475,6 +571,7 @@ class App:
                 # Lost ack watchdog: never stall forever.
                 if c.inflight and now - c.last_send > 1.0:
                     c.inflight = 0
+                    c.unacked.clear()
                     if c.pending is not None:
                         ef, c.pending = c.pending, None
                         self._send_frame(c, ef)
@@ -489,7 +586,8 @@ class App:
                     "client_decode_ms": round(c.decode.get(), 2), "clients": len(self.clients),
                     "backend": p.info.get("backend"), "encoder": p.info.get("encoder"),
                     "error": p.error, "paced": "flip" if p.flip_paced else "timer",
-                    "torn_retries": getattr(p.source, "torn_retries", 0), **self.sys_sample,
+                    "torn_retries": getattr(p.source, "torn_retries", 0),
+                    "channel": "webrtc" if c.unreliable else "websocket", **self.sys_sample,
                 }
                 try:
                     c.ws.send_text(json.dumps(stats))
@@ -719,6 +817,7 @@ class App:
                     except Exception as e:  # noqa: BLE001 - never let one bad message kill the server
                         log.warning("bad message from %s: %s", c.id, e)
         finally:
+            self.rtc_stop(c)
             self.clients.pop(c.id, None)
             self.input.release_client(c.id)
             self.update_demand()
@@ -751,6 +850,8 @@ class App:
         self.pump.start()
         self.conn.start()
         asyncio.create_task(self.stats_loop())
+        if self.rtc_lib is not None:
+            asyncio.create_task(self.rtc_watchdog())
         urls = ", ".join(f"http://{ip}:{self.port}/" for ip in local_ipv4_addresses(self.conn.prefer())) \
             or f"http://<ip>:{self.port}/"
         log.info("ScreenBridge %s listening on %s:%d  ->  open %s", __version__, host, self.port, urls)

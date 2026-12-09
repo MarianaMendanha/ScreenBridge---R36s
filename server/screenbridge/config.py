@@ -43,6 +43,9 @@ DEFAULTS: dict[str, dict[str, str]] = {
         "scale": "1.0",
         # 420 (fastest, smallest) | 422 | 444 (sharpest)
         "subsampling": "420",
+        # Frames over WebRTC when the viewer can (only with the "com WebRTC"
+        # package, which brings the library): auto | off
+        "webrtc": "auto",
         # Send only the strips of the screen that changed (less to encode and send).
         "delta": "true",
         # Frames in flight per client before we wait for an ack.
