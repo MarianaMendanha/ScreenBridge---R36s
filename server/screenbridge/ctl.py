@@ -60,6 +60,7 @@ class Controller:
             "platform": self.platform.name,
             "connection": conn,
             "visitors": (info or {}).get("visitors") or [],
+            "viewers": (info or {}).get("viewers") or [],
             "alt_port": (info or {}).get("alt_port") or 0,
         }
 

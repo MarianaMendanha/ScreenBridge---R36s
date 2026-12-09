@@ -24,6 +24,8 @@ MAX_DEVICES = 32
 FREE_TRIES = 5          # wrong PINs before a pause
 FIRST_PAUSE = 30.0      # seconds; doubles at every further wrong PIN, up to MAX_PAUSE
 MAX_PAUSE = 15 * 60.0
+MAX_FAILURES = 30       # wrong PINs kept for the console's "Aparelhos" screen
+TOUCH_EVERY = 60        # seconds between "last seen" writes for one device
 
 
 def _hash(key: str) -> str:
@@ -38,7 +40,7 @@ class Pairing:
     def __init__(self, path, clock=time.monotonic):
         self.path = Path(path)
         self.clock = clock
-        self.data = {"enabled": False, "pin": "", "devices": {}}
+        self.data = {"enabled": False, "pin": "", "devices": {}, "failures": []}
         self.mtime = None
         self.fails = 0
         self.locked_until = 0.0
@@ -54,7 +56,7 @@ class Pairing:
         if mtime == self.mtime:
             return False
         self.mtime = mtime
-        data = {"enabled": False, "pin": "", "devices": {}}
+        data = {"enabled": False, "pin": "", "devices": {}, "failures": []}
         if mtime is not None:
             try:
                 raw = json.loads(self.path.read_text())
@@ -65,6 +67,9 @@ class Pairing:
                     devs = raw.get("devices")
                     data["devices"] = {k: v for k, v in devs.items() if isinstance(v, dict)} \
                         if isinstance(devs, dict) else {}
+                    fails = raw.get("failures")
+                    data["failures"] = [f for f in fails if isinstance(f, dict)][-MAX_FAILURES:] \
+                        if isinstance(fails, list) else []
             except (OSError, ValueError):
                 pass
         if data["enabled"] and not data["pin"]:
@@ -122,30 +127,75 @@ class Pairing:
         """Seconds before another PIN may be tried (0 = now)."""
         return max(0, int(self.locked_until - self.clock() + 0.999))
 
-    def pair(self, pin: str, name: str = "") -> tuple:
+    def pair(self, pin: str, name: str = "", ip: str = "") -> tuple:
         """("ok", key) | ("wrong", tries_left) | ("wait", seconds) | ("off", None)."""
         self.reload()
         if not self.enabled:
             return "off", None
         wait = self.wait_s()
         if wait:
-            return "wait", wait
+            return "wait", wait  # not written down: tries during a pause would fill the file
         if not secrets.compare_digest(str(pin or "").strip().encode(), self.pin.encode()):
             self.fails += 1
             over = self.fails - FREE_TRIES
-            if over >= 0:
-                self.locked_until = self.clock() + min(MAX_PAUSE, FIRST_PAUSE * (2 ** over))
+            pause = min(MAX_PAUSE, FIRST_PAUSE * (2 ** over)) if over >= 0 else 0
+            self._failure(name, ip, int(pause))
+            if pause:
+                self.locked_until = self.clock() + pause
                 return "wait", self.wait_s()
             return "wrong", FREE_TRIES - self.fails
         self.fails, self.locked_until = 0, 0.0
-        return "ok", self.add_device(name)
+        return "ok", self.add_device(name, ip)
 
-    def add_device(self, name: str = "") -> str:
+    def _failure(self, name: str, ip: str, pause: int):
+        try:
+            self.data["failures"].append({"t": int(time.time()), "ip": str(ip or "")[:45],
+                                          "name": str(name or "")[:40], "pause": pause})
+            del self.data["failures"][:-MAX_FAILURES]
+            self._save()
+        except OSError:
+            pass  # a full card must not stop the check itself
+
+    @property
+    def failures(self) -> list:
+        """Wrong PINs, newest first: {"t", "ip", "name", "pause"}."""
+        return list(reversed(self.data["failures"]))
+
+    def clear_failures(self):
+        self.reload()
+        self.data["failures"] = []
+        self._save()
+
+    def device_list(self) -> list:
+        """Paired devices, most recently seen first: {"name", "ip", "t" (paired), "last"}."""
+        devs = [dict(v) for v in self.data["devices"].values()]
+        return sorted(devs, key=lambda d: d.get("last") or d.get("t") or 0, reverse=True)
+
+    def name_of(self, key: str | None) -> str:
+        d = self.data["devices"].get(_hash(key)) if key else None
+        return (d or {}).get("name", "")
+
+    def seen(self, key: str | None, ip: str = ""):
+        """A paired device connected: note when (at most once a minute per device)."""
+        if not key:
+            return
+        d = self.data["devices"].get(_hash(key))
+        now = int(time.time())
+        if d is None or now - int(d.get("last") or 0) < TOUCH_EVERY:
+            return
+        d["last"], d["ip"] = now, str(ip or d.get("ip", ""))[:45]
+        try:
+            self._save()
+        except OSError:
+            pass
+
+    def add_device(self, name: str = "", ip: str = "") -> str:
         """A new device key (the PIN was typed, or a paired device changed the settings)."""
         self.reload()
         key = secrets.token_urlsafe(24)
         devs = self.data["devices"]
-        devs[_hash(key)] = {"name": str(name or "")[:40], "t": int(time.time())}
+        now = int(time.time())
+        devs[_hash(key)] = {"name": str(name or "")[:40], "ip": str(ip or "")[:45], "t": now, "last": now}
         while len(devs) > MAX_DEVICES:  # oldest out
             devs.pop(min(devs, key=lambda k: devs[k].get("t", 0)))
         self._save()

@@ -111,6 +111,59 @@ class PairingFileTest(unittest.TestCase):
         self.assertEqual(self.p.devices, pairing_mod.MAX_DEVICES)
 
 
+class DeviceListTest(unittest.TestCase):
+    def setUp(self):
+        self.path = os.path.join(tempfile.mkdtemp(), "pairing.json")
+        self.p = Pairing(self.path, clock=Clock())
+        self.p.set_enabled(True)
+
+    def test_wrong_pins_are_written_down_with_who_and_when(self):
+        wrong = "0000" if self.p.pin != "0000" else "1111"
+        t0 = time.time()
+        self.p.pair(wrong, "Windows", "192.168.1.40")
+        f = Pairing(self.path).failures  # what the console menu reads
+        self.assertEqual(len(f), 1)
+        self.assertEqual((f[0]["name"], f[0]["ip"], f[0]["pause"]), ("Windows", "192.168.1.40", 0))
+        self.assertGreaterEqual(f[0]["t"], int(t0) - 1)
+        for _ in range(4):
+            self.p.pair(wrong, "Windows", "192.168.1.40")
+        self.assertEqual(self.p.failures[0]["pause"], 30)  # newest first, with the pause it caused
+        n = len(self.p.failures)
+        self.p.pair(wrong)  # during the pause: refused, not written (no flood)
+        self.assertEqual(len(self.p.failures), n)
+        self.p.clear_failures()
+        self.assertEqual(Pairing(self.path).failures, [])
+
+    def test_paired_devices_with_name_ip_and_last_seen(self):
+        _, key = self.p.pair(self.p.pin, "iPad", "192.168.1.23")
+        d = Pairing(self.path).device_list()
+        self.assertEqual((d[0]["name"], d[0]["ip"]), ("iPad", "192.168.1.23"))
+        self.assertEqual(self.p.name_of(key), "iPad")
+        self.p.data["devices"][pairing_mod._hash(key)]["last"] -= 3600
+        self.p.seen(key, "192.168.1.99")
+        d = Pairing(self.path).device_list()[0]
+        self.assertEqual(d["ip"], "192.168.1.99")
+        self.assertGreater(d["last"], time.time() - 5)
+
+    def test_console_menu_screen(self):
+        from screenbridge.console_ui import __main__ as menu
+        app = menu.MenuApp(mock.Mock(), demo=True)
+        app.pairing = self.p
+        app.st["viewers"] = [{"device": "iPad", "ip": "192.168.1.23", "since": int(time.time()) - 3600,
+                              "watching": True, "pin": True}]
+        self.p.pair("x", "Android", "192.168.1.77")
+        lines = app.device_lines()
+        texts = [l[1] for l in lines]
+        self.assertIn("iPad · 192.168.1.23", texts)
+        self.assertIn(("bad", "Android · 192.168.1.77"), [(l[0], l[1]) for l in lines])
+        self.assertEqual(dict((k, v) for k, _, v in app.items())["devices"], "1 PIN errado")
+        app.screen = "devices"
+        app.act("ok")  # A: clear the wrong tries
+        self.assertEqual(self.p.failures, [])
+        canvas = menu.Canvas(menu.W, menu.H)
+        app.draw(canvas)
+
+
 class PinServerTest(unittest.TestCase):
     """Real server; connections are treated as coming from another device on the network."""
 
@@ -198,6 +251,10 @@ class PinServerTest(unittest.TestCase):
         key = self.run_async(run())
         self.assertEqual(self.get("/api/config", key)[0], 200)
         self.assertEqual(self.get("/api/info", key)[1]["t"], "hello")
+        viewers = self.srv.app.viewers()
+        self.assertTrue(all("since" in v and "ip" in v for v in viewers))
+        fails = self.srv.app.pairing.failures
+        self.assertEqual(fails[0]["ip"], "127.0.0.1")
 
     def test_new_pin_on_the_console_closes_the_door(self):
         async def run():

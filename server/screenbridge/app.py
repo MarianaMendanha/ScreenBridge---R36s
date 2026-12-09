@@ -128,6 +128,13 @@ class Settings:
                 "audio": self.audio}
 
 
+def ua_device(ua: str) -> str:
+    ua_l = (ua or "").lower()
+    return ("iPad" if "ipad" in ua_l else "iPhone" if "iphone" in ua_l else "Android" if "android" in ua_l
+            else "Mac/iPad" if "macintosh" in ua_l else "Windows" if "windows" in ua_l
+            else "Linux" if "linux" in ua_l else "")
+
+
 class Client:
     _ids = 0
 
@@ -154,6 +161,11 @@ class Client:
         self.authed = True      # False while the console's PIN is on and this viewer has not typed it
         self.key = ""           # device key the viewer connected with (PIN pairing)
         self.local = False      # from the console itself (menu, tests): never asked for the PIN
+        self.ip = str(addr[0]) if addr else ""
+        if self.ip.startswith("::ffff:"):
+            self.ip = self.ip[7:]
+        self.device = ""        # "iPad", "Windows"… (browser) or the name it paired with
+        self.since = time.time()
 
 
 class FramePump(threading.Thread):
@@ -469,9 +481,7 @@ class App:
             ip = ip[7:]
         if ip.startswith("127.") or ip == "::1":
             return  # the console's own menu
-        ua_l = ua.lower()
-        dev = ("iPad" if "ipad" in ua_l else "iPhone" if "iphone" in ua_l else "Android" if "android" in ua_l
-               else "Mac/iPad" if "macintosh" in ua_l else "Windows" if "windows" in ua_l else "")
+        dev = ua_device(ua)
         old = self.visitors.pop(ip, {})
         self.visitors[ip] = {"ip": ip, "kind": kind if kind != "http" or old.get("kind") != "ws" else "ws",
                              "device": dev or old.get("device", ""), "t": time.time()}
@@ -504,7 +514,14 @@ class App:
             "webrtc": self.rtc_lib is not None,
             "audio": self.audio.available,
             "pin_required": self.pairing.enabled,
+            "viewers": self.viewers(),
         }
+
+    def viewers(self) -> list:
+        """PCs/iPads connected now (for the console's "Aparelhos" screen)."""
+        return [{"device": c.device or "Navegador", "ip": c.ip, "since": int(c.since), "watching": c.streaming,
+                 "pin": c.authed, "app": c.kind == "desktop"}
+                for c in self.clients.values() if not c.local]
 
     def pin_info(self, **extra) -> dict:
         """What a viewer that has not typed the PIN gets: enough to ask for it."""
@@ -611,9 +628,10 @@ class App:
             c.ws.send_text(json.dumps({**self.info(), "link": c.link}))
 
     def pair(self, c: Client, msg: dict):
-        result, val = self.pairing.pair(str(msg.get("pin", "")), str(msg.get("device", "") or c.kind))
+        name = str(msg.get("device", "") or c.device or c.kind)
+        result, val = self.pairing.pair(str(msg.get("pin", "")), name, c.ip)
         if result == "ok":
-            c.authed, c.key = True, val
+            c.authed, c.key, c.device = True, val, name
             log.info("client %s paired with the PIN", c.id)
             c.ws.send_text(json.dumps({"t": "paired", "key": val}))
             c.ws.send_text(json.dumps({**self.info(), "link": c.link}))
@@ -822,7 +840,8 @@ class App:
                     out = {"ok": True}
                     if self.pairing.enabled and not self.is_local(writer):
                         # the device that changed it stays in; the others type the (new) PIN
-                        out["key"] = self.pairing.add_device(str(body.get("device", "") or "aparelho"))
+                        peer = writer.get_extra_info("peername") or ("",)
+                        out["key"] = self.pairing.add_device(str(body.get("device", "") or "aparelho"), str(peer[0]))
                     self.pairing.reload()
                     for c in list(self.clients.values()):
                         if c.authed and not c.local and not self.pairing.allowed(c.key):
@@ -958,6 +977,9 @@ class App:
         c.local, c.key = self.is_local(writer), device_key or ""
         self.pairing.reload()
         c.authed = self.trusted(writer, c.key)
+        c.device = self.pairing.name_of(c.key) or ua_device(headers.get("user-agent", ""))
+        if c.authed and c.key:
+            self.pairing.seen(c.key, c.ip)
         self.clients[c.id] = c
         log.info("client %s connected from %s%s", c.id, c.addr, "" if c.authed else " (waiting for the PIN)")
         try:
