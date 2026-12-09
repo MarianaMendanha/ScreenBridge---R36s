@@ -134,6 +134,11 @@ def apply_changes(changes: dict) -> bool:
                        ("network", "mode"): {"wifi": 1, "ethernet": 1}}.get((section, k))
             if allowed and str(values[k]) not in allowed:
                 raise ValueError(f"valor inválido para {section}.{k}: {values[k]}")
+            v = str(values[k])
+            if (section, k) == ("network", "hotspot_password") and v and not 8 <= len(v) <= 63:
+                raise ValueError("a senha da rede do console precisa ter de 8 a 63 caracteres")
+            if (section, k) == ("network", "hotspot_name") and len(v.encode()) > 32:
+                raise ValueError("o nome da rede do console pode ter no máximo 32 letras")
         clean[section] = values
     write_raw(update_text(read_raw(), clean))
     return any(s in RESTART_SECTIONS for s in clean)

@@ -59,6 +59,11 @@ input_rotation = 0
 # The experimental USB cable mode is started from the menu (Conexão) and is
 # never saved here.
 mode = wifi
+# Name and password of the console's own Wi-Fi network (menu > Conexão > Rede
+# do console, for routers that keep the iPad away from the console). Empty =
+# made up on first use and saved here. Password: 8 to 63 characters.
+hotspot_name =
+hotspot_password =
 # Wi-Fi power saving off while a PC/iPad is watching (lower, steadier latency).
 # Restored when nobody watches (and on reboot). false = never touch it.
 wifi_powersave_off = true

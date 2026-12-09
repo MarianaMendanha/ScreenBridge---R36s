@@ -292,7 +292,10 @@ class App:
         from .net.manager import ConnectionManager
         self.conn = ConnectionManager(
             cfg.get("network", "mode"),
-            on_saved=lambda m: settings_store.apply_changes({"network": {"mode": m}}))
+            on_saved=lambda m: settings_store.apply_changes({"network": {"mode": m}}),
+            creds=(cfg.get("network", "hotspot_name"), cfg.get("network", "hotspot_password")),
+            on_creds=lambda n, p: settings_store.apply_changes(
+                {"network": {"hotspot_name": n, "hotspot_password": p}}))
 
     # -- frame distribution ----------------------------------------------------
     def publish(self, ef: EncodedFrame):
@@ -370,7 +373,8 @@ class App:
             "name": self.cfg.get("server", "name"), "hostname": socket.gethostname(),
             "port": self.port, "urls": [f"http://{ip}:{self.port}/"
                                          for ip in local_ipv4_addresses(self.conn.prefer()) + self.conn.extra_ips()],
-            "connection": {"mode": self.conn.status()["mode"], "extra_ips": self.conn.extra_ips()},
+            "connection": {"mode": self.conn.active_mode(), "extra_ips": self.conn.extra_ips(),
+                           **self.conn.hotspot_info()},
             "display": {"width": w, "height": h, "rotation": rotation},
             "settings": self.settings.as_dict(), "capture": cap, "capture_error": self.pump.error,
             "input": self.input.capabilities(), "clients": len(self.clients),

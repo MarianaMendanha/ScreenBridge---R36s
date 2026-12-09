@@ -13,7 +13,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
 
-from screenbridge.net import dhcp, gadget, links, manager  # noqa: E402
+from screenbridge.net import dhcp, gadget, hotspot, links, manager  # noqa: E402
 
 
 class FakeSys:
@@ -253,9 +253,12 @@ class TestManager(unittest.TestCase):
     def tearDown(self):
         self.fs.close()
 
-    def mgr(self, mode="wifi"):
+    def mgr(self, mode="wifi", hotspot_factory=None):
+        # the real Hotspot looks for iwctl/nmcli on this machine: never let it find them here
+        hf = hotspot_factory or (lambda *a, **k: hotspot.Hotspot(*a, which=lambda name: None, **k))
         return manager.ConnectionManager(mode, root=self.fs.root, run=self.run, ipv4=self.fs.ipv4,
-                                         clock=lambda: self.now, dhcp_factory=FakeDhcp, on_saved=self.saved.append)
+                                         clock=lambda: self.now, dhcp_factory=FakeDhcp, on_saved=self.saved.append,
+                                         on_creds=lambda n, p: self.saved.append((n, p)), hotspot_factory=hf)
 
     def opts(self, m):
         return {o["id"]: o for o in m.status()["options"]}
@@ -389,6 +392,212 @@ class TestManager(unittest.TestCase):
         m.close()
         self.assertIsNone(m.gadget)
         self.assertEqual(m.owned, {})
+
+
+class FakeRun:
+    """Answers commands by prefix (first match wins) and records them."""
+
+    def __init__(self, answers=(), on_call=None):
+        self.answers, self.calls, self.on_call = list(answers), [], on_call
+
+    def __call__(self, cmd, **kw):
+        line = " ".join(cmd)
+        self.calls.append(line)
+        if self.on_call:
+            self.on_call(line)
+        rc, out = 0, ""
+        for prefix, ans in self.answers:
+            if line.startswith(prefix):
+                rc, out = ans
+                break
+
+        class R:
+            returncode, stdout, stderr = rc, out, ""
+        return R()
+
+
+class TestHotspot(unittest.TestCase):
+    def setUp(self):
+        self.fs = FakeSys()
+        self.fs.add_if("wlan0", WLAN, wireless=True, ip="192.168.1.50")
+        self.fs.write("sys/devices/" + WLAN + "/net/wlan0/address", "aa:bb:cc:dd:3f:2a\n")
+        self.fs.mkdir("sys/devices/phy/ieee80211/phy1")
+        os.symlink(self.fs.path("sys/devices/phy/ieee80211/phy1"), self.fs.path("sys/devices", WLAN, "net/wlan0/phy80211"))
+        self.spawned = []
+        FakeDhcp.started = []
+
+    def tearDown(self):
+        self.fs.close()
+
+    def make(self, run, tools=("iwctl", "wifictl")):
+        return hotspot.Hotspot("ScreenBridge-3F2A", "kq7mzr4d", run=run, spawn=self.spawned.append, root=self.fs.root,
+                               which=lambda n: "/usr/bin/" + n if n in tools else None, ipv4=self.fs.ipv4,
+                               sleep=lambda s: None, dhcp_factory=FakeDhcp)
+
+    IWD = [("pidof iwd", (0, "123")), ("iwctl adapter phy1 show", (0, "  SupportedModes   ad-hoc station ap\n")),
+           ("iwctl station wlan0 show", (0, "\x1b[1m  Connected network   Casa da Ana  \x1b[0m\n"))]
+
+    def test_credentials_and_qr(self):
+        name, psk = hotspot.make_credentials("aa:bb:cc:dd:3f:2a")
+        self.assertEqual(name, "ScreenBridge-3F2A")
+        self.assertEqual(len(psk), 8)
+        self.assertTrue(set(psk) <= set(hotspot.PSK_CHARS))
+        self.assertEqual(hotspot.wifi_qr("a;b", 'p:"q'), 'WIFI:T:WPA;S:a\\;b;P:p\\:\\"q;;')
+
+    def test_iwd_start_and_back_home(self):
+        def on_call(line):
+            if line.startswith("iwctl ap wlan0 start-profile"):
+                self.fs.set("wlan0", ip=hotspot.IP)  # iwd gives itself the address and runs DHCP
+        run = FakeRun(self.IWD, on_call)
+        h = self.make(run)
+        self.assertEqual(h.support()["state"], "possible")
+        self.assertEqual(h.start(), (True, "Rede ScreenBridge-3F2A criada"))
+        prof = self.fs.path(hotspot.AP_DIR, "ScreenBridge-3F2A.ap")
+        with open(prof) as f:
+            text = f.read()
+        self.assertIn("Passphrase=kq7mzr4d", text)
+        self.assertIn("Address=10.66.0.1", text)
+        self.assertEqual(os.stat(prof).st_mode & 0o077, 0, "the password file is private")
+        self.assertIn("iwctl device wlan0 set-property Mode ap", run.calls)
+        self.assertIn("iwctl ap wlan0 start-profile ScreenBridge-3F2A", run.calls)
+        self.assertEqual(h.prev, "Casa da Ana")
+        self.assertEqual(FakeDhcp.started, [], "iwd hands out the addresses itself")
+        h.stop()
+        self.assertIn("iwctl ap wlan0 stop", run.calls)
+        self.assertEqual(run.calls[-1], "iwctl device wlan0 set-property Mode station")
+        self.assertFalse(os.path.exists(prof))
+        self.assertEqual(self.spawned, [["wifictl", "connect"]], "Arch-R's own tool rejoins the saved network")
+
+    def test_iwd_without_wifictl_rejoins_previous(self):
+        h = self.make(FakeRun(self.IWD, lambda l: l.startswith("iwctl ap wlan0 start") and self.fs.set("wlan0", ip=hotspot.IP)),
+                      tools=("iwctl",))
+        h.start()
+        h.stop()
+        self.assertEqual(self.spawned, [["sh", "-c", "sleep 2; iwctl station wlan0 connect 'Casa da Ana'"]])
+
+    def test_iwd_without_network_config_runs_our_dhcp(self):
+        run = FakeRun(self.IWD)
+        h = self.make(run)
+        self.assertTrue(h.start()[0])
+        self.assertIn("ip addr add 10.66.0.1/24 dev wlan0", run.calls)
+        self.assertEqual(FakeDhcp.started[-1].iface, "wlan0")
+        h.stop()
+        self.assertTrue(FakeDhcp.started[-1].stopped)
+        self.assertIn("ip addr del 10.66.0.1/24 dev wlan0", run.calls)
+
+    def test_adapter_without_ap_mode(self):
+        run = FakeRun([("pidof iwd", (0, "1")), ("iwctl adapter", (0, "SupportedModes  station\n"))])
+        h = self.make(run)
+        self.assertEqual(h.support()["state"], "unavailable")
+        self.assertFalse(h.start()[0])
+        self.assertNotIn("iwctl device wlan0 set-property Mode ap", run.calls, "nothing changed")
+
+    def test_iwd_refuses_and_everything_goes_back(self):
+        run = FakeRun(self.IWD[:1] + [("iwctl ap wlan0 start-profile", (1, "Operation failed"))] + self.IWD[1:])
+        h = self.make(run)
+        ok, msg = h.start()
+        self.assertFalse(ok)
+        self.assertIn("Operation failed", msg)
+        self.assertIn("iwctl device wlan0 set-property Mode station", run.calls)
+        self.assertFalse(os.path.exists(self.fs.path(hotspot.AP_DIR, "ScreenBridge-3F2A.ap")))
+        self.assertFalse(h.active)
+
+    def test_networkmanager(self):
+        run = FakeRun([("nmcli -t -f WIFI-PROPERTIES.AP", (0, "WIFI-PROPERTIES.AP:yes\n")),
+                       ("nmcli -t -f NAME,DEVICE", (0, "Casa\\:5G:wlan0\nlo:lo\n"))],
+                      lambda l: l.startswith("nmcli connection up") and self.fs.set("wlan0", ip=hotspot.IP))
+        h = self.make(run, tools=("nmcli",))
+        self.assertTrue(h.start()[0])
+        add = next(c for c in run.calls if c.startswith("nmcli connection add"))
+        for part in ("con-name ScreenBridge-Rede", "autoconnect no", "802-11-wireless.mode ap", "wifi-sec.psk kq7mzr4d",
+                     "ipv4.addresses 10.66.0.1/24"):
+            self.assertIn(part, add)
+        self.assertEqual(FakeDhcp.started[-1].ip, hotspot.IP, "NetworkManager in manual mode: our DHCP")
+        h.stop()
+        self.assertIn("nmcli connection delete ScreenBridge-Rede", run.calls)
+        self.assertEqual(self.spawned, [["nmcli", "connection", "up", "Casa:5G"]])
+
+    def test_no_backend_or_no_adapter(self):
+        self.assertEqual(self.make(FakeRun(), tools=()).support()["state"], "unavailable")
+        self.fs.remove_if("wlan0")
+        self.assertIn("Nenhum adaptador", self.make(FakeRun(self.IWD)).support()["reason"])
+
+    def test_clients_from_arp(self):
+        self.fs.write("proc/net/arp", "IP address  HW type  Flags  HW address  Mask  Device\n"
+                      "10.66.0.23  0x1  0x2  aa:bb:cc:00:00:01  *  wlan0\n"
+                      "10.66.0.24  0x1  0x0  00:00:00:00:00:00  *  wlan0\n"
+                      "192.168.1.1  0x1  0x2  aa:bb:cc:00:00:02  *  eth0\n")
+        h = self.make(FakeRun(self.IWD))
+        h.iface = "wlan0"
+        self.assertEqual(h.clients(), ["10.66.0.23"])
+
+
+class FakeHotspot:
+    made = []
+
+    def __init__(self, ssid, psk, **kw):
+        self.ssid, self.psk, self.who, self.stopped = ssid, psk, [], False
+        FakeHotspot.made.append(self)
+
+    def mac(self):
+        return "aa:bb:cc:dd:3f:2a"
+
+    def support(self):
+        return {"state": "possible", "backend": "iwd", "reason": "O console cria a própria rede Wi-Fi."}
+
+    def start(self):
+        return True, f"Rede {self.ssid} criada"
+
+    def stop(self):
+        self.stopped = True
+
+    def clients(self):
+        return self.who
+
+
+class TestManagerHotspot(unittest.TestCase):
+    setUp, tearDown, mgr, opts = TestManager.setUp, TestManager.tearDown, TestManager.mgr, TestManager.opts
+
+    def test_hotspot_on_then_back_home_when_nobody_joins(self):
+        self.fs.add_if("wlan0", WLAN, wireless=True, ip="192.168.1.50")
+        FakeHotspot.made = []
+        m = self.mgr(hotspot_factory=FakeHotspot)
+        self.assertEqual(self.opts(m)["hotspot"]["state"], "possible")
+        ok, msg = m.set_mode("hotspot")
+        self.assertTrue(ok)
+        h = FakeHotspot.made[-1]
+        self.assertEqual(h.ssid, "ScreenBridge-3F2A")
+        self.assertIn(("ScreenBridge-3F2A", h.psk), self.saved, "name and password kept for next time")
+        self.assertNotIn("hotspot", self.saved, "the mode itself is never saved")
+        st = m.status()
+        self.assertEqual(st["mode"], "hotspot")
+        self.assertEqual(st["hotspot"]["qr"], hotspot.wifi_qr(h.ssid, h.psk))
+        self.assertIn("Fora do Wi-Fi", self.opts(m)["wifi"]["detail"])
+        self.assertEqual(m.active_mode(), "hotspot")
+        h.who = ["10.66.0.23"]
+        self.now += manager.HOTSPOT_WAIT + 10
+        m.tick()
+        self.assertFalse(h.stopped, "someone is on it")
+        self.assertEqual(self.opts(m)["hotspot"]["state"], "active")
+        h.who = []
+        self.now += manager.HOTSPOT_WAIT + 1
+        m.tick()
+        self.assertTrue(h.stopped)
+        self.assertIsNone(m.hotspot)
+        self.assertIn("voltou para o Wi-Fi de casa", m.status()["message"])
+
+    def test_saved_credentials_reused_and_wifi_turns_it_off(self):
+        FakeHotspot.made = []
+        m = manager.ConnectionManager("wifi", root=self.fs.root, run=self.run, ipv4=self.fs.ipv4,
+                                      clock=lambda: self.now, creds=("MinhaRede", "senha1234"),
+                                      hotspot_factory=FakeHotspot)
+        m.set_mode("hotspot")
+        self.assertEqual((FakeHotspot.made[-1].ssid, FakeHotspot.made[-1].psk), ("MinhaRede", "senha1234"))
+        m.set_mode("wifi")
+        self.assertTrue(FakeHotspot.made[-1].stopped)
+        m.set_mode("hotspot")
+        m.close()
+        self.assertTrue(FakeHotspot.made[-1].stopped, "server exit puts the home Wi-Fi back")
 
 
 if __name__ == "__main__":

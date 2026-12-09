@@ -83,6 +83,10 @@ DEFAULTS: dict[str, dict[str, str]] = {
         # (USB-Ethernet adapter; also handles a direct cable with no router).
         # The USB cable mode is chosen in the menu each time and never saved.
         "mode": "wifi",
+        # The console's own Wi-Fi network (Conexão > Rede do console): made up
+        # on first use and kept, so the iPad/phone remembers it.
+        "hotspot_name": "",
+        "hotspot_password": "",
         # Turn Wi-Fi power saving off while a PC/iPad is watching (steadier,
         # lower latency); restored when nobody watches. false = never touch it.
         "wifi_powersave_off": "true",
