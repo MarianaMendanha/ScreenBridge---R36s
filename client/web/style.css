@@ -143,7 +143,7 @@ select { -webkit-appearance: none; appearance: none; padding-right: 30px; cursor
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23888' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat; background-position: right 11px center; background-size: 11px; }
 select option { background: var(--bg); color: var(--text); }
-#mode-quick { max-width: 170px; }
+#btn-touch.off { color: var(--muted); }
 input[type=range] { accent-color: var(--accent); }
 /* iOS-style switch */
 input.switch { -webkit-appearance: none; appearance: none; flex: none; width: 46px; height: 28px; border-radius: 999px;
@@ -163,7 +163,6 @@ input.switch:disabled { opacity: .4; cursor: default; }
 /* "Nítida": the frame is enlarged by whole pixels on the canvas (no blur), the
    browser only smooths the last bit of scaling; a light colour/contrast lift */
 #screen.sharp { filter: contrast(1.05) saturate(1.1); }
-#screen.nocursor { cursor: none; }
 .overlay { position: absolute; inset: 0; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 28px; pointer-events: none; }
 .overlay-box { border-radius: 18px; padding: 12px 20px; text-align: center; max-width: 80%; }
 #overlay-title { font-size: 15px; font-weight: 600; }
@@ -249,10 +248,9 @@ body.idle #bar { display: none; }
 /* phones standing up: every button must fit (the mode list shrinks, chips go) */
 @media (max-width: 520px) {
   #bar { gap: 5px; margin: 8px 8px 0; }
-  .chips, .spacer { display: none; }
+  .chips { display: none; }
   #status { padding: 0 8px; }
   #status-text { display: none; }
-  #mode-quick { flex: 1 1 auto; min-width: 0; max-width: none; }
   #bar .btn.icon, #btn-play { flex: none; width: 36px; height: 36px; }
 }
 
@@ -299,16 +297,6 @@ body.adjusting .mini, body.adjusting .hud, body.adjusting .overlay { display: no
 .adj-val { min-width: 54px; text-align: center; font-variant-numeric: tabular-nums; font-size: 13px; }
 #adj-rot { min-width: 66px; }
 
-/* ---------- "Detectar no console" (stylus) ---------- */
-.learn-box { background: var(--field); border-radius: 12px; padding: 10px 12px; margin: 6px 0 4px; }
-.learn-box ol { margin: 0 0 8px; padding-left: 20px; color: var(--muted); }
-.learn-box li { margin: 4px 0; }
-.learn-box li.now { color: var(--text); font-weight: 600; }
-.learn-box li.ok { color: var(--ok); }
-.learn-box li.ok::marker { content: "✓  "; }
-.learn-box .ok { color: var(--ok); }
-.learn-box .bad { color: var(--bad); }
-.learn-box #learn-msg { margin-bottom: 8px; }
 
 /* connection options (No console → Conexão) */
 .conn { margin: 10px 0 6px; }

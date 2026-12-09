@@ -16,20 +16,12 @@
   const ctx = canvas.getContext("2d", { alpha: false, desynchronized: true });
   const qs = new URLSearchParams(location.search);
 
-  const MODE_INFO = {
-    touch: ["Toque (touchscreen)", "Toque/clique vira toque na tela do console. Ideal para DS/3DS em núcleos com suporte a ponteiro."],
-    absmouse: ["Mouse absoluto", "O ponteiro do console pula para onde você clicou/tocou."],
-    mouse: ["Mouse relativo", "Movimentos relativos. No PC clique na imagem para capturar o mouse (Esc libera)."],
-    stick: ["Stylus do DS (analógico)", "Arraste para mover o cursor do DraStic (analógico direito); toque rápido/clique = R3 (tocar a tela). Ligue \"Stylus (DS)\" no menu do console ou em Console, abaixo."],
-  };
-
   // ---- persisted preferences (per browser) -------------------------------
   const store = {
     get(k, d) { try { const v = localStorage.getItem("sb." + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
     set(k, v) { try { localStorage.setItem("sb." + k, JSON.stringify(v)); } catch { /* private mode */ } },
   };
   const prefs = {
-    mode: store.get("mode", "touch"), sens: store.get("sens", 1),
     look: store.get("look", store.get("pixel", false) ? "pixel" : "sharp"), hud: store.get("hud", false), input: store.get("input", true),
     autoplay: store.get("autoplay", true), autofs: store.get("autofs", false),
     smooth: store.get("smooth", true),
@@ -160,28 +152,23 @@
     applyTheme();
   }
 
-  function fillModes(modes) {
-    const avail = modes && modes.length ? modes : [];
-    for (const sel of [$("in-mode"), $("mode-quick")]) {
-      sel.innerHTML = "";
-      for (const m of Object.keys(MODE_INFO)) {
-        const o = document.createElement("option");
-        o.value = m; o.textContent = MODE_INFO[m][0] + (avail.includes(m) ? "" : " (indisponível)");
-        o.disabled = !avail.includes(m);
-        sel.appendChild(o);
-      }
-      const off = document.createElement("option"); off.value = "off"; off.textContent = "Somente visualizar"; sel.appendChild(off);
-    }
-    let m = store.get("mode", "touch"); // the user's choice survives servers lacking a mode
-    if (m !== "off" && !avail.includes(m)) m = avail[0] || "off";
-    prefs.mode = m;
-    $("in-mode").value = $("mode-quick").value = prefs.mode;
-    updateModeHint();
+  // Touch is the only way to play from here: a tap or click on the picture is a
+  // tap on the console's screen. Says so when the console could not create it.
+  let touchOk = true;
+  function showTouch(modes) {
+    touchOk = !modes || modes.includes("touch");
+    $("touch-hint").textContent = touchOk ? "Toque ou clique na imagem: vira um toque na tela do console."
+      : "O console não conseguiu criar a tela de toque (veja Diagnóstico no console). A imagem continua aparecendo.";
+    syncTouch();
   }
-  function updateModeHint() {
-    $("mode-hint").textContent = prefs.mode === "off" ? "Nenhuma entrada é enviada ao console." : MODE_INFO[prefs.mode][1];
-    canvas.classList.toggle("nocursor", prefs.mode === "mouse" || prefs.mode === "stick");
+  function syncTouch() {
+    const on = prefs.input && touchOk;
+    $("in-input").checked = !!prefs.input;
+    $("btn-touch").classList.toggle("off", !on);
+    $("btn-touch").querySelector("use").setAttribute("href", on ? "#i-touch" : "#i-touch-off");
+    $("btn-touch").title = on ? "Toque no console: ligado (clique para só assistir)" : "Toque no console: desligado (só assistindo)";
   }
+  function setTouch(on) { if (!on) releaseAll(); prefs.input = on; store.set("input", on); syncTouch(); }
 
   // ---- image view: fit, size, position and rotation ----------------------------
   // Kept separately for a tall screen (iPad standing, "portrait") and a wide one
@@ -313,7 +300,7 @@
       $("device-name").textContent = `${m.name} · ${m.capture && m.capture.backend ? m.capture.backend : "aguardando"}${m.link ? " · " + m.link.label : ""}`;
       $("conn-link").textContent = m.link ? `Esta tela está ligada por: ${m.link.label}` : "";
       $("version").textContent = `Servidor ScreenBridge ${m.version} em ${m.hostname}`;
-      fillModes(m.input && m.input.modes);
+      showTouch(m.input && m.input.modes);
       applySettingsToUI(m.settings);
       if (m.capture_error) overlay("Erro de captura", m.capture_error);
       applyRotation();
@@ -504,18 +491,9 @@
   });
   $("in-hud").checked = prefs.hud;
   $("in-hud").addEventListener("change", () => { prefs.hud = $("in-hud").checked; store.set("hud", prefs.hud); renderStats(); });
-  $("in-sens").value = prefs.sens; $("out-sens").textContent = (+prefs.sens).toFixed(1);
-  $("in-sens").addEventListener("input", () => { prefs.sens = +$("in-sens").value; $("out-sens").textContent = prefs.sens.toFixed(1); store.set("sens", prefs.sens); });
-  $("in-input").checked = prefs.input;
-  $("in-input").addEventListener("change", () => { prefs.input = $("in-input").checked; store.set("input", prefs.input); });
-  function setMode(m) {
-    releaseAll(); prefs.mode = m; store.set("mode", m);
-    $("in-mode").value = $("mode-quick").value = m; updateModeHint();
-    if (document.pointerLockElement) document.exitPointerLock();
-  }
-  $("in-mode").addEventListener("change", () => setMode($("in-mode").value));
-  $("mode-quick").addEventListener("change", () => setMode($("mode-quick").value));
-
+  syncTouch();
+  $("in-input").addEventListener("change", () => setTouch($("in-input").checked));
+  $("btn-touch").addEventListener("click", () => setTouch(!prefs.input));
   $("in-autofs").checked = prefs.autofs;
   $("in-autofs").addEventListener("change", () => { prefs.autofs = $("in-autofs").checked; store.set("autofs", prefs.autofs); });
   $("btn-play").addEventListener("click", () => {
@@ -572,6 +550,7 @@
     if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
     if (e.key === "f" || e.key === "F" || e.key === "F11") { e.preventDefault(); toggleFullscreen(); }
     else if (e.key === "s" || e.key === "S") $("panel").classList.toggle("hidden");
+    else if (e.key === "t" || e.key === "T") setTouch(!prefs.input);
     else if (e.key === "Escape" && document.body.classList.contains("immersive")) document.body.classList.remove("immersive");
   });
 
@@ -600,36 +579,22 @@
     }
     return p;
   }
-  function toFbDelta(dxPx, dyPx) {
-    const r = canvas.getBoundingClientRect();
-    const du = dxPx / r.width * prefs.sens, dv = dyPx / r.height * prefs.sens;
-    switch (rotation) {
-      case 90: return [dv, -du];
-      case 180: return [-du, -dv];
-      case 270: return [-dv, du];
-      default: return [du, dv];
-    }
-  }
   const round4 = (x) => Math.round(x * 10000) / 10000;
-  function sendInput(m) { if (prefs.input && prefs.mode !== "off" && playing) send({ t: "input", ...m }); }
+  function sendInput(m) { if (prefs.input && touchOk && playing) send({ t: "input", ...m }); }
 
   // Throttle high-rate moves to ~125 Hz, always delivering the latest point.
   let moveTimer = null, pendingMove = null, lastMoveT = 0;
   function sendMove(m) {
     const now = performance.now();
     if (now - lastMoveT >= 8) { lastMoveT = now; sendInput(m); pendingMove = null; return; }
-    if (m.dx !== undefined && pendingMove && pendingMove.dx !== undefined) { m.dx += pendingMove.dx; m.dy += pendingMove.dy; }
     pendingMove = m;
     if (!moveTimer) moveTimer = setTimeout(() => { moveTimer = null; if (pendingMove) { lastMoveT = performance.now(); sendInput(pendingMove); pendingMove = null; } }, 8);
   }
 
-  let active = null; // {id, type, x, y, t, moved, last:[x,y]}
+  let active = null; // {id} of the finger/mouse button that is down
   function releaseAll() {
     if (!active) return;
-    const m = prefs.mode;
-    if (m === "touch" || m === "absmouse") sendInput({ kind: m, action: "up", x: 0, y: 0 });
-    else if (m === "mouse") sendInput({ kind: "mouse", action: "up", button: 0 });
-    else if (m === "stick") sendInput({ kind: "stick", action: "up" });
+    sendInput({ kind: "touch", action: "up", x: 0, y: 0 });
     active = null;
   }
 
@@ -638,58 +603,23 @@
     e.preventDefault();
     if (adjusting()) return; // handled by the stage (move/resize the image)
     if (active && active.id !== e.pointerId) return; // single touch point
+    if (e.pointerType === "mouse" && e.button !== 0) return;
     canvas.setPointerCapture(e.pointerId);
-    const m = prefs.mode;
     const [x, y] = toFb(e.clientX, e.clientY);
-    active = { id: e.pointerId, type: e.pointerType, t: performance.now(), sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, moved: 0 };
-    if (m === "touch") sendInput({ kind: "touch", action: "down", x: round4(x), y: round4(y) });
-    else if (m === "absmouse") sendInput({ kind: "absmouse", action: "down", x: round4(x), y: round4(y), button: e.button === 2 ? 2 : 0 });
-    else if (m === "mouse") {
-      if (e.pointerType === "mouse") {
-        if (!document.pointerLockElement && canvas.requestPointerLock) { canvas.requestPointerLock(); active = null; return; }
-        sendInput({ kind: "mouse", action: "down", button: e.button === 2 ? 2 : e.button === 1 ? 1 : 0 });
-      }
-    } else if (m === "stick" && e.pointerType === "mouse") sendInput({ kind: "stick", action: "down" });
+    active = { id: e.pointerId };
+    sendInput({ kind: "touch", action: "down", x: round4(x), y: round4(y) });
   });
   canvas.addEventListener("pointermove", (e) => {
-    if (adjusting()) return;
-    const m = prefs.mode;
+    if (adjusting() || !active || active.id !== e.pointerId) return;
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
     const last = evs.length ? evs[evs.length - 1] : e;
-    if (m === "touch" || m === "absmouse") {
-      if (m === "touch" && (!active || active.id !== e.pointerId)) return;
-      if (m === "absmouse" && e.pointerType !== "mouse" && !active) return;
-      const [x, y] = toFb(last.clientX, last.clientY);
-      sendMove({ kind: m, action: "move", x: round4(x), y: round4(y) });
-      return;
-    }
-    // relative modes
-    let dx = 0, dy = 0;
-    if (document.pointerLockElement === canvas || (e.pointerType === "mouse" && m === "stick")) {
-      dx = e.movementX || 0; dy = e.movementY || 0;
-    } else if (active && active.id === e.pointerId) {
-      dx = e.clientX - active.lx; dy = e.clientY - active.ly;
-      active.lx = e.clientX; active.ly = e.clientY;
-      active.moved += Math.abs(dx) + Math.abs(dy);
-    } else return;
-    if (!dx && !dy) return;
-    const [fx, fy] = toFbDelta(dx, dy);
-    sendMove({ kind: m === "stick" ? "stick" : "mouse", dx: round4(fx), dy: round4(fy) });
+    const [x, y] = toFb(last.clientX, last.clientY);
+    sendMove({ kind: "touch", action: "move", x: round4(x), y: round4(y) });
   });
   function pointerEnd(e) {
     if (!active || active.id !== e.pointerId) return;
-    const m = prefs.mode;
     const [x, y] = toFb(e.clientX, e.clientY);
-    const tap = performance.now() - active.t < 250 && active.moved < 12;
-    if (m === "touch") sendInput({ kind: "touch", action: "up", x: round4(x), y: round4(y) });
-    else if (m === "absmouse") sendInput({ kind: "absmouse", action: "up", x: round4(x), y: round4(y), button: e.button === 2 ? 2 : 0 });
-    else if (m === "mouse") {
-      if (active.type === "mouse") sendInput({ kind: "mouse", action: "up", button: e.button === 2 ? 2 : e.button === 1 ? 1 : 0 });
-      else if (tap) { sendInput({ kind: "mouse", action: "down", button: 0 }); setTimeout(() => sendInput({ kind: "mouse", action: "up", button: 0 }), 60); }
-    } else if (m === "stick") {
-      if (active.type === "mouse") sendInput({ kind: "stick", action: "up" });
-      else if (tap) { sendInput({ kind: "stick", action: "down" }); setTimeout(() => sendInput({ kind: "stick", action: "up" }), 80); }
-    }
+    sendInput({ kind: "touch", action: "up", x: round4(x), y: round4(y) });
     active = null;
   }
   canvas.addEventListener("pointerup", pointerEnd);
@@ -818,7 +748,6 @@
     try {
       const c = await api("/api/config");
       fillSelect($("cfg-preset"), c.presets, c.profile.preset);
-      fillSelect($("cfg-stylus"), c.stylus_modes, c.profile.stylus, c.profile.stylus_label && "Detectado: " + c.profile.stylus_label);
       if (c.themes && c.ui) {
         const opts = {};
         for (const [ap, apLabel] of Object.entries(c.appearances)) for (const [t, tLabel] of Object.entries(c.themes)) opts[`${t}:${ap}`] = `${tLabel} · ${apLabel}`;
@@ -878,34 +807,6 @@
     catch (e) { cfgStatus("Erro: " + e.message); }
   }
   $("cfg-preset").addEventListener("change", () => cfgApply({ preset: $("cfg-preset").value }, "Perfil aplicado."));
-  $("cfg-stylus").addEventListener("change", () => cfgApply({ stylus: $("cfg-stylus").value }));
-  // "Detectar no console": the server watches the console's pad while the
-  // player moves the stylus stick and presses its button there.
-  let learnTimer = null;
-  function showLearn(st) {
-    const box = $("learn-box"), s = st.state;
-    const running = s === "stick" || s === "button";
-    box.classList.toggle("hidden", s === "idle");
-    $("learn-1").className = s === "stick" ? "now" : (s === "button" || s === "done") ? "ok" : "";
-    $("learn-2").className = s === "button" ? "now" : s === "done" ? "ok" : "";
-    $("learn-cancel").textContent = running ? "Cancelar" : "Fechar";
-    $("cfg-learn").disabled = running;
-    $("learn-msg").textContent = s === "done" ? `Detectado: ${st.result.label}. Salvo — o servidor vai reiniciar; abra o jogo depois.`
-      : running ? `${st.remaining} s` : st.message || "";
-    $("learn-msg").className = "small " + (s === "done" ? "ok" : running ? "muted" : "bad");
-    clearTimeout(learnTimer);
-    if (running) learnTimer = setTimeout(pollLearn, 300);
-    else if (s === "done") setTimeout(() => loadConfig("Stylus detectada e aplicada."), 3500);
-  }
-  async function pollLearn() { try { showLearn(await api("/api/stylus/learn")); } catch (e) { showLearn({ state: "error", message: "Erro: " + e.message }); } }
-  $("cfg-learn").addEventListener("click", async () => {
-    try { showLearn(await api("/api/stylus/learn", { start: true })); } catch (e) { showLearn({ state: "error", message: "Erro: " + e.message }); }
-  });
-  $("learn-cancel").addEventListener("click", async () => {
-    clearTimeout(learnTimer);
-    if ($("learn-cancel").textContent === "Cancelar") { try { await api("/api/stylus/learn", { cancel: true }); } catch { /* offline */ } }
-    showLearn({ state: "idle" });
-  });
   $("cfg-theme").addEventListener("change", () => {
     const [theme, appearance] = $("cfg-theme").value.split(":");
     cfgApply({ set: { ui: { theme, appearance } } }, "Tema do console aplicado.");

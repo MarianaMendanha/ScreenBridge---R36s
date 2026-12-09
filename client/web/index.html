@@ -49,6 +49,8 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
   <symbol id="i-rotl" viewBox="0 0 24 24"><path d="M5 9.5A7.5 7.5 0 1 1 6.6 17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M4.4 4.6v5.2h5.2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-rotr" viewBox="0 0 24 24"><path d="M19 9.5A7.5 7.5 0 1 0 17.4 17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M19.6 4.6v5.2h-5.2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M15.5 15.5l4 4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+  <symbol id="i-touch" viewBox="0 0 24 24"><path d="M9.5 12.5V5.8a1.6 1.6 0 0 1 3.2 0v5.4m0-1.4a1.6 1.6 0 0 1 3.2 0v1.6m0-.6a1.6 1.6 0 0 1 3.1.4v3.6a5.6 5.6 0 0 1-5.6 5.6h-.7a5 5 0 0 1-3.9-1.9l-3-3.8a1.6 1.6 0 0 1 2.4-2.1l1.3 1.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-touch-off" viewBox="0 0 24 24"><path d="M9.5 12.5V5.8a1.6 1.6 0 0 1 3.2 0v5.4m0-1.4a1.6 1.6 0 0 1 3.2 0v1.6m0-.6a1.6 1.6 0 0 1 3.1.4v3.6a5.6 5.6 0 0 1-5.6 5.6h-.7a5 5 0 0 1-3.9-1.9l-3-3.8a1.6 1.6 0 0 1 2.4-2.1l1.3 1.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" opacity=".55"/><path d="M4 4l16 16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
 </svg>
 
 <div class="wallpaper" aria-hidden="true"><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i></div>
@@ -62,7 +64,7 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
     <span class="chip" title="Quadros exibidos por segundo"><b id="chip-fps">–</b> fps</span>
     <span class="chip" title="Latência estimada captura → tela (sem o atraso do monitor)"><b id="chip-lat">–</b> ms</span>
   </div>
-  <select id="mode-quick" title="Modo de interação" aria-label="Modo de interação"></select>
+  <button id="btn-touch" class="btn icon" title="Toque no console" aria-label="Ligar ou desligar o toque no console"><svg><use href="#i-touch"/></svg></button>
   <button id="btn-play" class="btn primary" title="Iniciar/parar transmissão"><svg><use href="#i-play"/></svg><span>Iniciar</span></button>
   <button id="btn-settings" class="btn icon" title="Configurações (S)" aria-label="Configurações"><svg><use href="#i-gear"/></svg></button>
   <button id="btn-adjust" class="btn icon" title="Ajustar imagem: tamanho, posição e rotação" aria-label="Ajustar imagem"><svg><use href="#i-adjust"/></svg></button>
@@ -183,12 +185,8 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
   <section>
     <h3>Controle</h3>
     <div class="group">
-      <label class="field"><span>Modo</span>
-        <select id="in-mode"></select></label>
-      <p class="hint" id="mode-hint"></p>
-      <label class="field"><span>Sensibilidade (mouse relativo / stylus) <output id="out-sens">1.0</output></span>
-        <input id="in-sens" type="range" min="0.2" max="4" step="0.1" value="1"></label>
-      <label class="check"><span>Enviar toques e cliques ao console</span><input id="in-input" type="checkbox" class="switch" checked></label>
+      <label class="check"><span>Tocar no console pela imagem</span><input id="in-input" type="checkbox" class="switch" checked></label>
+      <p class="hint" id="touch-hint">Toque ou clique na imagem: vira um toque na tela do console.</p>
     </div>
   </section>
 
@@ -197,20 +195,6 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
     <div class="group">
       <label class="field"><span>Perfil de transmissão</span>
         <select id="cfg-preset"></select></label>
-      <label class="field"><span>Stylus do DS pelo analógico</span>
-        <select id="cfg-stylus"></select></label>
-      <div class="learn">
-        <button id="cfg-learn" class="btn wide"><svg><use href="#i-search"/></svg><span>Detectar no console</span></button>
-        <div id="learn-box" class="learn-box hidden" aria-live="polite">
-          <ol>
-            <li id="learn-1">Mexa até o fim o analógico que move a stylus e solte</li>
-            <li id="learn-2">Aperte o botão que clica com a stylus</li>
-          </ol>
-          <div id="learn-msg" class="small"></div>
-          <button id="learn-cancel" class="btn">Cancelar</button>
-        </div>
-      </div>
-      <p class="hint">Automático escolhe pelo controle do console (analógico direito + R2, ou R3). Para acertar exatamente o que o seu emulador usa, toque em <b>Detectar no console</b> e faça no console o movimento e o clique da stylus. Ligue a stylus antes de abrir o jogo.</p>
       <div class="conn">
         <div class="conn-head"><span>Conexão</span><span id="conn-link" class="muted small"></span></div>
         <div id="conn-list" class="conn-list"></div>
