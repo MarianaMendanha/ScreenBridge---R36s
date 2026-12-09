@@ -345,6 +345,7 @@ class TestFlipPacing(unittest.TestCase):
         p = FramePump.__new__(FramePump)
         p.app, p.source, p.stop_flag = app, src, False
         p.next_t, p.last_grab, p.last_sid, p.flip_seen, p.flip_paced = time.monotonic(), 0.0, 0, -9.0, False
+        p.tokens, p.tok_t = 1.0, time.monotonic()
         return p
 
     def test_follows_game_flips_evenly(self):
@@ -358,6 +359,20 @@ class TestFlipPacing(unittest.TestCase):
         steps = [b - a for a, b in zip(frames[15:], frames[16:])]
         # 60 Hz game, 30 fps cap: every second game frame, never 1 then 3
         self.assertGreaterEqual(steps.count(2), len(steps) - 2, steps)
+
+    def test_pictures_a_bit_closer_than_the_cap(self):
+        # R36S panel at 78 Hz: a 30 fps game holds each picture 2 refreshes = 25.6 ms.
+        # A fixed 27 ms gap took every second picture (19 fps); the budget keeps ~30.
+        src = FakeFlipSource(2 / 78.2)
+        p = self.pump(src)
+        for _ in range(5):
+            p.pace(30)
+        t0, n = time.monotonic(), 0
+        while time.monotonic() - t0 < 1.0:
+            p.pace(30)
+            n += 1
+        self.assertGreaterEqual(n, 27, n)
+        self.assertLessEqual(n, 32, n)
 
     def test_timer_without_flips(self):
         p = self.pump(types.SimpleNamespace(scanout_id=lambda: 7))
@@ -378,3 +393,31 @@ class TestTornCopy(unittest.TestCase):
         cap.scanout_id = lambda: next(ids)
         self.assertEqual(cap.grab(), "new")
         self.assertEqual(cap.torn_retries, 1)
+
+
+class HardwareJpegTest(unittest.TestCase):
+    def test_auto_falls_back_without_the_device(self):
+        from screenbridge.streaming import hwjpeg
+        from screenbridge.streaming.encoder import create_encoder
+        orig = hwjpeg.find_device
+        hwjpeg.find_device = lambda: None
+        try:
+            enc = create_encoder("auto")
+        finally:
+            hwjpeg.find_device = orig
+        self.assertIn(enc.name, ("turbojpeg", "pillow"))
+
+    def test_only_big_420_pictures_go_to_hardware(self):
+        from screenbridge.capture.base import Frame
+        from screenbridge.streaming.hwjpeg import HantroJpegEncoder
+        e = HantroJpegEncoder.__new__(HantroJpegEncoder)
+        e.disabled, e.largest = None, 0
+        f = lambda w, h, fmt="BGRX": Frame(b"", w, h, w * 4, fmt, 0, 0)
+        self.assertTrue(e.wants(f(640, 480), "420"))
+        self.assertTrue(e.wants(f(640, 288), "420"))       # big patch
+        self.assertFalse(e.wants(f(640, 32), "420"))       # small patch: software
+        self.assertFalse(e.wants(f(640, 480), "444"))      # hardware is 4:2:0 only
+        self.assertFalse(e.wants(f(630, 480), "420"))      # not a multiple of 16
+        self.assertFalse(e.wants(f(640, 480, "RGB565"), "420"))
+        e.disabled = "driver error"
+        self.assertFalse(e.wants(f(640, 480), "420"))

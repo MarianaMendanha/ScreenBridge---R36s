@@ -146,12 +146,20 @@ def to_rgb(frame: Frame) -> Frame:
     return Frame(img.tobytes(), frame.width, frame.height, frame.width * 3, "RGB", frame.t_capture, frame.capture_ms)
 
 
+def _make(name: str):
+    if name == "hantro":
+        from .hwjpeg import HantroJpegEncoder
+        return HantroJpegEncoder()
+    return TurboJpegEncoder() if name == "turbojpeg" else PillowEncoder()
+
+
 def create_encoder(preference: str = "auto"):
-    order = ["turbojpeg", "pillow"] if preference == "auto" else [preference]
+    """auto: the console's hardware JPEG encoder when there is one, else libjpeg-turbo, else Pillow."""
+    order = ["hantro", "turbojpeg", "pillow"] if preference == "auto" else [preference]
     errors = []
     for name in order:
         try:
-            enc = TurboJpegEncoder() if name == "turbojpeg" else PillowEncoder()
+            enc = _make(name)
             log.info("encoder: %s (%s)", enc.name, enc.path)
             return enc
         except Exception as e:  # noqa: BLE001
