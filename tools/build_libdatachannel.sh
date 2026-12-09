@@ -20,7 +20,10 @@ docker run --rm --platform linux/arm64 -v "$OUT:/out" debian:buster-slim sh -ec 
   cmake --build /b --target datachannel -- -j\$(nproc) 2>&1 | tail -2
   strip --strip-unneeded /b/libdatachannel.so.0.24.*
   cp /b/libdatachannel.so.0.24.* /out/libdatachannel.so.0.24
-  cp /src/LICENSE /out/LICENSE-libdatachannel.txt
+  { echo '== libdatachannel (MPL-2.0) =='; cat /src/LICENSE
+    for d in libjuice usrsctp plog json; do echo; echo \"== \$d (bundled in libdatachannel) ==\"; for f in /src/deps/\$d/LICENSE*; do [ -f \"\$f\" ] && cat \"\$f\"; done; done
+    echo; echo '== OpenSSL 1.1.1 (Debian 10 libssl-dev, linked in) =='; cat /usr/share/doc/libssl-dev/copyright
+  } > /out/LICENSE-libdatachannel.txt
   echo; objdump -p /out/libdatachannel.so.0.24 | grep -E 'NEEDED|GLIBC_2\.[0-9]+' | sort -u | tail -20
 "
 ls -l "$OUT/libdatachannel.so.0.24"
