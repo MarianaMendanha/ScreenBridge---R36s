@@ -538,7 +538,11 @@ def open_window(url: str) -> subprocess.Popen | None:
         # in Edge (e.g. McAfee WebAdvisor without its icon file) popped up an error dialog
         args = exe + [f"--app={url}", "--window-size=1100,820", f"--user-data-dir={profile}",
                       "--no-first-run", "--no-default-browser-check", "--disable-extensions",
-                      "--disable-features=Translate", "--autoplay-policy=no-user-gesture-required"]
+                      "--disable-features=Translate", "--autoplay-policy=no-user-gesture-required",
+                      # "Modo controle": the PC's controller keeps reaching the console while this
+                      # window sits behind others (Chrome stops reading controllers in hidden pages)
+                      "--disable-backgrounding-occluded-windows", "--disable-background-timer-throttling",
+                      "--disable-renderer-backgrounding"]
         try:  # the browser's own log lines (e.g. about icons) stay out of this window
             return subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError:
