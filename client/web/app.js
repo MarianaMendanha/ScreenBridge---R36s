@@ -38,7 +38,7 @@
   let token = qs.get("token") || store.get("token", "");
   let ws = null, info = null, playing = false, wantPlay = prefs.autoplay;
   let reconnectTimer = null, backoff = 500;
-  let lastDrawn = -1, fbW = 640, fbH = 480, rotation = 0;
+  let lastDrawn = -1, rotation = 0;
   let logW = 640, logH = 480, k = 1; // canvas = logical (rotated frame) size × k
   let drawn = 0, fpsShown = 0, lastFpsT = performance.now();
   let rtt = null, pingId = 0, pings = {};
@@ -407,7 +407,7 @@
       canvas.width = lw * kk; canvas.height = lh * kk; rotation = rot;
       if (lw !== logW || lh !== logH) { logW = lw; logH = lh; layout(); }
     }
-    k = kk; fbW = w; fbH = h;
+    k = kk;
     rotTransform(rot, canvas.width, canvas.height);
     ctx.imageSmoothingEnabled = prefs.look === "smooth";
     ctx.drawImage(img, 0, 0, w * k, h * k);
@@ -888,7 +888,6 @@
   // ---- boot ------------------------------------------------------------------------------------
   async function boot() {
     buildThemePickers();
-    fillModes([]);
     if (standalone) setImmersive(true);
     if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
     try {
