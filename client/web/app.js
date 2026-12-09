@@ -24,7 +24,7 @@
   const prefs = {
     look: store.get("look", store.get("pixel", false) ? "pixel" : "sharp"), hud: store.get("hud", false), input: store.get("input", true),
     autoplay: store.get("autoplay", true), autofs: store.get("autofs", false),
-    smooth: store.get("smooth", true), deblock: store.get("deblock", true), rtc: store.get("rtc", true),
+    smooth: store.get("smooth", true), deblock: store.get("deblock", true), rtc: store.get("rtc2", false),
     appearance: store.get("appearance", "dark"), accent: store.get("accent", "ametista"), keep: store.get("keep", false),
     // false = follow the theme chosen on the console (until a theme is picked here)
     ownTheme: store.get("appearance", null) !== null || store.get("accent", null) !== null,
@@ -746,7 +746,7 @@
   $("in-look").addEventListener("change", () => setLook($("in-look").value));
   $("in-rtc").checked = prefs.rtc;
   $("in-rtc").addEventListener("change", () => {
-    prefs.rtc = $("in-rtc").checked; store.set("rtc", prefs.rtc);
+    prefs.rtc = $("in-rtc").checked; store.set("rtc2", prefs.rtc);
     if (prefs.rtc) rtcMaybeStart(); else { rtcClose(); send({ t: "rtc_stop" }); }
   });
   $("in-deblock").checked = prefs.deblock;
