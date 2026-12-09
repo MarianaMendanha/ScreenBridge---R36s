@@ -95,6 +95,26 @@ class TestUpdater(unittest.TestCase):
         self.assertFalse(any("api.github.com" in u for u in seen), "the rate-limited API is not used")
         self.assertTrue(seen[0].startswith("https://github.com/") and seen[0].endswith("/releases/latest/download/latest.json"))
 
+    def test_webrtc_install_keeps_the_webrtc_package(self):
+        data, dataw = make_zip(), make_zip() + b"w"
+        m = manifest_for("9.9.9", data)
+        m["console_webrtc"] = {"name": "ScreenBridge-9.9.9-console-webrtc.zip", "url": "https://dl/cw.zip",
+                               "size": len(dataw), "sha256": hashlib.sha256(dataw).hexdigest()}
+        op = opener_for(None, data, m)
+        self.assertEqual(updater.check_manifest(opener=op, variant="webrtc")["url"], "https://dl/cw.zip")
+        self.assertEqual(updater.check_manifest(opener=op, variant="standard")["url"], "https://dl/c.zip")
+        rel = release(payload=data)
+        rel["assets"].append({"name": "ScreenBridge-9.9.9-console-webrtc.zip", "browser_download_url": "https://dl/cw.zip",
+                              "size": len(dataw), "digest": None})
+        op = opener_for(rel, data)
+        self.assertEqual(updater.check_api(opener=op, variant="webrtc")["url"], "https://dl/cw.zip")
+        self.assertEqual(updater.check_api(opener=op, variant="standard")["url"], "https://dl/c.zip")
+        # a release without the webrtc package: the standard one, never nothing
+        op = opener_for(release(payload=data), data, manifest_for("9.9.9", data))
+        self.assertEqual(updater.check_manifest(opener=op, variant="webrtc")["url"], "https://dl/c.zip")
+        self.assertEqual(updater.check_api(opener=op, variant="webrtc")["url"], "https://dl/c.zip")
+        self.assertIn(updater.installed_variant(), ("webrtc", "standard"))
+
     def test_rate_limit_message(self):
         with self.assertRaises(updater.UpdateError) as cm:
             updater.check(opener=opener_for(None, b""))

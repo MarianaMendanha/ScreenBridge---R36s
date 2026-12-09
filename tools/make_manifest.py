@@ -31,6 +31,12 @@ def main(argv=None) -> int:
         "console": {"name": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
                     "url": f"https://github.com/{REPO}/releases/download/v{version}/{name}"},
     }
+    # the same package with the WebRTC library: consoles that have it keep it on update
+    zw = out / f"ScreenBridge-{version}-console-webrtc.zip"
+    if zw.is_file():
+        dw = zw.read_bytes()
+        manifest["console_webrtc"] = {"name": zw.name, "size": len(dw), "sha256": hashlib.sha256(dw).hexdigest(),
+                                      "url": f"https://github.com/{REPO}/releases/download/v{version}/{zw.name}"}
     (out / "latest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(json.dumps(manifest, indent=2))
     return 0

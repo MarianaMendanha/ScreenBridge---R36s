@@ -102,17 +102,28 @@ def _result(latest: str, url: str, size, sha256: str, page: str) -> dict:
             "url": url, "size": int(size or 0), "sha256": (sha256 or "").lower(), "page": page or ""}
 
 
-def check_manifest(repo: str = REPO, timeout: float = 8.0, opener=None) -> dict:
+def installed_variant() -> str:
+    """"webrtc" when this install came from the -console-webrtc package (it has
+    the WebRTC library); updates then keep that package."""
+    lib = Path(__file__).resolve().parent / "vendor" / "linux-aarch64" / "libdatachannel.so.0.24"
+    return "webrtc" if lib.is_file() else "standard"
+
+
+def check_manifest(repo: str = REPO, timeout: float = 8.0, opener=None, variant: str | None = None) -> dict:
     """latest.json (written by the release workflow): version, console zip URL, size, SHA-256."""
     m = _get_json(MANIFEST.format(repo=repo), opener or _urlopen, timeout)
-    c = m.get("console") or {}
+    variant = variant or installed_variant()
+    c = (m.get("console_webrtc") if variant == "webrtc" else None) or m.get("console") or {}
     return _result(m.get("version"), c.get("url"), c.get("size"), c.get("sha256"), m.get("page"))
 
 
-def check_api(repo: str = REPO, timeout: float = 8.0, opener=None) -> dict:
+def check_api(repo: str = REPO, timeout: float = 8.0, opener=None, variant: str | None = None) -> dict:
     rel = _get_json(API.format(repo=repo), opener or _urlopen, timeout, HEADERS)
-    asset = next((a for a in rel.get("assets") or []
-                  if a.get("name", "").startswith("ScreenBridge-") and a["name"].endswith("-console.zip")), None)
+    assets = [a for a in rel.get("assets") or [] if a.get("name", "").startswith("ScreenBridge-")]
+    asset = None
+    if (variant or installed_variant()) == "webrtc":
+        asset = next((a for a in assets if a["name"].endswith("-console-webrtc.zip")), None)
+    asset = asset or next((a for a in assets if a["name"].endswith("-console.zip")), None)
     if not asset:
         raise UpdateError("a versão mais nova não tem o pacote do console.")
     digest = str(asset.get("digest") or "")
