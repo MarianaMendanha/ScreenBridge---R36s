@@ -6,6 +6,7 @@ PREFIX="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
 export PYTHONPATH="$PREFIX/server"
 python3 -m screenbridge.ctl stop >/dev/null 2>&1
 python3 -m screenbridge.ctl autostart off 2>/dev/null
+python3 -m screenbridge.cover remove 2>/dev/null
 if [ -f "$PREFIX/.installed-files" ]; then
   while read -r f; do
     grep -q "ScreenBridge — menu entry" "$f" 2>/dev/null && rm -f "$f" && echo "removed $f"

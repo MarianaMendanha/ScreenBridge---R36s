@@ -102,6 +102,7 @@ if [ "$MENU" != no ] && { [ "$MENU" = yes ] || ask "Add ScreenBridge to the Port
   : > "$PREFIX/.installed-files"
   for d in $(plat ports); do install_entry "$d"; done
   T="$(plat tools)"; [ -n "$T" ] && install_entry "$T"
+  P screenbridge.cover 2>/dev/null | sed 's/^/-> cover: /' || true
 fi
 
 # 5. optional autostart -------------------------------------------------------------

@@ -77,9 +77,8 @@ def _logo_sample(u, v, a, b, bg):
 
 
 @lru_cache(maxsize=16)
-def logo_rows(size: int, a: tuple, b: tuple, bg: tuple) -> tuple:
-    """Anti-aliased (4x4 supersampled) logo as BGRA rows, composited on bg."""
-    ss = 4
+def logo_rows(size: int, a: tuple, b: tuple, bg: tuple, ss: int = 4) -> tuple:
+    """Anti-aliased (ss x ss supersampled) logo as BGRA rows, composited on bg."""
     rows = []
     for y in range(size):
         row = []

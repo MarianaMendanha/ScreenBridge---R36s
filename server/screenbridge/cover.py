@@ -1,0 +1,218 @@
+"""Cover art for the ScreenBridge entry in Ports, in the colours of the chosen theme.
+
+    python3 -m screenbridge.cover            # create/update (also done by the menu and the server)
+    python3 -m screenbridge.cover remove     # undo (used by uninstall.sh)
+
+For each Ports folder holding our launcher (ScreenBridge.sh) it writes
+images/ScreenBridge-image.png and points the launcher's entry in gamelist.xml
+at it. Careful with the user's files:
+  * gamelist.xml is changed only if it parses as XML, by inserting text (the
+    rest of the file stays byte-for-byte), and a backup is kept the first time;
+  * an image the user picked for ScreenBridge is never replaced;
+  * the PNG is rewritten only when the theme changed (the theme is stored in it).
+EmulationStation reads gamelists at start: the cover shows after it restarts.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import struct
+import sys
+import zlib
+from pathlib import Path
+from xml.etree import ElementTree
+
+LAUNCHER = "ScreenBridge.sh"
+IMAGE = "ScreenBridge-image.png"
+REL_IMAGE = "./images/" + IMAGE
+MARK = "ScreenBridge"  # <developer> of entries we created (removed on uninstall)
+W, H = 400, 300
+
+
+def render(ui: dict):
+    """The cover as a Canvas (same palette and logo as the console menu)."""
+    from .console_ui import theme as themes
+    from .console_ui.render import Canvas
+    p = themes.palette(ui.get("appearance", "dark"), ui.get("theme", "ametista"))
+    c = Canvas(W, H)
+    c.fill(p["BG"])
+    c.round_rect(14, 14, W - 28, H - 28, p["PANEL"], 22)
+    size = 116
+    c.blit((W - size) // 2, 40, themes.logo_rows(size, p["LOGO"][0], p["LOGO"][1], p["PANEL"], ss=3))
+    c.text(W // 2, 172, "ScreenBridge", 30, p["TEXT"], p["PANEL"], align="center")
+    c.text(W // 2, 214, "Tela do console no PC e no iPad", 16, p["ACCENT"], p["PANEL"], align="center")
+    return c
+
+
+def png_bytes(c, text: str = "") -> bytes:
+    """Encode a Canvas (BGRX rows) as an RGB PNG with no dependency."""
+    raw = bytearray()
+    for y in range(c.h):
+        row = c.buf[y * c.pitch:y * c.pitch + c.w * 4]
+        rgb = bytearray(c.w * 3)
+        rgb[0::3], rgb[1::3], rgb[2::3] = row[2::4], row[1::4], row[0::4]
+        raw += b"\x00" + rgb
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    out = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", c.w, c.h, 8, 2, 0, 0, 0))
+    if text:
+        out += chunk(b"tEXt", b"screenbridge\x00" + text.encode())
+    return out + chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + chunk(b"IEND", b"")
+
+
+def _theme_key(ui: dict) -> str:
+    return f"{ui.get('theme', 'ametista')}:{ui.get('appearance', 'dark')}:v1"
+
+
+def write_image(folder: Path, ui: dict) -> bool:
+    """Write images/ScreenBridge-image.png unless it already has this theme. True if written."""
+    path = folder / "images" / IMAGE
+    key = _theme_key(ui)
+    try:
+        if b"screenbridge\x00" + key.encode() in path.read_bytes()[:200]:
+            return False
+    except OSError:
+        pass
+    path.parent.mkdir(exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(png_bytes(render(ui), key))
+    os.replace(tmp, path)
+    return True
+
+
+# ---- gamelist.xml ------------------------------------------------------------------
+_ENTRY = re.compile(r"<game\b[^>]*>(?:(?!</game>).)*?<path>\s*(?:\./)?" + re.escape(LAUNCHER)
+                    + r"\s*</path>(?:(?!</game>).)*?</game>", re.S)
+_NEW = ("\t<game>\n\t\t<path>./" + LAUNCHER + "</path>\n\t\t<name>ScreenBridge</name>\n"
+        "\t\t<desc>Espelhe a tela do console no PC ou no iPad e use toque e mouse por lá.</desc>\n"
+        "\t\t<image>" + REL_IMAGE + "</image>\n\t\t<developer>" + MARK + "</developer>\n\t</game>\n")
+
+
+def _valid(text: str) -> bool:
+    try:
+        ElementTree.fromstring(text.encode("utf-8"))
+        return True
+    except ElementTree.ParseError:
+        return False
+
+
+def _save(path: Path, old: str, new: str) -> None:
+    if not _valid(new):
+        raise ValueError("resultado inválido")  # never write a broken gamelist
+    backup = path.with_name(path.name + ".screenbridge-backup")
+    if old and not backup.exists():
+        backup.write_text(old, encoding="utf-8")
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(new, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def link_gamelist(folder: Path) -> str:
+    """Make the launcher's gamelist entry show our image. Returns what was done."""
+    path = folder / "gamelist.xml"
+    if not path.exists():
+        _save(path, "", '<?xml version="1.0"?>\n<gameList>\n' + _NEW + "</gameList>\n")
+        return "criado"
+    old = path.read_text(encoding="utf-8")
+    if not _valid(old):
+        return "ignorado (gamelist.xml inválido)"
+    m = _ENTRY.search(old)
+    if m:
+        block = m.group(0)
+        img = re.search(r"<image>\s*(.*?)\s*</image>", block, re.S)
+        if img:
+            return "ok" if img.group(1) == REL_IMAGE else "mantido (imagem escolhida pelo usuário)"
+        end = block.rfind("</game>")
+        indent = re.search(r"\n([ \t]*)<path>", block)
+        tag = "<image>" + REL_IMAGE + "</image>"
+        line = block.rfind("\n", 0, end) + 1
+        if block[line:end].strip():  # "</game>" shares a line with other content
+            block2 = block[:end] + tag + block[end:]
+        else:
+            block2 = block[:line] + (indent.group(1) if indent else "\t\t") + tag + "\n" + block[line:]
+        _save(path, old, old[:m.start()] + block2 + old[m.end():])
+        return "imagem adicionada"
+    close = old.rfind("</gameList>")
+    if close < 0:
+        return "ignorado (sem </gameList>)"
+    _save(path, old, old[:close] + _NEW + old[close:])
+    return "entrada adicionada"
+
+
+def unlink_gamelist(folder: Path) -> str:
+    path = folder / "gamelist.xml"
+    try:
+        old = path.read_text(encoding="utf-8")
+    except OSError:
+        return "sem gamelist"
+    m = _ENTRY.search(old)
+    if not m or not _valid(old):
+        return "nada a desfazer"
+    block = m.group(0)
+    if "<developer>" + MARK + "</developer>" in block:  # whole entry was ours
+        start = old.rfind("\n", 0, m.start()) + 1
+        tail = m.end() + (1 if old[m.end():m.end() + 1] == "\n" else 0)
+        new = old[:start] + old[tail:] if not old[start:m.start()].strip() else old[:m.start()] + old[m.end():]
+    else:  # only the image line was ours
+        new = old[:m.start()] + re.sub(r"[ \t]*<image>\s*" + re.escape(REL_IMAGE) + r"\s*</image>\n?", "", block) \
+            + old[m.end():]
+    if new == old:
+        return "nada a desfazer"
+    _save(path, old, new)
+    return "removido"
+
+
+# ---- entry points ----------------------------------------------------------------------
+def folders() -> list[Path]:
+    """Ports folders where our launcher is installed."""
+    from . import platforms
+    return [Path(d) for d in platforms.detect().existing_ports_dirs() if (Path(d) / LAUNCHER).is_file()]
+
+
+def update(ui: dict | None = None, dirs=None) -> list[str]:
+    """Create/refresh the cover for the current theme. Never raises (it is cosmetic)."""
+    if ui is None:
+        from . import config as config_mod
+        from . import settings_store
+        ui = settings_store.current_ui(config_mod.load())
+    done = []
+    for d in (folders() if dirs is None else dirs):
+        try:
+            wrote = write_image(Path(d), ui)
+            done.append(f"{d}: imagem {'atualizada' if wrote else 'já atual'}, gamelist {link_gamelist(Path(d))}")
+        except Exception as e:  # noqa: BLE001 - read-only card, odd file...: skip
+            done.append(f"{d}: não foi possível ({e})")
+    return done
+
+
+def remove(dirs=None) -> list[str]:
+    done = []
+    for d in (folders() if dirs is None else dirs):
+        d = Path(d)
+        try:
+            msg = unlink_gamelist(d)
+            (d / "images" / IMAGE).unlink()
+            done.append(f"{d}: {msg}, imagem apagada")
+        except FileNotFoundError:
+            done.append(f"{d}: {msg}")
+        except Exception as e:  # noqa: BLE001
+            done.append(f"{d}: não foi possível ({e})")
+    return done
+
+
+def update_async(ui: dict | None = None) -> None:
+    import threading
+    threading.Thread(target=update, args=(ui,), daemon=True).start()
+
+
+def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    out = remove() if argv[:1] == ["remove"] else update()
+    print("\n".join(out) or "Nenhuma pasta Ports com o ScreenBridge.sh encontrada.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

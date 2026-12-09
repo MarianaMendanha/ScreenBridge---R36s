@@ -13,6 +13,7 @@ import threading
 import time
 
 from .. import __version__
+from .. import cover
 from ..ctl import Controller
 from ..settings_store import APPEARANCES, PRESETS, STYLUS, THEMES
 from . import theme as themes
@@ -272,8 +273,11 @@ class MenuApp:
                 self.st["ui"] = {"theme": name, "appearance": appearance}
                 use_theme(self.st["ui"])
                 if not self.demo:
-                    self.run_bg(lambda: self.ctl.apply(changes={"ui": {"theme": name, "appearance": appearance}}),
-                                "Tema: " + self.theme_label())
+                    def save_theme(ui={"theme": name, "appearance": appearance}):
+                        r = self.ctl.apply(changes={"ui": ui})
+                        cover.update(ui)  # the Ports cover follows the theme
+                        return r
+                    self.run_bg(save_theme, "Tema: " + self.theme_label())
             elif key == "conn" and action == "ok":
                 self.screen = "conn"
                 self.conn_sel = 0
@@ -494,6 +498,7 @@ def main(argv=None) -> int:
         print(f"Não foi possível abrir a tela: {e}\nUse a linha de comando: python3 -m screenbridge.ctl --help")
         return 1
     pads = Gamepads()
+    cover.update_async(app.st.get("ui"))  # Ports cover in the current theme (only rewritten if it changed)
     if args.start and not app.st["running"]:
         app.run_bg(app.ctl.start)
     last_status = time.monotonic()

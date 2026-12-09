@@ -211,6 +211,76 @@ class TestBusyServer(TempProject):
         self.assertFalse(st["running"])
 
 
+class TestCover(unittest.TestCase):
+    """Ports cover: image per theme + a careful gamelist.xml edit."""
+
+    OTHER = ('<?xml version="1.0"?>\n<gameList>\n\t<game>\n\t\t<path>./Doom.sh</path>\n'
+             '\t\t<name>Doom</name>\n\t\t<image>./images/doom.png</image>\n\t</game>\n</gameList>\n')
+
+    def setUp(self):
+        from screenbridge import cover
+        self.cover = cover
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        (self.dir / "ScreenBridge.sh").write_text("#!/bin/bash\n")
+        self.gl = self.dir / "gamelist.xml"
+
+    def entry(self):
+        import xml.etree.ElementTree as ET
+        for g in ET.parse(self.gl).getroot():
+            if g.findtext("path") == "./ScreenBridge.sh":
+                return g
+        return None
+
+    def test_creates_gamelist_and_image_once_per_theme(self):
+        out = self.cover.update({"theme": "rubi", "appearance": "dark"}, [self.dir])
+        self.assertIn("atualizada", out[0])
+        png = self.dir / "images" / "ScreenBridge-image.png"
+        self.assertEqual(png.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual(self.entry().findtext("image"), "./images/ScreenBridge-image.png")
+        out = self.cover.update({"theme": "rubi", "appearance": "dark"}, [self.dir])
+        self.assertIn("já atual", out[0])
+        self.assertIn("gamelist ok", out[0])
+        before = png.read_bytes()
+        self.cover.update({"theme": "safira", "appearance": "light"}, [self.dir])
+        self.assertNotEqual(png.read_bytes(), before)
+
+    def test_adds_entry_without_touching_other_games(self):
+        self.gl.write_text(self.OTHER)
+        self.cover.update({"theme": "rubi"}, [self.dir])
+        text = self.gl.read_text()
+        self.assertTrue(text.startswith(self.OTHER[:self.OTHER.index("</gameList>")]))
+        self.assertIsNotNone(self.entry())
+        self.assertEqual((self.dir / "gamelist.xml.screenbridge-backup").read_text(), self.OTHER)
+        self.cover.remove([self.dir])
+        self.assertEqual(self.gl.read_text(), self.OTHER)  # uninstall restores the file exactly
+        self.assertFalse((self.dir / "images" / "ScreenBridge-image.png").exists())
+
+    def test_existing_entry_gets_image_and_loses_only_it_on_remove(self):
+        mine = self.OTHER.replace("</gameList>", "\t<game>\n\t\t<path>./ScreenBridge.sh</path>\n"
+                                  "\t\t<playcount>3</playcount>\n\t</game>\n</gameList>")
+        self.gl.write_text(mine)
+        self.cover.update({"theme": "rubi"}, [self.dir])
+        g = self.entry()
+        self.assertEqual((g.findtext("image"), g.findtext("playcount")), ("./images/ScreenBridge-image.png", "3"))
+        self.cover.remove([self.dir])
+        self.assertEqual(self.gl.read_text(), mine)
+
+    def test_user_image_is_kept(self):
+        own = self.OTHER.replace("</gameList>", "\t<game><path>./ScreenBridge.sh</path>"
+                                 "<image>./images/minha.png</image></game>\n</gameList>")
+        self.gl.write_text(own)
+        out = self.cover.update({"theme": "rubi"}, [self.dir])
+        self.assertIn("mantido", out[0])
+        self.assertEqual(self.gl.read_text(), own)
+
+    def test_broken_gamelist_is_left_alone(self):
+        self.gl.write_text("<gameList><game>")
+        out = self.cover.update({"theme": "rubi"}, [self.dir])
+        self.assertIn("ignorado", out[0])
+        self.assertEqual(self.gl.read_text(), "<gameList><game>")
+
+
 def fake_pad(name="R36S Gamepad", keys=(0x130, 0x131, 0x13b, 0x139, 0x13e), extra_abs=None):
     ui = learn.ui
     absd = {c: (0, -1800, 1800, 16, 128, 0) for c in (ui.ABS_X, ui.ABS_Y, ui.ABS_RX, ui.ABS_RY)}

@@ -181,6 +181,8 @@ def main(argv=None) -> int:
             if len(args) > 1:
                 ui["appearance"] = args[1]
             ok, msg = c.apply(changes={"ui": ui})
+            from . import cover
+            cover.update()
         elif cmd == "connection" and args and args[0] in ("wifi", "ethernet", "usb"):
             ok, msg = c.set_connection(args[0])
         elif cmd == "connection":

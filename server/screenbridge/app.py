@@ -456,8 +456,11 @@ class App:
                         self.settings.update(changes["stream"])
                         self.force_frame = True
                         self.broadcast_json({"t": "settings", **self.settings.as_dict()})
-                    if "ui" in changes:  # theme: PC/iPad pages follow it live
-                        self.broadcast_json({"t": "ui", **settings_store.current_ui(config_mod.load())})
+                    if "ui" in changes:  # theme: PC/iPad pages follow it live, and the Ports cover
+                        ui = settings_store.current_ui(config_mod.load())
+                        self.broadcast_json({"t": "ui", **ui})
+                        from . import cover
+                        cover.update_async(ui)
                 if restart:
                     self.schedule_restart()
                 return reply({"ok": True, "restart": restart})
