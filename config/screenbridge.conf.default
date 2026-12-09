@@ -4,6 +4,8 @@
 
 [server]
 port = 8090
+# Also answer on port 80 (http://IP/ without a number; some networks only pass the usual web ports). Empty = off
+extra_port = 80
 name = R36S
 # Set a secret to require ?token=... on every client (recommended on shared Wi-Fi).
 token =

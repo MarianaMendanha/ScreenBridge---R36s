@@ -59,6 +59,8 @@ class Controller:
             "autostart": self.platform.autostart_enabled(),
             "platform": self.platform.name,
             "connection": conn,
+            "visitors": (info or {}).get("visitors") or [],
+            "alt_port": (info or {}).get("alt_port") or 0,
         }
 
     def start(self):

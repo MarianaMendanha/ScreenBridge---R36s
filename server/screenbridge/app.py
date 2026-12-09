@@ -282,6 +282,11 @@ class App:
         self.stop_event: asyncio.Event | None = None
         self.restart_requested = False
         self.learn = None  # running "Detectar stylus" session (input/learn.py)
+        # Devices that reached the server lately (shown on the console: tells
+        # "the iPad never got here" (router blocking) from "it got here and failed")
+        import collections
+        self.visitors = collections.OrderedDict()
+        self.alt_port = 0  # also listening on port 80 when it is free
         from .system.wifi import PowerSaveGuard
         self.wifi_ps = PowerSaveGuard(cfg.getbool("network", "wifi_powersave_off") and sys.platform.startswith("linux"))
         from .net.manager import ConnectionManager
@@ -334,6 +339,26 @@ class App:
             except Exception:
                 pass
 
+    def saw_visitor(self, writer, kind: str, ua: str = "") -> None:
+        peer = writer.get_extra_info("peername") or ("?",)
+        ip = str(peer[0])
+        if ip.startswith("::ffff:"):
+            ip = ip[7:]
+        if ip.startswith("127.") or ip == "::1":
+            return  # the console's own menu
+        ua_l = ua.lower()
+        dev = ("iPad" if "ipad" in ua_l else "iPhone" if "iphone" in ua_l else "Android" if "android" in ua_l
+               else "Mac/iPad" if "macintosh" in ua_l else "Windows" if "windows" in ua_l else "")
+        old = self.visitors.pop(ip, {})
+        self.visitors[ip] = {"ip": ip, "kind": kind if kind != "http" or old.get("kind") != "ws" else "ws",
+                             "device": dev or old.get("device", ""), "t": time.time()}
+        while len(self.visitors) > 8:
+            self.visitors.popitem(last=False)
+
+    def visitors_list(self) -> list:
+        now = time.time()
+        return [dict(v, ago=round(now - v["t"])) for v in reversed(list(self.visitors.values()))]
+
     def info(self) -> dict:
         lf = self.last_frame
         cap = dict(self.pump.info)
@@ -351,6 +376,7 @@ class App:
             "input": self.input.capabilities(), "clients": len(self.clients),
             "token_required": bool(self.token), "last_frame": lf.seq if lf else None,
             "ui": settings_store.current_ui(config_mod.load()),
+            "visitors": self.visitors_list(), "alt_port": self.alt_port,
         }
 
     def handle_message(self, c: Client, msg: dict):
@@ -444,6 +470,7 @@ class App:
                 # fall back to http:// straight away.
                 log.info("HTTPS attempt from %s: closed so the browser uses http://",
                          writer.get_extra_info("peername"))
+                self.saw_visitor(writer, "https")
                 writer.close()
                 return
             head = first + await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=10)
@@ -463,6 +490,7 @@ class App:
                 headers[k.strip().lower()] = v.strip()
         url = urlsplit(target)
         query = parse_qs(url.query)
+        self.saw_visitor(writer, "ws" if url.path == "/ws" else "http", headers.get("user-agent", ""))
         if url.path == "/ws" and headers.get("upgrade", "").lower() == "websocket":
             if self.token and query.get("token", [""])[0] != self.token:
                 self._respond(writer, 403, b"invalid token", "text/plain")
@@ -659,6 +687,17 @@ class App:
         self.priority = priority.apply(self.cfg)
         host = self.cfg.get("server", "host")
         server = await asyncio.start_server(self.handle_conn, host, self.port, reuse_address=True)
+        alt = None
+        extra = self.cfg.getint("server", "extra_port") if self.cfg.get("server", "extra_port") else 0
+        if extra and extra != self.port and (extra >= 1024 or (sys.platform.startswith("linux") and os.geteuid() == 0)):
+            # Port 80 too (http://IP/ with no number): some networks and filters pass
+            # only the usual web ports. Optional: skipped if it is taken or not allowed.
+            try:
+                alt = await asyncio.start_server(self.handle_conn, host, extra, reuse_address=True)
+                self.alt_port = extra
+                log.info("also listening on port %d", extra)
+            except OSError as e:
+                log.info("port %d not available (%s); only %d", extra, e.strerror or e, self.port)
         disc = None
         if self.cfg.getbool("system", "discovery"):
             try:
@@ -679,6 +718,8 @@ class App:
                 pass
         async with server:
             await stop.wait()
+        if alt:
+            alt.close()
         log.info("shutting down")
         self.pump.stop_flag = True
         self.demand.set()

@@ -16,6 +16,8 @@ from pathlib import Path
 
 DEFAULTS: dict[str, dict[str, str]] = {
     "server": {
+        # Also answer on this port (80 = http://IP/ with no port number). Empty = off.
+        "extra_port": "80",
         "host": "0.0.0.0",
         "port": "8090",
         "name": "R36S",

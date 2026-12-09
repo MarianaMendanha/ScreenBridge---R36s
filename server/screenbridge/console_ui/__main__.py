@@ -102,7 +102,8 @@ class MenuApp:
         return {"version": __version__, "running": True, "clients": 1, "capture": "drm",
                 "urls": ["http://192.168.1.50:8090/"], "hostname": "r36s", "autostart": False,
                 "profile": {"preset": "equilibrado", "stylus": "r3"}, "platform": "Arch R", "capture_error": None,
-                "ui": {"theme": "ametista", "appearance": "dark"}, "connection": {"mode": "wifi"}}
+                "ui": {"theme": "ametista", "appearance": "dark"}, "connection": {"mode": "wifi"},
+                "alt_port": 80, "visitors": [{"ip": "192.168.1.23", "kind": "ws", "device": "iPad", "ago": 4}]}
 
     # -- items -------------------------------------------------------------------
     def items(self):
@@ -433,6 +434,10 @@ class MenuApp:
             lines.append("• Servidor desligado")
         lines.append(f"• Sistema: {st['platform']} · ScreenBridge {st['version']}")
         lines += [f"• {u}" for u in st["urls"]] or ["✗ Sem rede: conecte o Wi-Fi"]
+        if st["running"]:
+            v = st.get("visitors") or []
+            lines.append("• Aparelhos que chegaram: " + (", ".join(
+                f"{x.get('device') or ''} {x['ip']}".strip() for x in v[:3]) if v else "nenhum ainda"))
         self.diag_lines = lines
         self.dirty = True
 
@@ -521,10 +526,26 @@ class MenuApp:
             return
         url = st["urls"][0]
         c.qr(W // 2 - 152, 64, 304, QrCode(url).modules)
-        c.text(W // 2, 376, url, 20, ACCENT, BG, align="center")
-        extra = "" if st["running"] else "  (ligue a transmissão no menu)"
-        c.text(W // 2, 404, "iPad: aponte a câmera · PC: abra no navegador" + extra, 16, MUTED, BG, max_w=W - 40,
-               align="center")
+        alt = st.get("alt_port")
+        shown = url + (f"   ou   http://{url.split('//', 1)[1].split(':', 1)[0]}/" if alt == 80 else "")
+        c.text(W // 2, 374, shown, 20, ACCENT, BG, max_w=W - 24, align="center")
+        if not st["running"]:
+            line, col = "Ligue a transmissão no menu para abrir no iPad/PC", MUTED
+        else:
+            line, col = self.visitor_line()
+        c.text(W // 2, 404, line, 16, col, BG, max_w=W - 32, align="center")
+
+    def visitor_line(self):
+        """Who reached the console: tells a blocked network from a browser problem."""
+        v = (self.st.get("visitors") or [])
+        if not v:
+            return "Nenhum aparelho chegou ao console ainda (se o iPad não abre, a rede está bloqueando)", MUTED
+        last = v[0]
+        ago = last.get("ago", 0)
+        when = "agora" if ago < 5 else f"há {ago} s" if ago < 120 else f"há {ago // 60} min"
+        what = {"ws": "conectou", "http": "abriu a página", "https": "tentou https (normal: o Safari tenta antes)"}
+        dev = (last.get("device") + " ") if last.get("device") else ""
+        return f"Último aparelho: {dev}{last['ip']} {what.get(last.get('kind'), '')} · {when}", OK
 
     def _draw_learn(self, c: Canvas):
         st = self.learn_st
