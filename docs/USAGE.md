@@ -115,6 +115,14 @@ Desde a 0.2.6 o PC/iPad também aperta os botões do console. O servidor escreve
 - Mensagem: `{"t":"input","kind":"pad","button":"a","action":"down|up"}` e `{"t":"input","kind":"pad","stick":"left|right","x":-1..1,"y":-1..1}`. Botões: `a b x y l1 r1 l2 r2 select start fn l3 r3 up down left right`. Tudo é solto quando o cliente desconecta.
 - `[input] buttons = true` (padrão). Com `false` o modo `pad` não aparece.
 
+### Som do jogo
+
+Configurações › **Som do jogo**: `No console` (padrão), `Neste aparelho` (silencia o alto-falante do console enquanto alguém ouve) ou `Nos dois`. Também em `[audio] mode` no arquivo de configuração (`console` | `device` | `both`).
+
+O servidor grava o *monitor* do PipeWire (o que iria para o alto-falante, antes do volume e do mudo) em blocos de 20 ms. Envia em Opus (~70 kbit/s) para navegadores com WebCodecs em página segura (https) e em PCM 16 bits (~1,5 Mbit/s) para os outros, o que inclui a página comum por `http://`. O alto-falante volta ao normal quando o último ouvinte sai, ao fechar o servidor e, se o servidor cair com ele mudo, no próximo início.
+
+Custo medido no R36S: +11 a 16% de um núcleo (parecord + Opus). A imagem não espera o som.
+
 ### RetroArch (melonDS / DeSmuME)
 
 Use `input_driver = udev` e, nas opções do núcleo, ponteiro do tipo *touch* ou *mouse*. O toque do PC/iPad chega como touchscreen.

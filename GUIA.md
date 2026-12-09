@@ -213,6 +213,16 @@ Dá para apertar **todos os botões do console** de longe: direcional, A B X Y, 
 - **Controle no PC ou iPad:** um controle de Xbox, PlayStation, 8BitDo etc. ligado ao PC/iPad (Bluetooth, sem fio ou cabo) passa a apertar os botões do console. A tela mostra quando o controle foi reconhecido (às vezes é preciso apertar um botão nele primeiro). Os botões seguem a posição: o de baixo é o B do console, o da direita é o A.
 - Para o console não aceitar botões de longe: ⚙ › Console › Configuração avançada, `buttons = false` na seção `[input]`.
 
+### Passo 5b — Som do jogo (opcional)
+
+Em **⚙ Configurações › Som do jogo** escolha onde o som toca:
+
+- **No console** (padrão): como sempre, só no alto-falante do console.
+- **Neste aparelho**: o som vai para o PC/iPad e o alto-falante do console fica mudo enquanto alguém ouve. Ao parar, ele volta sozinho.
+- **Nos dois**: no console e no aparelho.
+
+O som chega uns 60–100 ms depois da imagem; a imagem não espera por ele, então não fica mais atrasada. No iPad, toque uma vez na tela se o som não começar (o Safari só libera o som depois de um toque).
+
 ### Passo 6 — Deixar sempre ligado (opcional)
 
 No menu do console, **Iniciar com o console → Sim** faz o ScreenBridge ligar sozinho sempre que o console ligar. Aí não precisa abrir o Ports antes de jogar.
