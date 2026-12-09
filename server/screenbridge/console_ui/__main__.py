@@ -373,11 +373,11 @@ class MenuApp:
         st = self.st
         if st["running"] and st["urls"]:
             url = st["urls"][0]
-            c.qr(px0 + 21, 84, 180, QrCode(url).modules)
-            c.text(px0 + pw // 2, 280, "Aponte a câmera do iPad", 16, TEXT, PANEL, align="center")
-            c.text(px0 + pw // 2, 302, "ou abra no navegador:", 16, MUTED, PANEL, align="center")
-            c.text(px0 + pw // 2, 328, url.replace("http://", ""), 16, ACCENT, PANEL, max_w=pw - 16, align="center")
-            c.text(px0 + pw // 2, 350, f"{st['clients']} conectado(s)", 16, MUTED, PANEL, align="center")
+            c.qr(px0 + 8, 78, pw - 16, QrCode(url).modules)  # centred, as big as the panel allows
+            c.text(px0 + pw // 2, 292, "Aponte a câmera do iPad", 16, TEXT, PANEL, align="center")
+            c.text(px0 + pw // 2, 313, "ou abra no navegador:", 16, MUTED, PANEL, align="center")
+            c.text(px0 + pw // 2, 340, url.replace("http://", ""), 16, ACCENT, PANEL, max_w=pw - 16, align="center")
+            c.text(px0 + pw // 2, 368, f"{st['clients']} conectado(s)", 16, MUTED, PANEL, align="center")
         elif st["running"]:
             c.text(px0 + pw // 2, 200, "Sem rede Wi-Fi", 20, BAD, PANEL, align="center")
         else:
@@ -391,7 +391,7 @@ class MenuApp:
             c.text(W // 2, 200, "Sem rede — conecte o Wi-Fi", 20, BAD, BG, align="center")
             return
         url = st["urls"][0]
-        c.qr(W // 2 - 150, 66, 300, QrCode(url).modules)
+        c.qr(W // 2 - 152, 64, 304, QrCode(url).modules)
         c.text(W // 2, 376, url, 20, ACCENT, BG, align="center")
         extra = "" if st["running"] else "  (ligue a transmissão no menu)"
         c.text(W // 2, 404, "iPad: aponte a câmera · PC: abra no navegador" + extra, 16, MUTED, BG, max_w=W - 40,

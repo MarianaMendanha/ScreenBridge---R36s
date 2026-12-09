@@ -125,11 +125,17 @@ class Canvas:
                 o = yy * self.pitch + x * 4
                 self.buf[o:o + len(row)] = row
 
-    def qr(self, x: int, y: int, size: int, modules, dark=(0, 0, 0), light=(255, 255, 255)) -> None:
+    def qr(self, x: int, y: int, size: int, modules, dark=(0, 0, 0), light=(255, 255, 255), quiet: int = 2) -> int:
+        """Draw a QR code as large as fits a size x size box, centred in it.
+
+        Modules are whole pixels (sharp for phone cameras); the white square
+        includes a `quiet`-module margin. Returns the side of the white square.
+        """
         n = len(modules)
-        quiet = 4
         scale = max(1, size // (n + 2 * quiet))
         total = scale * (n + 2 * quiet)
+        x += (size - total) // 2
+        y += (size - total) // 2
         self.rect(x, y, total, total, light)
         dk = px(dark) * scale
         for my, line in enumerate(modules):
@@ -141,6 +147,7 @@ class Canvas:
                 yy = y + (quiet + my) * scale + k
                 o = yy * self.pitch + (x + quiet * scale) * 4
                 self.buf[o:o + len(row)] = row
+        return total
 
     def to_png(self, path: str) -> None:  # dev/doc screenshots only (needs Pillow)
         from PIL import Image
