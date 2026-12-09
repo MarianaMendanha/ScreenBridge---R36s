@@ -80,6 +80,15 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
     <div id="overlay-sub" class="muted"></div>
   </div></div>
   <div id="hud" class="hud hidden"></div>
+  <div id="pin" class="pin hidden" role="dialog" aria-modal="true" aria-labelledby="pin-title">
+    <form id="pin-form" class="pin-box glass" autocomplete="off">
+      <div id="pin-title">Digite o PIN do console</div>
+      <p class="muted small">Ele aparece no console: Ports › ScreenBridge. Este aparelho só precisa digitar uma vez.</p>
+      <input id="pin-in" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="one-time-code" aria-label="PIN de 4 números">
+      <button class="btn primary" type="submit">Entrar</button>
+      <p id="pin-err" class="small" role="alert"></p>
+    </form>
+  </div>
   <div id="toast" class="toast glass hidden" role="status"></div>
   <div id="mini" class="mini glass" aria-label="Controles em tela cheia">
     <button id="mini-play" class="btn icon ghost" title="Iniciar/parar"><svg><use href="#i-stop"/></svg></button>
@@ -237,6 +246,9 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
       <label class="field"><span>Tema do console</span>
         <select id="cfg-theme"></select></label>
       <label class="check"><span>Iniciar o ScreenBridge junto com o console</span><input id="cfg-autostart" type="checkbox" class="switch"></label>
+      <label class="check"><span>Pedir PIN para ver o console</span><input id="cfg-pin" type="checkbox" class="switch"></label>
+      <p class="hint" id="cfg-pin-hint">Ligado, cada PC/iPad novo digita uma vez o PIN que aparece no console (Ports › ScreenBridge). Este aparelho continua entrando.</p>
+      <div class="row" id="cfg-pin-row"><button id="cfg-pin-new" class="btn">Trocar PIN e esquecer aparelhos</button></div>
       <div class="row">
         <button id="cfg-restart" class="btn">Reiniciar servidor</button>
         <button id="cfg-advanced" class="btn">Configuração avançada</button>

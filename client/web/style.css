@@ -379,3 +379,12 @@ body.adjusting .mini, body.adjusting .hud, body.adjusting .overlay { display: no
 .keyrow { -webkit-user-select: none; user-select: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
 .keycap { min-width: 64px; flex: none; padding: 4px 10px; font: 600 12px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; }
 .keycap.wait { background: var(--accent); color: var(--on-accent); }
+
+/* ---------- PIN (console asks for it) ---------- */
+.pin { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, .35); padding: 16px; }
+.pin-box { border-radius: 18px; padding: 20px 24px; text-align: center; display: grid; gap: 10px; width: min(100%, 340px); }
+#pin-title { font-size: 17px; font-weight: 600; }
+#pin-in { font: 600 30px/1.2 ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: .45em; text-indent: .45em;
+  text-align: center; padding: 8px; border-radius: 12px; border: 1px solid var(--glass-border); background: transparent; color: inherit; }
+#pin-err { min-height: 1.2em; margin: 0; color: var(--bad, #e5484d); }

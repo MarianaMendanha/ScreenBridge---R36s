@@ -275,8 +275,46 @@
   // ---- connection ----------------------------------------------------------------
   function wsUrl() {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    return `${proto}//${host}/ws` + (token ? `?token=${encodeURIComponent(token)}` : "");
+    const q = [];
+    if (token) q.push("token=" + encodeURIComponent(token));
+    if (pinKey()) q.push("key=" + encodeURIComponent(pinKey()));
+    return `${proto}//${host}/ws` + (q.length ? "?" + q.join("&") : "");
   }
+
+  // ---- PIN: the console may ask for it; typed once per device, then a key is kept --------------
+  let askingPin = false;
+  function pinKey() { return host ? store.get("pinkey:" + host, "") : ""; }
+  function deviceName() {
+    const ua = navigator.userAgent;
+    if (/iPad|Macintosh/.test(ua) && navigator.maxTouchPoints > 1) return "iPad";
+    for (const [re, n] of [[/iPhone/, "iPhone"], [/Android/, "Android"], [/Windows/, "Windows"], [/Mac/, "Mac"], [/Linux/, "Linux"]])
+      if (re.test(ua)) return n;
+    return "aparelho";
+  }
+  function showPin(m) {
+    askingPin = true;
+    setPlaying(false);
+    setStatus("wait", "PIN do console");
+    const err = m.error === "wrong" ? `PIN errado. ${m.left} tentativa(s) antes de uma pausa.` :
+      m.wait ? `Muitas tentativas. Tente de novo em ${m.wait} s.` : "";
+    $("pin-err").textContent = err;
+    $("pin").classList.remove("hidden");
+    $("pin-in").value = "";
+    $("pin-in").focus();
+  }
+  function hidePin() { askingPin = false; $("pin").classList.add("hidden"); }
+  $("pin-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const pin = $("pin-in").value.replace(/\D/g, "");
+    if (pin.length !== 4) { $("pin-err").textContent = "O PIN tem 4 números."; return; }
+    $("pin-err").textContent = "Conferindo…";
+    send({ t: "pair", pin, device: deviceName() });
+  });
+  $("pin-in").addEventListener("input", () => {
+    const v = $("pin-in").value.replace(/\D/g, "").slice(0, 4);
+    if (v !== $("pin-in").value) $("pin-in").value = v;
+    if (v.length === 4) $("pin-form").requestSubmit();
+  });
 
   function connect() {
     clearTimeout(reconnectTimer);
@@ -322,7 +360,10 @@
   function stop() { wantPlay = false; updateAudio(); send({ t: "stop" }); setPlaying(false); flushQueue(); overlay("Transmissão pausada", "Toque em Iniciar para continuar."); }
 
   function onJson(m) {
+    if (m.t === "pin") { showPin(m); return; }
+    if (m.t === "paired") { store.set("pinkey:" + host, m.key); return; }
     if (m.t === "hello") {
+      if (askingPin) { hidePin(); setStatus("ok", "Conectado"); if (wantPlay) start(); else overlay("Conectado", "Toque em Iniciar para ver a tela do console."); }
       info = m;
       $("device-name").textContent = `${m.name} · ${m.capture && m.capture.backend ? m.capture.backend : "aguardando"}${m.link ? " · " + m.link.label : ""}`;
       $("conn-link").textContent = m.link ? `Esta tela está ligada por: ${m.link.label}` : "";
@@ -1002,7 +1043,7 @@
   async function api(path, body) {
     const r = await fetch(apiUrl(path), {
       method: body ? "POST" : "GET", cache: "no-store",
-      headers: { "Content-Type": "application/json", "X-ScreenBridge-Token": token || "" },
+      headers: { "Content-Type": "application/json", "X-ScreenBridge-Token": token || "", "X-ScreenBridge-Key": pinKey() },
       body: body ? JSON.stringify(body) : undefined,
     });
     const j = await r.json();
@@ -1028,6 +1069,7 @@
         fillSelect($("cfg-theme"), opts, `${c.ui.theme}:${c.ui.appearance}`);
       }
       $("cfg-autostart").checked = !!c.autostart;
+      loadPin();
       $("cfg-autostart").disabled = !(c.platform && c.platform.systemd);
       $("cfg-raw").value = c.raw;
       $("cfg-path").textContent = `${c.path} · ${c.platform ? c.platform.name : ""}`;
@@ -1086,6 +1128,33 @@
   $("cfg-theme").addEventListener("change", () => {
     const [theme, appearance] = $("cfg-theme").value.split(":");
     cfgApply({ set: { ui: { theme, appearance } } }, "Tema do console aplicado.");
+  });
+  async function loadPin() {
+    try {
+      const p = await api("/api/pairing");
+      $("cfg-pin").checked = !!p.enabled;
+      $("cfg-pin-row").classList.toggle("hidden", !p.enabled);
+      $("cfg-pin-hint").textContent = p.enabled
+        ? `Ligado: o PIN aparece no console (Ports › ScreenBridge). ${p.devices} aparelho(s) já entraram com ele.`
+        : "Ligado, cada PC/iPad novo digita uma vez o PIN que aparece no console (Ports › ScreenBridge). Este aparelho continua entrando.";
+    } catch (e) { /* older console: no PIN */ $("cfg-pin").closest("label").classList.add("hidden"); }
+  }
+  async function pinApply(body, okMsg) {
+    cfgStatus("Aplicando…");
+    try {
+      const r = await api("/api/pairing", { ...body, device: deviceName() });
+      if (r.key) store.set("pinkey:" + host, r.key);
+      cfgStatus(okMsg);
+      connect();  // with the new key (the console closed connections without one)
+    } catch (e) { cfgStatus("Erro: " + e.message); loadPin(); }
+  }
+  $("cfg-pin").addEventListener("change", () => {
+    const on = $("cfg-pin").checked;
+    pinApply({ enabled: on }, on ? "PIN ligado. Veja o número no console: Ports › ScreenBridge." : "PIN desligado.");
+  });
+  $("cfg-pin-new").addEventListener("click", () => {
+    if (!confirm("Trocar o PIN? Todos os outros aparelhos vão precisar digitar o PIN novo.")) return;
+    pinApply({ change_pin: true }, "PIN trocado. Veja o novo no console: Ports › ScreenBridge.");
   });
   $("cfg-autostart").addEventListener("change", async () => {
     cfgStatus("…");
