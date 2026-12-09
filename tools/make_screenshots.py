@@ -153,6 +153,21 @@ def console_shots(env) -> None:
         print("saved", f"{name}.png")
 
 
+def cover_shots() -> None:
+    """The Ports cover in four themes, side by side (docs/img/capa-ports.png)."""
+    sys.path.insert(0, str(ROOT / "server"))
+    import io
+    from PIL import Image
+    from screenbridge import cover
+    themes = [("ametista", "dark"), ("rubi", "dark"), ("safira", "light"), ("esmeralda", "light")]
+    tiles = [Image.open(io.BytesIO(cover.png_bytes(cover.render({"theme": t, "appearance": a})))) for t, a in themes]
+    sheet = Image.new("RGB", (4 * cover.W + 5 * 12, cover.H + 24), (128, 128, 128))
+    for i, t in enumerate(tiles):
+        sheet.paste(t, (12 + i * (cover.W + 12), 12))
+    sheet.save(OUT / "capa-ports.png")
+    print("saved docs/img/capa-ports.png")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--themes", action="store_true", help="also build the 10-theme gallery")
@@ -163,6 +178,7 @@ def main() -> int:
     env = dict(os.environ, PYTHONPATH=str(ROOT / "server"))
     if not args.only_themes:
         console_shots(env)
+        cover_shots()
     conf = tempfile.NamedTemporaryFile("w", suffix=".conf", delete=False)
     conf.write("[server]\nname = R36S\n")
     conf.close()
