@@ -38,6 +38,7 @@ from . import settings_store
 from .capture import create_source
 from .input.manager import InputManager
 from .input.simulated import PointerState
+from .pairing import Pairing
 from .audio import CODEC_OPUS, CODEC_PCM, MODES as AUDIO_MODES, AudioPump
 from .streaming.encoder import create_encoder, scale_frame
 from .streaming.delta import DeltaEncoder, build_message
@@ -150,6 +151,9 @@ class Client:
         self.decode = Ewma(0.15)
         self.kind = "web"
         self.audio = 0          # codec this viewer plays the console sound in (0 = none)
+        self.authed = True      # False while the console's PIN is on and this viewer has not typed it
+        self.key = ""           # device key the viewer connected with (PIN pairing)
+        self.local = False      # from the console itself (menu, tests): never asked for the PIN
 
 
 class FramePump(threading.Thread):
@@ -360,6 +364,7 @@ class App:
         self.loop: asyncio.AbstractEventLoop | None = None
         self.pump = FramePump(self)
         self.audio = AudioPump(self._audio_packet, str(config_mod.PROJECT_ROOT / "config" / ".audio-muted"))
+        self.pairing = Pairing(config_mod.PROJECT_ROOT / "config" / "pairing.json")
         self.priority = {}
         self.stop_event: asyncio.Event | None = None
         self.restart_requested = False
@@ -450,6 +455,8 @@ class App:
     def broadcast_json(self, obj):
         data = json.dumps(obj)
         for c in list(self.clients.values()):
+            if not c.authed:
+                continue
             try:
                 c.ws.send_text(data)
             except Exception:
@@ -496,10 +503,48 @@ class App:
             "visitors": self.visitors_list(), "alt_port": self.alt_port,
             "webrtc": self.rtc_lib is not None,
             "audio": self.audio.available,
+            "pin_required": self.pairing.enabled,
         }
+
+    def pin_info(self, **extra) -> dict:
+        """What a viewer that has not typed the PIN gets: enough to ask for it."""
+        return {"t": "pin", "server": "ScreenBridge", "version": __version__,
+                "name": self.cfg.get("server", "name"), "hostname": socket.gethostname(),
+                "pin_required": True, "wait": self.pairing.wait_s(), **extra}
+
+    @staticmethod
+    def is_local(writer) -> bool:
+        peer = writer.get_extra_info("peername") or ("",)
+        return str(peer[0]) in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+    def trusted(self, writer, key: str | None) -> bool:
+        if self.is_local(writer):
+            return True
+        self.pairing.reload()  # a stat(): the console menu may have just changed it
+        return self.pairing.allowed(key)
+
+    def lock_out(self, c: Client):
+        """PIN turned on or changed: this viewer has to type it (again)."""
+        if c.streaming:
+            self.handle_message(c, {"t": "stop"})
+        c.authed = False
+        self.rtc_stop(c)
+        c.audio = 0
+        self.input.release_client(c.id)
+        self.update_demand()
+        self.update_audio()
+        c.ws.send_text(json.dumps(self.pin_info()))
 
     def handle_message(self, c: Client, msg: dict):
         t = msg.get("t")
+        if not c.authed:
+            if t == "pair":
+                self.pair(c, msg)
+            elif t == "ping":
+                c.ws.send_text(json.dumps({"t": "pong", "id": msg.get("id"), "ts": time.monotonic() * 1000.0}))
+            elif t == "hello":
+                c.ws.send_text(json.dumps(self.pin_info()))
+            return  # nothing else until the PIN is typed
         if t == "ack":
             seq = msg.get("seq")
             if isinstance(seq, int):
@@ -564,6 +609,23 @@ class App:
         elif t == "hello":
             c.kind = str(msg.get("client", "web"))[:16]
             c.ws.send_text(json.dumps({**self.info(), "link": c.link}))
+
+    def pair(self, c: Client, msg: dict):
+        result, val = self.pairing.pair(str(msg.get("pin", "")), str(msg.get("device", "") or c.kind))
+        if result == "ok":
+            c.authed, c.key = True, val
+            log.info("client %s paired with the PIN", c.id)
+            c.ws.send_text(json.dumps({"t": "paired", "key": val}))
+            c.ws.send_text(json.dumps({**self.info(), "link": c.link}))
+        elif result == "off":
+            c.authed = True
+            c.ws.send_text(json.dumps({**self.info(), "link": c.link}))
+        elif result == "wait":
+            log.info("client %s: wrong PIN, pairing paused %ss", c.id, val)
+            c.ws.send_text(json.dumps(self.pin_info(error="wait", wait=val)))
+        else:
+            log.info("client %s: wrong PIN (%s tries before a pause)", c.id, val)
+            c.ws.send_text(json.dumps(self.pin_info(error="wrong", left=val)))
 
     # -- WebRTC ------------------------------------------------------------------
     def rtc_start(self, c: Client):
@@ -635,6 +697,10 @@ class App:
     async def stats_loop(self):
         while True:
             await asyncio.sleep(1.0)
+            if self.pairing.reload():  # PIN turned on or changed in the console menu
+                for c in list(self.clients.values()):
+                    if c.authed and not c.local and not self.pairing.allowed(c.key):
+                        self.lock_out(c)
             self.sys_sample = self.metrics.sample()
             p = self.pump
             p.cap_rate.roll()
@@ -710,7 +776,7 @@ class App:
             if self.token and query.get("token", [""])[0] != self.token:
                 self._respond(writer, 403, b"invalid token", "text/plain")
                 return
-            await self.handle_ws(reader, writer, headers)
+            await self.handle_ws(reader, writer, headers, query.get("key", [""])[0])
             return
         if url.path.startswith("/api/") and url.path != "/api/info":
             await self.handle_api(reader, writer, method, url.path, headers, query)
@@ -719,7 +785,9 @@ class App:
             self._respond(writer, 405, b"method not allowed", "text/plain")
             return
         if url.path == "/api/info":
-            self._respond(writer, 200, json.dumps(self.info()).encode(), "application/json")
+            key = headers.get("x-screenbridge-key") or query.get("key", [""])[0]
+            body = self.info() if self.trusted(writer, key) else self.pin_info()
+            self._respond(writer, 200, json.dumps(body).encode(), "application/json")
             return
         self._serve_static(writer, url.path, method == "HEAD")
 
@@ -732,6 +800,8 @@ class App:
         if self.token and headers.get("x-screenbridge-token") != self.token \
                 and query.get("token", [""])[0] != self.token:
             return reply({"ok": False, "error": "token inválido"}, 403)
+        if not self.trusted(writer, headers.get("x-screenbridge-key") or query.get("key", [""])[0]):
+            return reply({"ok": False, "error": "digite o PIN do console", "pin_required": True}, 403)
         body = {}
         if method == "POST":
             n = int(headers.get("content-length", "0") or 0)
@@ -743,6 +813,22 @@ class App:
             except (ValueError, asyncio.IncompleteReadError, asyncio.TimeoutError):
                 return reply({"ok": False, "error": "JSON inválido"}, 400)
         try:
+            if path == "/api/pairing":  # PIN on/off and new PIN (the PIN itself shows only on the console)
+                if method == "POST":
+                    if "enabled" in body:
+                        self.pairing.set_enabled(bool(body["enabled"]))
+                    if body.get("change_pin"):
+                        self.pairing.change_pin()
+                    out = {"ok": True}
+                    if self.pairing.enabled and not self.is_local(writer):
+                        # the device that changed it stays in; the others type the (new) PIN
+                        out["key"] = self.pairing.add_device(str(body.get("device", "") or "aparelho"))
+                    self.pairing.reload()
+                    for c in list(self.clients.values()):
+                        if c.authed and not c.local and not self.pairing.allowed(c.key):
+                            self.lock_out(c)
+                    return reply({**out, "enabled": self.pairing.enabled, "devices": self.pairing.devices})
+                return reply({"ok": True, "enabled": self.pairing.enabled, "devices": self.pairing.devices})
             if path == "/api/config" and method == "GET":
                 return reply(self.config_state())
             if path == "/api/config" and method == "POST":
@@ -838,7 +924,7 @@ class App:
         reason = {200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed"}.get(status, "OK")
         hdr = (f"HTTP/1.1 {status} {reason}\r\nContent-Type: {ctype}\r\nContent-Length: {len(body)}\r\n"
                "Cache-Control: no-cache\r\nAccess-Control-Allow-Origin: *\r\n"
-               "Access-Control-Allow-Headers: Content-Type, X-ScreenBridge-Token\r\n"
+               "Access-Control-Allow-Headers: Content-Type, X-ScreenBridge-Token, X-ScreenBridge-Key\r\n"
                "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\nConnection: close\r\n\r\n")
         writer.write(hdr.encode() + (b"" if head_only else body))
         writer.close()
@@ -854,7 +940,7 @@ class App:
             ctype += "; charset=utf-8"
         self._respond(writer, 200, f.read_bytes(), ctype, head_only)
 
-    async def handle_ws(self, reader, writer, headers):
+    async def handle_ws(self, reader, writer, headers, device_key: str = ""):
         key = headers.get("sec-websocket-key")
         if not key:
             self._respond(writer, 400, b"bad request", "text/plain")
@@ -869,10 +955,13 @@ class App:
         except Exception:  # noqa: BLE001 - not Linux
             kind = "other"
         c.link = {"kind": kind, "label": KIND_LABELS.get(kind, "Rede")}  # how this PC/iPad reaches the console
+        c.local, c.key = self.is_local(writer), device_key or ""
+        self.pairing.reload()
+        c.authed = self.trusted(writer, c.key)
         self.clients[c.id] = c
-        log.info("client %s connected from %s", c.id, c.addr)
+        log.info("client %s connected from %s%s", c.id, c.addr, "" if c.authed else " (waiting for the PIN)")
         try:
-            ws.send_text(json.dumps({**self.info(), "link": c.link}))
+            ws.send_text(json.dumps({**self.info(), "link": c.link} if c.authed else self.pin_info()))
             while True:
                 m = await ws.recv()
                 if m is None:
@@ -969,7 +1058,8 @@ class App:
 
     def discovery_info(self) -> dict:
         return {"service": "screenbridge", "version": __version__, "name": self.cfg.get("server", "name"),
-                "hostname": socket.gethostname(), "port": self.port, "token_required": bool(self.token)}
+                "hostname": socket.gethostname(), "port": self.port, "token_required": bool(self.token),
+                "pin_required": self.pairing.enabled}
 
 
 def parse_args(argv=None):
