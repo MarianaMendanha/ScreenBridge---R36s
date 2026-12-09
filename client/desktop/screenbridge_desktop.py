@@ -260,17 +260,19 @@ class LauncherServer(http.server.ThreadingHTTPServer):
 
 
 def find_app_browser() -> list[str] | None:
-    """Edge (always present on Windows 10/11) or Chrome, for a chromeless window."""
+    """Chrome when installed, else Edge (always present on Windows 10/11), for a chromeless window."""
     cands = []
     if sys.platform == "win32":
         for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles"), os.environ.get("LOCALAPPDATA")):
             if base:
-                cands += [Path(base) / "Microsoft/Edge/Application/msedge.exe",
-                          Path(base) / "Google/Chrome/Application/chrome.exe"]
+                cands.append(Path(base) / "Google/Chrome/Application/chrome.exe")
+        for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles"), os.environ.get("LOCALAPPDATA")):
+            if base:
+                cands.append(Path(base) / "Microsoft/Edge/Application/msedge.exe")
     elif sys.platform == "darwin":
-        cands += [Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
-                  Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")]
-    for name in ("msedge", "microsoft-edge", "google-chrome", "chromium", "chromium-browser"):
+        cands += [Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+                  Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge")]
+    for name in ("google-chrome", "chromium", "chromium-browser", "msedge", "microsoft-edge"):
         p = shutil.which(name)
         if p:
             cands.append(Path(p))
