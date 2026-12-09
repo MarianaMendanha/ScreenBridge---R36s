@@ -209,6 +209,8 @@ Dá para apertar **todos os botões do console** de longe: direcional, A B X Y, 
 - O botão com o **controle** na barra de cima mostra e esconde os botões. Em ⚙ › **Botões do console** dá para escolher *Automático* (aparece em telas de toque), *Sempre* ou *Nunca*, e ligar ou desligar os analógicos na tela.
 - **Teclado (PC):** setas = direcional, **X** = A, **Z** = B, **S** = X, **A** = Y, **Q**/**W** = L1/R1, **1**/**2** = L2/R2, **Enter** = Start, **Shift direito** = Select, **Backspace** = FN. Para trocar, em ⚙ › Botões do console clique na tecla da lista e aperte a nova. Os analógicos também podem ganhar teclas.
 - **Controle no PC ou iPad:** um controle de Xbox, PlayStation, 8BitDo etc. ligado ao PC/iPad (Bluetooth, sem fio ou cabo) passa a apertar os botões do console. A tela mostra quando o controle foi reconhecido (às vezes é preciso apertar um botão nele primeiro). Os botões seguem a posição: o de baixo é o B do console, o da direita é o A.
+- **Modo controle (sem imagem):** use o controle do PC (Xbox, PlayStation…) para jogar olhando a **tela do próprio R36S**, sem adaptador nem cabo de controle no console. Na tela inicial do ScreenBridge, toque em **Modo controle** (ou ⚙ › Botões do console › *Modo controle*). A imagem fica desligada, então o console não gasta nada transmitindo, e os botões do próprio console continuam funcionando junto. Deixe a janela do ScreenBridge aberta e sem minimizar: no app do PC ela pode ficar atrás de outras janelas. **Ver a imagem** volta ao normal.
+- Os cliques dos analógicos (L3/R3) do controle também vão para o console.
 - Para o console não aceitar botões de longe: ⚙ › Console › Configuração avançada, `buttons = false` na seção `[input]`.
 
 ### Passo 5b — Som do jogo (opcional)
@@ -229,6 +231,21 @@ Sem PIN, qualquer um na mesma rede Wi‑Fi que abrir o endereço do console vê 
 - Cada PC/iPad digita o PIN uma vez; depois entra direto.
 - **Trocar o PIN** faz todo mundo digitar de novo. Use se alguém que não devia descobriu o número.
 - Em **Aparelhos** você vê quem está conectado agora e desde quando, quem já entrou com o PIN e as tentativas com PIN errado (quando e de qual endereço). Quando alguém erra o PIN, o item fica vermelho no menu.
+
+### Passo 5d — Backup dos saves (opcional)
+
+Se o cartão do console estragar, você perde o progresso dos jogos. Pelo botão do **disquete** na barra de cima você guarda os saves fora do console e manda de volta quando precisar, por exemplo para um cartão novo com os mesmos jogos.
+
+- Só funciona com **nenhum jogo aberto** no console: feche o jogo antes (o aviso aparece na tela). A cópia roda separada e com prioridade mínima, sem atrapalhar a imagem.
+- Cada save aparece com o **nome do jogo**, o sistema, a figura do jogo (quando o console tem), em qual cartão está e quando foi salvo.
+- **No app do PC (Windows/macOS/Linux)**, os backups vão para uma pasta do PC. A padrão é *Documentos › ScreenBridge Saves*. **Trocar pasta…** abre as pastas do PC para escolher outra, inclusive uma que já tenha backups.
+  - Cada save mostra **Sem backup** (ainda não tem cópia no PC), **Versão nova no console** (você jogou depois do último backup) ou **Em dia**.
+  - **Fazer backup do que falta** copia só o que é novo ou mudou. Também dá para marcar saves e usar **Fazer backup dos marcados**. Cada save tem a sua barra de progresso.
+  - Cada backup vira uma pasta com a data, dentro da pasta do jogo (`PlayStation/Spyro 2/2026-12-09 18h43`). Um backup novo **não apaga** os anteriores, então você guarda várias versões do mesmo jogo.
+  - Em **Mandar para o console**, cada versão guardada tem o botão *Mandar para o console*.
+- **No iPad ou num navegador comum**, **Baixar todos (.zip)** ou **Baixar os marcados** baixa um arquivo .zip. Guarde esse arquivo; para mandar de volta, use **Escolher arquivo…** com ele.
+- Antes de gravar no console, você vê o que vai para onde: *Novo no console*, *Substitui um mais antigo*, *O do console é mais novo* (vem desmarcado), *Igual*. O save que estava no console é guardado numa cópia antes (pasta `save-backups` do ScreenBridge no console).
+- Também dá para mandar um save solto (`.srm`, `.sav`, `.dsv`…): ele vai para a pasta do jogo com o mesmo nome.
 
 ### Passo 6 — Deixar sempre ligado (opcional)
 
