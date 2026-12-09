@@ -290,6 +290,7 @@
     sock.onopen = () => {
       backoff = 500;
       lastDrawn = -1; lastQueued = -1; compSeq = -1; flushQueue(); // a restarted server numbers frames from 0 again
+      audioSent = null;  // a new connection knows nothing of what we asked before
       send({ t: "hello", client: launcher ? "desktop" : "web" });
       setStatus("ok", "Conectado");
       if (launcher) store.set("lastHost", host);
@@ -316,8 +317,8 @@
   }
   function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
 
-  function start() { wantPlay = true; send({ t: "start" }); setPlaying(true); overlay(hasFrame ? null : "Aguardando imagem…", hasFrame ? "" : "O console está preparando a captura."); }
-  function stop() { wantPlay = false; send({ t: "stop" }); setPlaying(false); flushQueue(); overlay("Transmissão pausada", "Toque em Iniciar para continuar."); }
+  function start() { wantPlay = true; audioUnlock(); send({ t: "start" }); updateAudio(); setPlaying(true); overlay(hasFrame ? null : "Aguardando imagem…", hasFrame ? "" : "O console está preparando a captura."); }
+  function stop() { wantPlay = false; updateAudio(); send({ t: "stop" }); setPlaying(false); flushQueue(); overlay("Transmissão pausada", "Toque em Iniciar para continuar."); }
 
   function onJson(m) {
     if (m.t === "hello") {
@@ -328,6 +329,7 @@
       showTouch(m.input && m.input.modes);
       if (pad) { pad.setSupported(!!(m.input && m.input.modes && m.input.modes.includes("pad"))); syncPad(); }
       rtcAvailable = !!m.webrtc; rtcMaybeStart(); renderRtc();
+      $("row-audio").classList.toggle("hidden", !m.audio);
       applySettingsToUI(m.settings);
       if (m.capture_error) overlay("Erro de captura", m.capture_error);
       applyRotation();
@@ -430,6 +432,7 @@
     const dv = new DataView(buf);
     if (dv.getUint8(0) !== 0x53) return;
     const kind = dv.getUint8(1);
+    if (kind === 3) { onAudio(dv, buf); return; }
     const seq = dv.getUint32(4, true), tc = dv.getFloat64(8, true);
     const w = dv.getUint16(24, true), h = dv.getUint16(26, true);
     const t0 = performance.now();
@@ -653,14 +656,72 @@
     $("in-fps").value = String(s.fps);
     $("in-scale").value = String(s.scale);
     $("in-inflight").value = String(Math.min(3, s.max_inflight));
+    if (s.audio) { $("in-audio").value = s.audio; audioMode = s.audio; updateAudio(); }
   }
   function pushSettings() {
     send({ t: "settings", quality: +$("in-quality").value, fps: +$("in-fps").value,
       scale: +$("in-scale").value, max_inflight: +$("in-inflight").value, subsampling: $("in-subsampling").value,
-      delta: $("in-delta").checked });
+      delta: $("in-delta").checked, audio: $("in-audio").value });
   }
+  // ---- console sound (server audio.py): Opus via WebCodecs, else raw PCM ----
+  let actx = null, playhead = 0, adec = null, audioMode = "console", audioCodec = null, audioSent = null;
+  function audioUnlock() {  // browsers start sound only from a tap or click
+    const C = window.AudioContext || window.webkitAudioContext;
+    if (!C) return;
+    if (!actx) { try { actx = new C({ sampleRate: 48000, latencyHint: "interactive" }); } catch { actx = new C(); } }
+    if (actx.state === "suspended") actx.resume().catch(() => { });
+  }
+  async function pickCodec() {
+    if (audioCodec) return audioCodec;
+    audioCodec = "pcm";
+    try {
+      if (typeof AudioDecoder === "function" &&
+          (await AudioDecoder.isConfigSupported({ codec: "opus", sampleRate: 48000, numberOfChannels: 2 })).supported) audioCodec = "opus";
+    } catch { }
+    return audioCodec;
+  }
+  async function updateAudio() {
+    const want = !!(info && info.audio) && audioMode !== "console" && wantPlay;
+    const codec = want ? await pickCodec() : null;
+    if (codec === audioSent) return;
+    audioSent = codec;
+    send({ t: "audio", codec });
+    if (!codec && adec) { try { adec.close(); } catch { } adec = null; }
+  }
+  function playBuffer(ab) {
+    const now = actx.currentTime;
+    if (playhead < now + 0.02 || playhead > now + 0.25) playhead = now + 0.06;  // keep ~60 ms queued
+    const src = actx.createBufferSource(); src.buffer = ab; src.connect(actx.destination);
+    src.start(playhead); playhead += ab.duration;
+  }
+  function onAudio(dv, buf) {
+    if (!actx || actx.state !== "running") return;
+    const codec = dv.getUint16(2, true), ch = dv.getUint16(24, true), n = dv.getUint16(26, true);
+    const data = new Uint8Array(buf, 28);
+    if (codec === 2) {
+      const pcm = new Int16Array(buf.slice(28)), ab = actx.createBuffer(ch, n, 48000);
+      for (let c = 0; c < ch; c++) { const out = ab.getChannelData(c); for (let i = 0; i < n; i++) out[i] = pcm[i * ch + c] / 32768; }
+      playBuffer(ab);
+    } else if (codec === 1) {
+      if (!adec) {
+        adec = new AudioDecoder({
+          output: (d) => {
+            const ab = actx.createBuffer(d.numberOfChannels, d.numberOfFrames, d.sampleRate);
+            for (let c = 0; c < d.numberOfChannels; c++) d.copyTo(ab.getChannelData(c), { planeIndex: c, format: "f32-planar" });
+            d.close(); playBuffer(ab);
+          },
+          error: () => { adec = null; audioCodec = "pcm"; audioSent = null; updateAudio(); },
+        });
+        adec.configure({ codec: "opus", sampleRate: 48000, numberOfChannels: 2 });
+      }
+      adec.decode(new EncodedAudioChunk({ type: "key", timestamp: dv.getUint32(4, true) * 20000, data }));
+    }
+  }
+  $("in-audio").addEventListener("change", () => { audioUnlock(); audioMode = $("in-audio").value; updateAudio(); });
+  document.addEventListener("pointerdown", audioUnlock, { passive: true });
+  document.addEventListener("keydown", audioUnlock);
   $("in-quality").addEventListener("input", () => { $("out-quality").textContent = $("in-quality").value; });
-  for (const id of ["in-quality", "in-fps", "in-scale", "in-inflight", "in-subsampling", "in-delta"]) $(id).addEventListener("change", pushSettings);
+  for (const id of ["in-quality", "in-fps", "in-scale", "in-inflight", "in-subsampling", "in-delta", "in-audio"]) $(id).addEventListener("change", pushSettings);
   const LOOK_HINTS = {
     sharp: "Nítida amplia a imagem do console sem borrar e realça um pouco as cores.",
     smooth: "Suave amplia com borda macia (pode borrar um pouco).",

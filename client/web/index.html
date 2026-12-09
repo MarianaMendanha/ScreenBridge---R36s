@@ -179,6 +179,11 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
         <select id="in-scale"><option value="1">Nativa (640×480)</option><option value="0.75">75%</option><option value="0.5">50% (mais leve)</option></select></label>
       <label class="check"><span>Enviar só o que mudou na tela</span><input id="in-delta" type="checkbox" class="switch"></label>
       <p class="hint">O console compara cada quadro com o anterior e envia só as faixas da tela que mudaram: menos trabalho para o console e menos dados no Wi‑Fi. Desligado: sempre a tela inteira.</p>
+      <div id="row-audio" class="hidden">
+        <label class="field"><span>Som do jogo</span>
+          <select id="in-audio"><option value="console">No console</option><option value="device">Neste aparelho</option><option value="both">Nos dois</option></select></label>
+        <p class="hint">“Neste aparelho” toca o som aqui e silencia o alto-falante do console enquanto alguém ouve (ele volta sozinho ao parar). O som chega uns 60–100 ms depois da imagem; a imagem não espera por ele.</p>
+      </div>
       <div id="row-rtc" class="hidden">
         <label class="check"><span>Imagens por WebRTC</span><input id="in-rtc" type="checkbox" class="switch"></label>
         <p class="hint">Quando o Wi‑Fi perde um pedaço, o quadro perdido é pulado em vez de segurar os seguintes (menos trancos). <span id="rtc-status"></span></p>

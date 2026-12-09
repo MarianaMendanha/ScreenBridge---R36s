@@ -421,3 +421,46 @@ class HardwareJpegTest(unittest.TestCase):
         self.assertFalse(e.wants(f(640, 480, "RGB565"), "420"))
         e.disabled = "driver error"
         self.assertFalse(e.wants(f(640, 480), "420"))
+
+
+class AudioTest(unittest.TestCase):
+    def speaker(self, muted_now="no"):
+        import tempfile
+        from screenbridge.audio import Speaker
+        d = tempfile.mkdtemp()
+        sp = Speaker(os.path.join(d, ".audio-muted"))
+        sp.calls = []
+        sp._pactl = lambda *a: (sp.calls.append(a), f"Mute: {muted_now}")[1] if a[0] == "get-sink-mute" else sp.calls.append(a) or ""
+        return sp
+
+    def test_mute_and_restore(self):
+        sp = self.speaker()
+        sp.mute()
+        self.assertTrue(os.path.exists(sp.marker))
+        self.assertIn(("set-sink-mute", "@DEFAULT_SINK@", "1"), sp.calls)
+        sp.restore()
+        self.assertFalse(os.path.exists(sp.marker))
+        self.assertIn(("set-sink-mute", "@DEFAULT_SINK@", "0"), sp.calls)
+
+    def test_user_mute_is_left_alone(self):
+        sp = self.speaker(muted_now="yes")
+        sp.mute()
+        sp.restore()
+        self.assertNotIn(("set-sink-mute", "@DEFAULT_SINK@", "0"), sp.calls)
+
+    def test_repair_after_crash(self):
+        sp = self.speaker()
+        open(sp.marker, "w").close()
+        sp.repair()
+        self.assertFalse(os.path.exists(sp.marker))
+        self.assertIn(("set-sink-mute", "@DEFAULT_SINK@", "0"), sp.calls)
+
+    def test_settings_audio_mode(self):
+        from screenbridge.app import Settings
+        from screenbridge import config as config_mod
+        s = Settings(config_mod.load())
+        self.assertEqual(s.audio, "console")
+        s.update({"audio": "device"})
+        self.assertEqual(s.as_dict()["audio"], "device")
+        s.update({"audio": "loud"})
+        self.assertEqual(s.audio, "console")

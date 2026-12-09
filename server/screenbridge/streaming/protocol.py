@@ -30,6 +30,7 @@ import struct
 MAGIC = 0x53
 KIND_JPEG = 1
 KIND_PATCHES = 2
+KIND_AUDIO = 3      # console sound: flags = codec (1 Opus, 2 PCM s16le), width = channels, height = samples
 BASE_ALL = 0xFFFFFFFF
 HEADER = struct.Struct("<BBHIdffHH")
 assert HEADER.size == 28

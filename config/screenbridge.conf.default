@@ -35,6 +35,12 @@ max_inflight = 3
 idle_release_s = 10
 encoder = auto
 
+
+[audio]
+# Where the console sound plays: console | device (the viewer only; the console
+# speaker is muted while someone listens) | both. Also in the viewer's settings.
+mode = console
+
 [input]
 enabled = true
 backend = auto

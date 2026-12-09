@@ -38,6 +38,7 @@ from . import settings_store
 from .capture import create_source
 from .input.manager import InputManager
 from .input.simulated import PointerState
+from .audio import CODEC_OPUS, CODEC_PCM, MODES as AUDIO_MODES, AudioPump
 from .streaming.encoder import create_encoder, scale_frame
 from .streaming.delta import DeltaEncoder, build_message
 from .streaming.rtc import RtcLib, RtcPeer
@@ -94,6 +95,7 @@ class Settings:
         self.subsampling = cfg.get("stream", "subsampling")
         self.max_inflight = cfg.getint("stream", "max_inflight")
         self.delta = cfg.getbool("stream", "delta")
+        self.audio = cfg.get("audio", "mode")
         self.sanitize()
 
     def sanitize(self):
@@ -103,6 +105,8 @@ class Settings:
         if self.subsampling not in ("420", "422", "444"):
             self.subsampling = "420"
         self.max_inflight = int(min(4, max(1, self.max_inflight)))
+        if self.audio not in AUDIO_MODES:
+            self.audio = "console"
 
     def update(self, d: dict):
         for k in ("fps", "quality", "scale", "subsampling", "max_inflight"):
@@ -113,11 +117,14 @@ class Settings:
                     pass
         if "delta" in d:
             self.delta = d["delta"] in (True, 1, "1", "true", "on")
+        if "audio" in d:
+            self.audio = str(d["audio"])
         self.sanitize()
 
     def as_dict(self):
         return {"fps": self.fps, "quality": self.quality, "scale": self.scale,
-                "subsampling": self.subsampling, "max_inflight": self.max_inflight, "delta": self.delta}
+                "subsampling": self.subsampling, "max_inflight": self.max_inflight, "delta": self.delta,
+                "audio": self.audio}
 
 
 class Client:
@@ -142,6 +149,7 @@ class Client:
         self.e2e = Ewma(0.15)
         self.decode = Ewma(0.15)
         self.kind = "web"
+        self.audio = 0          # codec this viewer plays the console sound in (0 = none)
 
 
 class FramePump(threading.Thread):
@@ -351,6 +359,7 @@ class App:
         self.port = cfg.getint("server", "port")
         self.loop: asyncio.AbstractEventLoop | None = None
         self.pump = FramePump(self)
+        self.audio = AudioPump(self._audio_packet, str(config_mod.PROJECT_ROOT / "config" / ".audio-muted"))
         self.priority = {}
         self.stop_event: asyncio.Event | None = None
         self.restart_requested = False
@@ -412,6 +421,22 @@ class App:
         c.unacked.append((ef.seq, c.last_send))
         c.sent.add(len(data))
 
+    def update_audio(self):
+        codecs = {c.audio for c in self.clients.values() if c.streaming and c.audio}
+        self.audio.configure(self.settings.audio, codecs)
+
+    def _audio_packet(self, codec: int, data: bytes):  # audio thread -> loop
+        if self.loop is not None:
+            self.loop.call_soon_threadsafe(self._send_audio, codec, data)
+
+    def _send_audio(self, codec: int, data: bytes):
+        for c in list(self.clients.values()):
+            if c.streaming and (c.audio == codec or (codec == CODEC_PCM and self.audio.opus_failed)):
+                try:
+                    c.ws.send_binary(data)
+                except Exception:  # noqa: BLE001 - viewer gone
+                    pass
+
     def update_demand(self):
         mx = self.settings.max_inflight
         streaming = [c for c in self.clients.values() if c.streaming]
@@ -470,6 +495,7 @@ class App:
             "ui": settings_store.current_ui(config_mod.load()),
             "visitors": self.visitors_list(), "alt_port": self.alt_port,
             "webrtc": self.rtc_lib is not None,
+            "audio": self.audio.available,
         }
 
     def handle_message(self, c: Client, msg: dict):
@@ -507,12 +533,17 @@ class App:
             if self.last_frame is not None and c.inflight < self.settings.max_inflight:
                 self._send_frame(c, self.last_frame)
             self.update_demand()
+            self.update_audio()
+        elif t == "audio":  # this viewer plays the sound ("opus" / "pcm") or not
+            c.audio = {"opus": CODEC_OPUS, "pcm": CODEC_PCM}.get(msg.get("codec"), 0)
+            self.update_audio()
         elif t == "stop":
             c.streaming = False
             c.pending = None
             c.inflight = 0
             c.unacked.clear()
             self.update_demand()
+            self.update_audio()
         elif t == "rtc_start":
             self.rtc_start(c)
         elif t == "rtc_answer" and c.rtc is not None:
@@ -528,6 +559,7 @@ class App:
             self.settings.update(msg)
             self.force_frame = True
             self.update_demand()
+            self.update_audio()
             self.broadcast_json({"t": "settings", **self.settings.as_dict()})
         elif t == "hello":
             c.kind = str(msg.get("client", "web"))[:16]
@@ -862,6 +894,7 @@ class App:
             self.clients.pop(c.id, None)
             self.input.release_client(c.id)
             self.update_demand()
+            self.update_audio()
             await ws.close()
             log.info("client %s disconnected", c.id)
 
@@ -902,6 +935,7 @@ class App:
             except OSError as e:
                 log.warning("discovery disabled: %s", e)
         self.pump.start()
+        self.audio.start()
         self.conn.start()
         asyncio.create_task(self.stats_loop())
         if alt and extra == 80:
@@ -926,6 +960,7 @@ class App:
         self.pump.stop_flag = True
         self.demand.set()
         self.pump.join(timeout=2)
+        self.audio.stop()
         self.input.close()
         self.conn.close()  # undo cable addresses / USB mode
         self.wifi_ps.idle()

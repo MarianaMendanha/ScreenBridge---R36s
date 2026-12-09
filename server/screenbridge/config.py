@@ -52,8 +52,13 @@ DEFAULTS: dict[str, dict[str, str]] = {
         "max_inflight": "3",
         # Release capture resources after N seconds without viewers.
         "idle_release_s": "10",
-        # auto | turbojpeg | pillow
+        # auto (console hardware JPEG when there is one) | hantro | turbojpeg | pillow
         "encoder": "auto",
+    },
+    "audio": {
+        # Where the console sound plays: console | device (viewer only; the
+        # console speaker is muted while someone listens) | both
+        "mode": "console",
     },
     "input": {
         "enabled": "true",
