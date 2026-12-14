@@ -1260,6 +1260,34 @@
     host = h; connect();
   });
 
+  // ---- new version of the PC app (desktop launcher only) ----------------------------------------
+  // The launcher checks GitHub's latest.json; the Windows app replaces itself in its own folder
+  // and opens again, so the PC never ends up with several versions side by side.
+  async function checkPcUpdate() {
+    let u;
+    try { u = await (await fetch("/api/update", { cache: "no-store" })).json(); } catch { return; /* old launcher */ }
+    if (!u || !u.newer) return;
+    $("pc-update").classList.remove("hidden");
+    $("pc-update-text").textContent = `Nova versão do app do PC: ${u.latest} (esta é a ${u.current}).` +
+      (u.can_install ? "" : " Baixe o novo pacote na página da versão.");
+    $("pc-update-page").href = u.page;
+    $("btn-pc-update").classList.toggle("hidden", !u.can_install);
+    toast(`Nova versão do app do PC: ${u.latest}. Atualize em ⚙ › Console.`);
+  }
+  $("btn-pc-update").addEventListener("click", async () => {
+    const b = $("btn-pc-update");
+    b.disabled = true;
+    $("pc-update-text").textContent = "Baixando e conferindo a nova versão…";
+    try {
+      const r = await (await fetch("/api/update", { method: "POST" })).json();
+      if (!r.ok) throw new Error(r.error || "falhou");
+      $("pc-update-text").textContent = "Pronto. O app vai fechar e abrir de novo já atualizado.";
+    } catch (e) {
+      b.disabled = false;
+      $("pc-update-text").textContent = "Não deu para atualizar: " + e.message + ". O app continua na versão atual.";
+    }
+  });
+
   // ---- boot ------------------------------------------------------------------------------------
   async function boot() {
     buildThemePickers();
@@ -1272,6 +1300,8 @@
     if (!launcher && !host) host = location.host;
     if (launcher) {
       loadShare();
+      checkPcUpdate();
+      setInterval(() => fetch("/api/launcher", { cache: "no-store" }).catch(() => {}), 15000); // "still open" for the launcher
       $("sec-devices").classList.remove("hidden");
       host = host || store.get("lastHost", "");
       if (host) $("host-input").value = host;

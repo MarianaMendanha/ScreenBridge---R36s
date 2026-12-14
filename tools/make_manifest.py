@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Write latest.json next to the release files (used by the console's updater).
+"""Write latest.json next to the release files (used by the console's updater
+and by the Windows PC app, which updates itself).
 
     python tools/make_manifest.py out/     -> out/latest.json
 
@@ -37,6 +38,13 @@ def main(argv=None) -> int:
         dw = zw.read_bytes()
         manifest["console_webrtc"] = {"name": zw.name, "size": len(dw), "sha256": hashlib.sha256(dw).hexdigest(),
                                       "url": f"https://github.com/{REPO}/releases/download/v{version}/{zw.name}"}
+    # PC apps: the Windows app updates itself from this entry (client/desktop)
+    for key, suffix in (("windows", "windows"), ("pc", "pc")):
+        zp = out / f"ScreenBridge-{version}-{suffix}.zip"
+        if zp.is_file():
+            dp = zp.read_bytes()
+            manifest[key] = {"name": zp.name, "size": len(dp), "sha256": hashlib.sha256(dp).hexdigest(),
+                             "url": f"https://github.com/{REPO}/releases/download/v{version}/{zp.name}"}
     (out / "latest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(json.dumps(manifest, indent=2))
     return 0
