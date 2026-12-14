@@ -107,7 +107,9 @@ class GamepadMerge:
         self.hold_ok = True                    # EVIOCSABS works on this pad
 
     def _find(self) -> dict:
-        devs = [d for d in list_devices() if not d["name"].startswith("ScreenBridge")]
+        from .devices import is_virtual_xpad
+        # never our own devices: the touch/mouse ones and the extra players' pads
+        devs = [d for d in list_devices() if not d["name"].startswith("ScreenBridge") and not is_virtual_xpad(d)]
         if self.device_cfg != "auto":
             devs = [d for d in devs if d["path"] == self.device_cfg or d["name"] == self.device_cfg]
             if not devs:

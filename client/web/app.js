@@ -179,6 +179,8 @@
     stage: $("stage"), store, adjusting,
     allowed: () => !!((playing || ctlOnly) && ws && ws.readyState === 1),
     send: (m) => send({ t: "input", ...m }),
+    control: (m) => send(m),
+    latencyTest,
   }) : null;
   function syncPad() {
     const ok = !!(pad && pad.supported);
@@ -391,7 +393,11 @@
       $("conn-link").textContent = m.link ? `Esta tela está ligada por: ${m.link.label}` : "";
       $("version").textContent = `Servidor ScreenBridge ${m.version} em ${m.hostname}`;
       showTouch(m.input && m.input.modes);
-      if (pad) { pad.setSupported(!!(m.input && m.input.modes && m.input.modes.includes("pad"))); syncPad(); }
+      if (pad) {
+        pad.setSupported(!!(m.input && m.input.modes && m.input.modes.includes("pad")));
+        pad.setPlayers(m.input && m.input.modes && m.input.modes.includes("players") ? m.input.max_players : 1);
+        syncPad();
+      }
       onCable = !!(m.link && CABLE_LINKS.includes(m.link.kind));
       rtcAvailable = !!m.webrtc; rtcMaybeStart(); renderRtc();
       $("row-audio").classList.toggle("hidden", !m.audio);
@@ -409,7 +415,10 @@
     } else if (m.t === "stats") {
       stats = m; renderStats(); renderRtc();
       if (m.error && lastDrawn < 0) overlay("Erro de captura", m.error);
+    } else if (m.t === "players") {
+      if (pad) pad.onPlayers(m);
     } else if (m.t === "pong") {
+      if (typeof m.id === "string" && m.id[0] === "L") { latPong(m.id); return; }
       const t0 = pings[m.id]; delete pings[m.id];
       if (t0 !== undefined) { const r = performance.now() - t0; rtt = rtt === null ? r : rtt * 0.7 + r * 0.3; }
     } else if (m.t === "rtc_offer") {
@@ -680,6 +689,29 @@
     renderStats();
   }, 1000);
 
+  // Controls latency test (pad.js): echo messages ~60 times a second over the same
+  // connection the buttons use; the console answers each at once ("pong").
+  let latRun = null;
+  function latencyTest(ms, done) {
+    if (latRun || !ws || ws.readyState !== 1) { done(null); return; }
+    const run = latRun = { sent: 0, t0: {}, rtt: [] };
+    const timer = setInterval(() => {
+      if (!ws || ws.readyState !== 1) return;
+      const id = "L" + (++run.sent);
+      run.t0[id] = performance.now();
+      send({ t: "ping", id });
+    }, 16);
+    setTimeout(() => {
+      clearInterval(timer);
+      setTimeout(() => { latRun = null; done({ sent: run.sent, rtt: run.rtt }); }, 1000);  // late answers count
+    }, ms);
+  }
+  function latPong(id) {
+    if (!latRun || latRun.t0[id] === undefined) return;
+    latRun.rtt.push(performance.now() - latRun.t0[id]);
+    delete latRun.t0[id];
+  }
+
   function latency() {
     // e2e = server capture -> our ack arriving back at the server.
     // Subtract half the round-trip to estimate capture -> on our screen.
@@ -850,11 +882,36 @@
   $("btn-settings").addEventListener("click", () => { $("panel").classList.toggle("hidden"); $("saves-panel").classList.add("hidden"); });
   $("idle-settings").addEventListener("click", () => $("panel").classList.toggle("hidden"));
   $("idle-main").addEventListener("click", () => {
-    if (!(ws && ws.readyState === 1)) { if (launcher) { $("panel").classList.remove("hidden"); scan(); } else connect(); }
+    if (!(ws && ws.readyState === 1)) { if (launcher) { setTab("console"); $("panel").classList.remove("hidden"); scan(); } else connect(); }
     else if (playing) stop();
     else { start(); if (prefs.autofs && !isFullscreen()) toggleFullscreen(); }
   });
   $("btn-close").addEventListener("click", () => $("panel").classList.add("hidden"));
+
+  // ---- settings tabs: one block at a time ----------------------------------------------
+  // A section belongs to a tab by data-tab; sections hidden for other reasons (no console
+  // menu, no pad…) stay hidden, and a tab with nothing to show hides itself.
+  let tab = store.get("tab", "tela");
+  const tabBtns = [...document.querySelectorAll("#panel-tabs .tab")];
+  const tabSecs = [...document.querySelectorAll("#panel-body > section[data-tab]")];
+  function tabHas(name) { return tabSecs.some((s) => s.dataset.tab === name && !s.classList.contains("hidden")); }
+  function setTab(name, remember = true) {
+    if (!tabHas(name)) name = (tabBtns.find((b) => tabHas(b.dataset.tab)) || tabBtns[0]).dataset.tab;
+    if (remember) { tab = name; store.set("tab", name); }
+    for (const b of tabBtns) {
+      b.classList.toggle("hidden", !tabHas(b.dataset.tab));
+      b.classList.toggle("on", b.dataset.tab === name);
+      b.setAttribute("aria-selected", b.dataset.tab === name ? "true" : "false");
+    }
+    for (const s of tabSecs) s.classList.toggle("off-tab", s.dataset.tab !== name);
+    if (remember) $("panel-body").scrollTop = 0;
+  }
+  for (const b of tabBtns) b.addEventListener("click", () => setTab(b.dataset.tab));
+  // sections appear/disappear as the console answers: keep the tab bar in step
+  let tabSync = 0;
+  function syncTabs() { if (!tabSync) tabSync = requestAnimationFrame(() => { tabSync = 0; setTab(tab, false); }); }
+  for (const s of tabSecs) new MutationObserver(syncTabs).observe(s, { attributes: true, attributeFilter: ["class"] });
+  setTab(tab, false);
   $("btn-full").addEventListener("click", toggleFullscreen);
   // Immersive = only the game on screen (+ a control strip that fades in on
   // activity). Used in real fullscreen, in the installed app and as a fallback
@@ -1311,7 +1368,7 @@
       $("sec-devices").classList.remove("hidden");
       host = host || store.get("lastHost", "");
       if (host) $("host-input").value = host;
-      if (!host) $("panel").classList.remove("hidden");
+      if (!host) { setTab("console"); $("panel").classList.remove("hidden"); }
       scan();
     } else renderDevices();
     if (qs.get("token")) store.set("token", token);
