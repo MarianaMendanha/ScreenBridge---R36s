@@ -1287,7 +1287,20 @@
     try {
       const r = await (await fetch("/api/update", { method: "POST" })).json();
       if (!r.ok) throw new Error(r.error || "falhou");
-      $("pc-update-text").textContent = "Pronto. O app vai fechar e abrir de novo já atualizado.";
+      // the download runs in the app's background; follow it until the app closes to swap
+      for (;;) {
+        await new Promise((ok) => setTimeout(ok, 1000));
+        let u;
+        try { u = await (await fetch("/api/update", { cache: "no-store" })).json(); } catch {
+          $("pc-update-text").textContent = "Pronto. O app fechou para trocar os arquivos e abre de novo já atualizado.";
+          return;
+        }
+        if (u.error) throw new Error(u.error);
+        if (!u.busy) throw new Error("parou sem terminar");
+        const pct = u.total ? ` ${Math.floor((u.done / u.total) * 100)}%` : "";
+        $("pc-update-text").textContent = u.stage === "baixando"
+          ? `Baixando e conferindo a nova versão…${pct}` : "Pronto. O app vai fechar e abrir de novo já atualizado.";
+      }
     } catch (e) {
       b.disabled = false;
       $("pc-update-text").textContent = "Não deu para atualizar: " + e.message + ". O app continua na versão atual.";

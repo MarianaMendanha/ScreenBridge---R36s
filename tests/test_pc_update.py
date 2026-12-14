@@ -7,6 +7,8 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -84,12 +86,25 @@ class TestPackage(unittest.TestCase):
     def test_download_is_checked(self):
         data = b"package"
         good = {"url": "u", "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
-        out = desk.download_checked(good, self.tmp / "a.zip", get=lambda u, timeout=0: data)
+        opener = lambda u: io.BytesIO(data)  # noqa: E731
+        seen = []
+        out = desk.download_checked(good, self.tmp / "a.zip", opener=opener, progress=lambda d, t: seen.append((d, t)))
         self.assertEqual(out.read_bytes(), data)
+        self.assertEqual(seen[-1], (len(data), len(data)))
         with self.assertRaises(ValueError):
-            desk.download_checked({**good, "sha256": "00" * 32}, self.tmp / "b.zip", get=lambda u, timeout=0: data)
+            desk.download_checked({**good, "sha256": "00" * 32}, self.tmp / "b.zip", opener=opener)
+        self.assertFalse((self.tmp / "b.zip").exists())  # a bad download never looks like a package
         with self.assertRaises(ValueError):
-            desk.download_checked({**good, "size": 3}, self.tmp / "c.zip", get=lambda u, timeout=0: data)
+            desk.download_checked({**good, "size": 3}, self.tmp / "c.zip", opener=opener)
+
+    def test_download_streams_in_pieces(self):
+        data = bytes(range(256)) * 5000  # 1.28 MB: several reads
+        good = {"url": "u", "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        seen = []
+        desk.download_checked(good, self.tmp / "big.zip", opener=lambda u: io.BytesIO(data),
+                              progress=lambda d, t: seen.append(d))
+        self.assertGreater(len(seen), 3)
+        self.assertEqual((self.tmp / "big.zip").read_bytes(), data)
 
     def test_unpack_finds_the_app(self):
         z = self.zip_with(["ScreenBridge-Windows/ScreenBridge.exe", "ScreenBridge-Windows/_internal/a.dll"])
@@ -136,6 +151,45 @@ class TestPackage(unittest.TestCase):
     def test_not_the_windows_app_installs_nothing(self):
         with self.assertRaises(ValueError):
             desk.install_update({"can_install": True})
+
+
+class TestBackgroundUpdate(unittest.TestCase):
+    def setUp(self):
+        desk._update_state.update(busy=False, error="", stage="", done=0, total=0, _token=None)
+
+    def wait(self, cond, t=3.0):
+        end = time.monotonic() + t
+        while time.monotonic() < end and not cond():
+            time.sleep(0.02)
+
+    def test_post_returns_at_once_and_reports_progress(self):
+        gate = threading.Event()
+
+        def install(info, progress):
+            progress(10, 100)
+            gate.wait(2)
+            raise ValueError("sem rede")
+        self.assertTrue(desk.start_update(install=install, check=lambda: {}))
+        self.assertFalse(desk.start_update(install=install, check=lambda: {}))  # one at a time
+        self.wait(lambda: desk._update_state["done"] == 10)
+        self.assertTrue(desk._update_state["busy"])
+        self.assertEqual(desk._update_state["total"], 100)
+        gate.set()
+        self.wait(lambda: not desk._update_state["busy"])
+        self.assertEqual(desk._update_state["error"], "sem rede")
+
+    def test_a_stuck_download_is_given_up(self):
+        stuck = threading.Event()
+
+        def install(info, progress):
+            progress(5, 100)
+            stuck.wait(5)  # like the write that never returned on the 0.2.17 -> 0.2.18 update
+        self.assertTrue(desk.start_update(install=install, check=lambda: {}, stall_s=0.3))
+        self.wait(lambda: not desk._update_state["busy"])
+        self.assertFalse(desk._update_state["busy"])
+        self.assertIn("parou", desk._update_state["error"])
+        stuck.set()
+        self.assertTrue(desk.start_update(install=lambda i, progress: None, check=lambda: {}))  # can try again
 
 
 class TestVersion(unittest.TestCase):

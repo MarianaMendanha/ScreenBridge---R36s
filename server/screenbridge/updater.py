@@ -219,9 +219,19 @@ def update(info: dict, progress=lambda stage, frac: None, prefix: Path | None = 
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def main(argv=None) -> int:  # `python3 -m screenbridge.updater [check]`
+USAGE = """uso: python3 -m screenbridge.updater [check | update]
+  check   só mostra a versão instalada e a mais nova
+  update  baixa, confere (SHA-256) e instala a mais nova (também sem argumento)"""
+
+
+def main(argv=None) -> int:  # `python3 -m screenbridge.updater [check | update]`
     import sys
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] in ([], ["update"], ["check"]) and len(argv) <= 1:
+        pass
+    else:  # --help, a typo, anything else: explain, change nothing
+        print(USAGE)
+        return 0 if argv[:1] in (["-h"], ["--help"], ["help"]) else 2
     try:
         info = check()
         print(f"Instalada: {info['current']}  ·  mais nova: {info['latest']}")
