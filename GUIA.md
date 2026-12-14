@@ -245,6 +245,8 @@ Se o cartão do console estragar, você perde o progresso dos jogos. Pelo botão
   - **Fazer backup do que falta** copia só o que é novo ou mudou. Também dá para marcar saves e usar **Fazer backup dos marcados**. Cada save tem a sua barra de progresso.
   - Cada backup vira uma pasta com a data, dentro da pasta do jogo (`PlayStation/Spyro 2/2026-12-09 18h43`). Um backup novo **não apaga** os anteriores, então você guarda várias versões do mesmo jogo.
   - Em **Mandar para o console**, cada versão guardada tem o botão *Mandar para o console*.
+  - Cada backup guarda **de qual console veio**. Se a pasta tem backups de mais de um console, aparece o filtro **Console** para ver só os de um deles (o conectado vem marcado). Backups feitos antes dessa versão aparecem em *Backups antigos (sem console)*.
+  - As duas listas mostram **os jogos jogados por último no topo**.
 - **No iPad ou num navegador comum**, **Baixar todos (.zip)** ou **Baixar os marcados** baixa um arquivo .zip. Guarde esse arquivo; para mandar de volta, use **Escolher arquivo…** com ele.
 - Antes de gravar no console, você vê o que vai para onde: *Novo no console*, *Substitui um mais antigo*, *O do console é mais novo* (vem desmarcado), *Igual*. O save que estava no console é guardado numa cópia antes (pasta `save-backups` do ScreenBridge no console).
 - Também dá para mandar um save solto (`.srm`, `.sav`, `.dsv`…): ele vai para a pasta do jogo com o mesmo nome.

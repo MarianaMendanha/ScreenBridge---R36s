@@ -164,7 +164,7 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
 
     <h3>Mandar para o console</h3>
     <div class="group">
-      <div class="row saves-fold-row"><button id="saves-fold-v" class="btn ghost small-btn" data-list="saves-versions">Expandir tudo</button></div>
+      <div class="row saves-fold-row"><label id="saves-console-box" class="saves-console hidden">Console <select id="saves-console"></select></label><button id="saves-fold-v" class="btn ghost small-btn" data-list="saves-versions">Expandir tudo</button></div>
       <div id="saves-versions" class="saves-list"></div>
       <p class="hint">Ou escolha um arquivo: o .zip de backup, um save (.srm, .sav, .dsv…) ou um .zip com pastas de save do PSP. Antes de gravar, você vê o que vai para onde.</p>
       <div class="row"><button id="saves-file-btn" class="btn">Escolher arquivo…</button></div>

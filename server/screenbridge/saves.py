@@ -671,9 +671,29 @@ def _item_files(item: dict) -> list:
     return [(item["path"], os.path.basename(item["path"]))]
 
 
-def pack(items: list, out, host: str = "") -> int:
+def console_id(path: str = "/etc/machine-id") -> dict:
+    """Which console the saves came from: {"id": short and stable, "name": shown to people}.
+    The PC app files every backup under it, so saves of two consoles stay apart."""
+    import hashlib
+    raw = ""
+    for p in (os.environ.get("SCREENBRIDGE_MACHINE_ID", ""), path, "/var/lib/dbus/machine-id"):
+        if p and os.path.isfile(p):
+            try:
+                with open(p) as f:
+                    raw = f.read().strip()
+            except OSError:
+                continue
+            if raw:
+                break
+    node = os.uname().nodename if hasattr(os, "uname") else ""
+    name = os.environ.get("SCREENBRIDGE_CONSOLE_NAME", "").strip() or node or "Console"
+    return {"id": hashlib.sha256((raw or node).encode()).hexdigest()[:12] if (raw or node) else "", "name": name[:60]}
+
+
+def pack(items: list, out, host: str = "", console: dict = None) -> int:
     """Write a zip of the items to the binary stream `out`; returns how many."""
-    manifest = {"screenbridge_saves": 1, "created": int(time.time()), "host": host, "items": []}
+    manifest = {"screenbridge_saves": 1, "created": int(time.time()), "host": host,
+                "console": console or {}, "items": []}
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
         for it in items:
             arc_dir = f"{it['card']}/{it['rel']}" if it["kind"] in ("psp", "port") else f"{it['card']}/{os.path.dirname(it['rel'])}"
@@ -1010,7 +1030,7 @@ def main(argv=None) -> int:
             json.dump(playing(), out)
         elif cmd == "list":
             p = playing()
-            json.dump({"playing": p["playing"], "game": p["game"],
+            json.dump({"playing": p["playing"], "game": p["game"], "console": console_id(),
                        "items": [public(i) for i in scan(ports="--ports" in args)] if not p["playing"] else []},
                       out, ensure_ascii=False)
         elif cmd == "pack":
@@ -1025,7 +1045,7 @@ def main(argv=None) -> int:
             if not items:
                 raise SavesError("Nenhum save escolhido.")
             buf = io.BytesIO()
-            pack(items, buf, host=os.uname().nodename if hasattr(os, "uname") else "")
+            pack(items, buf, host=os.uname().nodename if hasattr(os, "uname") else "", console=console_id())
             sys.stdout.buffer.write(buf.getvalue())
         elif cmd == "image":
             item = item_from((args or [""])[0])

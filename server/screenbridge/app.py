@@ -1069,7 +1069,8 @@ class App:
         # subprocess.run in a helper thread, not asyncio's subprocesses: on Python 3.7
         # those need the loop in the main thread to notice the child ending.
         import subprocess
-        env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parent.parent))
+        env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parent.parent),
+                   SCREENBRIDGE_CONSOLE_NAME=str(self.cfg.get("server", "name") or ""))  # backups say which console
 
         def run():
             return subprocess.run([sys.executable, "-m", "screenbridge.saves", *args], env=env,

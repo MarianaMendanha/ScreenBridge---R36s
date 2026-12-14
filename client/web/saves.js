@@ -12,6 +12,11 @@
   const SB = () => window.SBapi;
   let items = [], picked = new Set(), upload = null, busy = false, isPlaying = false;
   let pc = false, root = "", versions = [], onlyMissing = false;
+  // PC backups of more than one console: which one to show ("" = all, "-" = backups made before consoles had names)
+  let here = null;    // the console this page is connected to: {id, name}
+  let pickConsole = null;
+  try { pickConsole = localStorage.getItem("sb-saves-console"); } catch (e) { /* private mode */ }
+  const newest = (xs, f) => Math.max(0, ...xs.map(f));
   const rowEls = new Map();      // ref -> {bar, note}
   // which games are unfolded (kept between visits); a search unfolds what it finds
   const OPEN_KEY = "sb-saves-open";
@@ -98,6 +103,7 @@
       $("saves-pc").classList.toggle("hidden", !pc);
       if (pc) await loadPc();
       const j = await asJson(await consoleFetch("/api/saves?ports=1"));
+      here = j.console && j.console.id ? j.console : null;
       isPlaying = !!j.playing;
       $("saves-playing").classList.toggle("hidden", !isPlaying);
       $("saves-playing-game").textContent = j.game ? ` (${j.game})` : "";
@@ -134,7 +140,8 @@
       if (!map.has(k)) map.set(k, { game: it.game, system: it.system_name, items: [] });
       map.get(k).items.push(it);
     }
-    return [...map.values()];
+    // the most recently played first
+    return [...map.values()].sort((a, b) => newest(b.items, (i) => i.mtime || 0) - newest(a.items, (i) => i.mtime || 0));
   }
   function thumb(label, load) {
     const box = el("div", "save-thumb", (label || "?").replace(/[^A-Z0-9]/g, "").slice(0, 3) || "?");
@@ -180,7 +187,7 @@
   function syncFold() {
     for (const b of [$("saves-fold"), $("saves-fold-v")]) {
       const cards = [...$(b.dataset.list).querySelectorAll(".save-game")];
-      b.parentElement.classList.toggle("hidden", cards.length < 2);
+      b.classList.toggle("hidden", cards.length < 2);
       b.textContent = cards.length && cards.every((c) => c.classList.contains("open")) ? "Recolher tudo" : "Expandir tudo";
     }
   }
@@ -298,11 +305,43 @@
   }
 
   // ---- backups kept on the PC ---------------------------------------------------------------------
+  // the console picker: every console seen in the backup folder, this one marked
+  function syncConsoles() {
+    const seen = new Map();
+    let old = false;
+    for (const v of versions) {
+      if (!(v.consoles || []).length) old = true;
+      for (const c of v.consoles || []) if (!seen.has(c.id)) seen.set(c.id, c.name || "Console");
+    }
+    if (here) seen.set(here.id, here.name || seen.get(here.id) || "Console");  // its name now, if it was renamed
+    const sel = $("saves-console");
+    sel.textContent = "";
+    const names = [...seen.values()];
+    const add = (value, text) => { const o = el("option", null, text); o.value = value; sel.appendChild(o); };
+    add("", "Todos");
+    for (const [id, name] of seen) {
+      const twin = names.filter((n) => n === name).length > 1;  // two consoles with one name: tell them apart
+      add(id, name + (twin ? ` (${id.slice(0, 4)})` : "") + (here && here.id === id ? " · conectado" : ""));
+    }
+    if (old) add("-", "Backups antigos (sem console)");
+    $("saves-console-box").classList.toggle("hidden", seen.size + (old ? 1 : 0) < 2);
+    if (pickConsole === null) pickConsole = "";
+    if (![...sel.options].some((o) => o.value === pickConsole)) pickConsole = "";
+    sel.value = pickConsole;
+  }
+  function fromPicked(v) {
+    if (!pickConsole) return true;
+    const cs = v.consoles || [];
+    return pickConsole === "-" ? !cs.length : cs.some((c) => c.id === pickConsole);
+  }
+
   function renderVersions() {
     const box = $("saves-versions");
     box.textContent = "";
+    syncConsoles();
     const byGame = new Map();
-    for (const v of versions) {
+    for (const v of versions) {  // already newest first, so the games are too
+      if (!fromPicked(v)) continue;
       if (!matches(`${v.game} ${v.system_name} ${v.detail}`)) continue;
       const k = `${v.game}\u0000${v.system_name}`;
       if (!byGame.has(k)) byGame.set(k, { game: v.game, system: v.system_name, vs: [] });
@@ -320,7 +359,9 @@
         const t = el("div", "save-info");
         const onConsole = items.filter((i) => i.key === v.key);
         const cmp = !onConsole.length ? "não está no console" : onConsole.some((i) => i.hash === v.hash) ? "igual ao do console" : "diferente do console";
-        t.append(el("span", null, v.dir.split("/").pop()), el("span", "muted small", `${v.detail && v.kind !== "psp" ? v.detail + " · " : ""}${cmp}`));
+        const from = (v.consoles || []).map((c) => c.name).filter(Boolean);
+        const where = !pickConsole && from.length ? `${[...new Set(from)].join(", ")} · ` : "";
+        t.append(el("span", null, v.dir.split("/").pop()), el("span", "muted small", `${where}${v.detail && v.kind !== "psp" ? v.detail + " · " : ""}${cmp}`));
         const send = el("button", "btn save-send", "Mandar para o console");
         send.addEventListener("click", (e) => { e.preventDefault(); sendVersion(v); });
         row.append(el("span"), t, send);
@@ -453,6 +494,11 @@
   $("saves-apply").addEventListener("click", apply);
   $("saves-fold").addEventListener("click", () => foldAll("saves-list"));
   $("saves-fold-v").addEventListener("click", () => foldAll("saves-versions"));
+  $("saves-console").addEventListener("change", (e) => {
+    pickConsole = e.target.value;
+    try { localStorage.setItem("sb-saves-console", pickConsole); } catch (err) { /* private mode */ }
+    renderVersions();
+  });
   $("saves-cancel").addEventListener("click", () => { upload = null; $("saves-plan").classList.add("hidden"); $("saves-up-bar").classList.add("hidden"); status(""); syncButtons(); });
   $("saves-change-folder").addEventListener("click", openPicker);
   $("saves-open-folder").addEventListener("click", () => pcFetch("/api/backup/open", postJson({})));

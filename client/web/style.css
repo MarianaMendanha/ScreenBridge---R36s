@@ -421,6 +421,9 @@ body.adjusting .mini, body.adjusting .hud, body.adjusting .overlay { display: no
 .save-head:focus-visible { outline: 2px solid var(--accent, #8b5cf6); outline-offset: -2px; }
 .saves-fold-row { justify-content: flex-end; margin: 4px 0 -4px; }
 .small-btn { font-size: 12px; padding: 4px 10px; }
+.saves-console { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); margin-right: auto; }
+.saves-console select { font: inherit; font-size: 12px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--glass-border);
+  background: var(--field-2, transparent); color: var(--text, inherit); max-width: 200px; }
 .save-bar { height: 5px; border-radius: 3px; background: rgba(127, 127, 127, .22); overflow: hidden; margin-top: 5px; }
 .save-bar > i { display: block; height: 100%; width: 0; background: var(--accent, #8b5cf6); transition: width .15s; }
 .save-bar.done > i { background: var(--ok, #30a46c); }

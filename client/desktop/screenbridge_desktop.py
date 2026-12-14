@@ -304,12 +304,14 @@ def backup_index(root: Path) -> list:
         except (OSError, ValueError):
             continue
         d = meta.parent
+        cons = [c for c in m.get("consoles") or [] if isinstance(c, dict) and c.get("id")]
         out.append({"key": m.get("key", ""), "hash": m.get("hash", ""), "game": m.get("game", d.parent.name),
+                    "consoles": [{"id": str(c["id"])[:40], "name": str(c.get("name") or "Console")[:60]} for c in cons],
                     "system_name": m.get("system_name", d.parent.parent.name), "detail": m.get("detail", ""),
                     "kind": m.get("kind", "file"), "dir": d.relative_to(root).as_posix(),
                     "saved": m.get("saved", 0), "mtime": m.get("mtime", 0),
                     "icon": (d / "ICON0.PNG").is_file()})
-    out.sort(key=lambda v: (v["game"].lower(), -v["saved"]))
+    out.sort(key=lambda v: -max(v["saved"] or 0, v["mtime"] or 0))  # the newest first
     return out
 
 
@@ -335,8 +337,14 @@ def store_backup(root: Path, zip_bytes: bytes) -> dict:
     if not files:
         raise ValueError("empty save")
     h = content_hash([(n, b) for n, b, _ in files])
+    cons = man.get("console") if isinstance(man.get("console"), dict) and man["console"].get("id") else None
     for v in backup_index(root):
         if v["key"] == it.get("key") and v["hash"] == h:
+            if cons and cons["id"] not in {c["id"] for c in v["consoles"]}:  # same save, from one more console
+                mp = root / v["dir"] / SAVE_META
+                m = json.loads(mp.read_text(encoding="utf-8"))
+                m["consoles"] = (m.get("consoles") or []) + [{"id": cons["id"], "name": cons.get("name", "")}]
+                mp.write_text(json.dumps(m, indent=1, ensure_ascii=False), encoding="utf-8")
             return {"ok": True, "same": True, "dir": v["dir"]}
     stamp = time.strftime("%Y-%m-%d %Hh%M", time.localtime(it.get("mtime") or time.time()))
     what = it.get("detail", "") if it.get("kind") == "psp" else ""
@@ -354,7 +362,8 @@ def store_backup(root: Path, zip_bytes: bytes) -> dict:
             os.utime(f, (mt, mt))
     meta = {k: it.get(k) for k in ("key", "kind", "system", "system_name", "game", "detail", "card", "card_label",
                                     "rel", "code", "rom", "mtime")}
-    meta.update(hash=h, saved=int(time.time()), files=[{"name": n, "mtime": mt} for n, _, mt in files])
+    meta.update(hash=h, saved=int(time.time()), files=[{"name": n, "mtime": mt} for n, _, mt in files],
+                consoles=[{"id": cons["id"], "name": cons.get("name", "")}] if cons else [])
     (d / SAVE_META).write_text(json.dumps(meta, indent=1, ensure_ascii=False), encoding="utf-8")
     return {"ok": True, "same": False, "dir": d.relative_to(root).as_posix()}
 

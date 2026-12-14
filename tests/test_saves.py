@@ -229,6 +229,35 @@ class PcFolderTest(Base):
         with self.assertRaises(ValueError):
             desk.backup_zip(root, "../../etc")
 
+    def test_backups_say_which_console_newest_first(self):
+        root = desk.Path(self.base) / "Backups"
+        spyro = next(i for i in self.scan() if i["game"].startswith("Spyro"))
+        gow = next(i for i in self.scan() if i["kind"] == "psp")
+
+        def one(it, cid, name):
+            buf = io.BytesIO()
+            saves.pack([it], buf, console={"id": cid, "name": name})
+            return buf.getvalue()
+        desk.store_backup(root, one(spyro, "aaa111", "R36S sala"))
+        time.sleep(1.1)
+        desk.store_backup(root, one(gow, "aaa111", "R36S sala"))
+        self.assertTrue(desk.store_backup(root, one(spyro, "bbb222", "R36S quarto"))["same"])
+        idx = desk.backup_index(root)
+        self.assertEqual([v["game"] for v in idx][0], gow["game"])          # the newest first
+        sp = next(v for v in idx if v["key"] == saves.key_of(spyro))
+        self.assertEqual([c["id"] for c in sp["consoles"]], ["aaa111", "bbb222"])  # same save, both consoles
+        self.assertTrue(desk.store_backup(root, one(spyro, "bbb222", "R36S quarto"))["same"])
+        sp = next(v for v in desk.backup_index(root) if v["key"] == saves.key_of(spyro))
+        self.assertEqual(len(sp["consoles"]), 2)                            # not twice
+
+    def test_console_id_is_stable(self):
+        mid = os.path.join(self.base, "machine-id")
+        write(mid, b"0123456789abcdef\n")
+        with mock.patch.dict(os.environ, {"SCREENBRIDGE_CONSOLE_NAME": "Meu R36S", "SCREENBRIDGE_MACHINE_ID": ""}):
+            a, b = saves.console_id(mid), saves.console_id(mid)
+        self.assertEqual(a, b)
+        self.assertEqual((a["name"], len(a["id"])), ("Meu R36S", 12))
+
     def test_folder_names_work_on_windows(self):
         self.assertEqual(desk.safe_part('Pokémon: "Black"?'), "Pokémon_ _Black__")
         self.assertEqual(desk.safe_part("..."), "save")
