@@ -10,6 +10,12 @@ extra_port = 80
 name = R36S
 # Set a secret to require ?token=... on every client (recommended on shared Wi-Fi).
 token =
+# Viewers that stop answering are dropped (e.g. the USB cable was pulled out):
+# seconds with nothing heard from the viewer / streaming with no frame confirmed
+client_timeout_s = 20
+ack_timeout_s = 10
+# At most this many PC/iPad connections; the one quiet the longest makes room
+max_clients = 4
 
 [capture]
 # auto = DRM/KMS first (sees the game), then /dev/fb0. Also: drm | fbdev | synthetic

@@ -12,6 +12,7 @@ import base64
 import hashlib
 import os
 import struct
+import time
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 OP_CONT, OP_TEXT, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG = 0x0, 0x1, 0x2, 0x8, 0x9, 0xA
@@ -56,6 +57,7 @@ class WebSocket:
         self.writer = writer
         self.client_side = client_side
         self.closed = False
+        self.last_rx = time.monotonic()  # when the peer last sent anything (pongs too)
 
     # -- sending (synchronous writes; flow control is done with acks) --------
     def _send(self, opcode: int, payload: bytes) -> None:
@@ -69,6 +71,10 @@ class WebSocket:
     def send_binary(self, data: bytes) -> None:
         self._send(OP_BINARY, data)
 
+    def ping(self, payload: bytes = b"") -> None:
+        """Protocol ping: browsers answer it themselves, even from a hidden tab."""
+        self._send(OP_PING, payload)
+
     def buffered(self) -> int:
         t = self.writer.transport
         return t.get_write_buffer_size() if t else 0
@@ -79,6 +85,7 @@ class WebSocket:
     # -- receiving ------------------------------------------------------------
     async def _read_frame(self):
         h = await self.reader.readexactly(2)
+        self.last_rx = time.monotonic()
         fin, opcode = h[0] & 0x80, h[0] & 0x0F
         masked, n = h[1] & 0x80, h[1] & 0x7F
         if n == 126:
@@ -123,6 +130,19 @@ class WebSocket:
         except (asyncio.IncompleteReadError, ConnectionError, ConnectionClosed):
             self.closed = True
             return None
+
+    def abort(self) -> None:
+        """Drop the connection now, without waiting to flush what is queued
+        (a peer that stopped reading would never take it)."""
+        self.closed = True
+        t = self.writer.transport
+        try:
+            if t is not None:
+                t.abort()
+            else:
+                self.writer.close()
+        except Exception:
+            pass
 
     async def close(self) -> None:
         if not self.closed:

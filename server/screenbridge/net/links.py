@@ -73,6 +73,26 @@ def addresses(root: str = "/", ipv4=ipv4_of, prefer: str = "wifi") -> list[tuple
     return sorted(found, key=lambda a: order.get(a[1], 9))
 
 
+def local_addresses(fib_trie: str = "/proc/net/fib_trie") -> set | None:
+    """Every IPv4 address assigned to this machine right now (secondary ones
+    too, which SIOCGIFADDR does not show), or None when it cannot be read."""
+    try:
+        with open(fib_trie) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return None
+    found, last = set(), ""
+    for line in lines:
+        s = line.strip()
+        if s.startswith("|--"):
+            last = s.split()[-1]
+        elif s.startswith("+--"):
+            last = ""
+        elif s == "/32 host LOCAL" and last:
+            found.add(last)
+    return found
+
+
 def kind_of_ip(ip: str, root: str = "/", ipv4=ipv4_of) -> str:
     for i in interfaces(root, ipv4):
         if i["ipv4"] == ip:
