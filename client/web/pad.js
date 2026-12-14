@@ -11,6 +11,11 @@
  *
  * Everything becomes {t:"input", kind:"pad", ...}: the console presses its own
  * buttons (server: input/merge.py), so the menu and every game see them.
+ *
+ * Local multiplayer: each source (on-screen pad, keyboard, every controller)
+ * plays as one player. Player 1 is the console's own pad; players 2..4 are
+ * extra pads the console creates (server: input/devices.py VirtualPad), and
+ * the game sees them as more controllers. Messages then carry "player".
  */
 (function () {
   "use strict";
@@ -54,35 +59,67 @@
       kbd: store.get("pad.kbd", true),
       gp: store.get("pad.gp", true),
       keys: Object.assign({}, store.get("pad.keys", DEFAULT_KEYS)),
+      // player of each source: 1..4, 0 = sends nothing; controllers by name (see gpKey)
+      players: Object.assign({ screen: 1, key: 1, gp: {} }, store.get("pad.players", {})),
     };
     let supported = false;      // the console can press its buttons ("pad" in input modes)
-    const held = new Set();     // buttons this device holds down (all sources)
-    const sources = {};         // button -> Set of sources holding it (screen, key, gamepad)
-    const sticks = { left: { x: 0, y: 0, from: null, timer: null, pending: null, last: 0 },
-      right: { x: 0, y: 0, from: null, timer: null, pending: null, last: 0 } };
+    let maxPlayers = 1;         // > 1: the console has extra players ("players" in input modes)
+    let playersState = null;    // last {t:"players"} from the console: who plays each player
+    const held = new Set();     // "player:button" this device holds down (all sources)
+    const sources = {};         // "player:button" -> Set of sources holding it (screen, key, gp:…)
+    const sticks = {};          // player -> {left, right}
+    const lagSamples = [];      // ms from the browser seeing a press to sending it (latency test)
+
+    // ---- players ---------------------------------------------------------------------
+    function playerOf(src) {
+      if (maxPlayers <= 1) return 1;
+      const v = src.startsWith("gp:") ? prefs.players.gp[src.slice(3)] : prefs.players[src];
+      const n = v === undefined ? 1 : +v;
+      return n >= 0 && n <= maxPlayers ? n : 1;
+    }
+    function stickOf(p, name) {
+      const all = sticks[p] || (sticks[p] = {});
+      return all[name] || (all[name] = { x: 0, y: 0, from: null, timer: null, pending: null, last: 0 });
+    }
+    function padMsg(m, p) { return maxPlayers > 1 && p !== 1 ? { ...m, player: p } : m; }
+    function noteLag(t) {
+      const v = performance.now() - t;
+      if (t > 0 && v >= 0 && v < 1000) { lagSamples.push(v); if (lagSamples.length > 300) lagSamples.shift(); }
+    }
 
     // ---- sending -------------------------------------------------------------------
     function press(btn, src, down) {
-      const s = sources[btn] || (sources[btn] = new Set());
+      const p = playerOf(src);
+      if (!p) return;
+      pressAs(p, btn, src, down);
+    }
+    function pressAs(p, btn, src, down) {
+      const k = p + ":" + btn;
+      const s = sources[k] || (sources[k] = new Set());
       const was = s.size > 0;
       if (down) s.add(src); else s.delete(src);
       const now = s.size > 0;
       if (now === was) return;
-      if (now) held.add(btn); else held.delete(btn);
-      if (o.allowed()) o.send({ kind: "pad", button: btn, action: now ? "down" : "up" });
+      if (now) held.add(k); else held.delete(k);
+      if (o.allowed()) o.send(padMsg({ kind: "pad", button: btn, action: now ? "down" : "up" }, p));
+      if (p !== playerOf("screen")) return;
       const el = root.querySelector(`[data-b="${btn}"]`);
       if (el) el.classList.toggle("on", now);
       if (btn === "up" || btn === "down" || btn === "left" || btn === "right") paintDpad();
     }
     function stick(name, x, y, src) {
-      const st = sticks[name];
+      const p = playerOf(src);
+      if (p) stickAs(p, name, x, y, src);
+    }
+    function stickAs(p, name, x, y, src) {
+      const st = stickOf(p, name);
       if (src !== st.from && st.from && (st.x || st.y) && !(x || y)) return; // another source owns it
       x = Math.max(-1, Math.min(1, x)); y = Math.max(-1, Math.min(1, y));
       if (!(x || y) && !(st.x || st.y)) return;  // already at rest
       st.from = (x || y) ? src : null;
       if (Math.abs(x - st.x) < 0.02 && Math.abs(y - st.y) < 0.02 && (x || y)) return;
       st.x = x; st.y = y;
-      const m = { kind: "pad", stick: name, x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000 };
+      const m = padMsg({ kind: "pad", stick: name, x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000 }, p);
       const now = performance.now();
       if (!(x || y) || now - st.last > 16) {
         clearTimeout(st.timer); st.timer = null; st.last = now;
@@ -93,10 +130,32 @@
       }
     }
     function releaseAll() {
-      for (const b of [...held]) { sources[b] = new Set(["x"]); press(b, "x", false); }
-      for (const n of ["left", "right"]) if (sticks[n].x || sticks[n].y) { sticks[n].from = null; stick(n, 0, 0, "all"); }
+      for (const k of [...held]) {
+        const i = k.indexOf(":");
+        sources[k] = new Set(["x"]);
+        pressAs(+k.slice(0, i), k.slice(i + 1), "x", false);
+      }
+      for (const p of Object.keys(sticks)) {
+        for (const n of ["left", "right"]) {
+          const st = stickOf(+p, n);
+          if (st.x || st.y) { st.from = null; stickAs(+p, n, 0, 0, "all"); }
+        }
+      }
       keyStick.clear();
       for (const k of stickEls) k.reset();
+    }
+    // One source lets go of everything (it is changing player, or went away).
+    function releaseSource(src) {
+      for (const k of [...held]) {
+        if (!sources[k] || !sources[k].has(src)) continue;
+        const i = k.indexOf(":");
+        pressAs(+k.slice(0, i), k.slice(i + 1), src, false);
+      }
+      for (const p of Object.keys(sticks)) {
+        for (const n of ["left", "right"]) if (stickOf(+p, n).from === src) stickAs(+p, n, 0, 0, src);
+      }
+      if (src === "key") keyStick.clear();
+      if (src === "screen") for (const k of stickEls) k.reset();
     }
 
     // ---- on-screen pad ------------------------------------------------------------------
@@ -114,7 +173,8 @@
       <button data-b="l1" class="pb shoulder">L1</button><button data-b="l2" class="pb shoulder">L2</button>
       <button data-b="r2" class="pb shoulder">R2</button><button data-b="r1" class="pb shoulder">R1</button>
       <button data-b="select" class="pb pill">Select</button><button data-b="fn" class="pb pill small">FN</button>
-      <button data-b="start" class="pb pill">Start</button>`;
+      <button data-b="start" class="pb pill">Start</button>
+      <span class="pad-badge hidden"></span>`;
     stage.appendChild(root);
     const $q = (s) => root.querySelector(s);
 
@@ -135,7 +195,7 @@
         if (pid !== null) return;
         pid = e.pointerId;
         try { el.setPointerCapture(pid); } catch { /* ok */ }
-        press(b, "screen", true); ripple(el); vibrate();
+        noteLag(e.timeStamp); press(b, "screen", true); ripple(el); vibrate();
       });
       const up = (e) => { if (e.pointerId !== pid) return; pid = null; press(b, "screen", false); };
       el.addEventListener("pointerup", up);
@@ -162,14 +222,15 @@
       dpadDirs = next;
     }
     function paintDpad() {
-      for (const i of dpad.querySelectorAll("i")) i.classList.toggle("on", held.has(i.dataset.d));
+      const p = playerOf("screen");
+      for (const i of dpad.querySelectorAll("i")) i.classList.toggle("on", held.has(p + ":" + i.dataset.d));
     }
     dpad.addEventListener("pointerdown", (e) => {
       e.preventDefault(); e.stopPropagation();
       if (dpadPid !== null) return;
       dpadPid = e.pointerId;
       try { dpad.setPointerCapture(dpadPid); } catch { /* ok */ }
-      dpadSet(dpadAt(e)); ripple(dpad);
+      noteLag(e.timeStamp); dpadSet(dpadAt(e)); ripple(dpad);
     });
     dpad.addEventListener("pointermove", (e) => { if (e.pointerId === dpadPid) dpadSet(dpadAt(e)); });
     const dpadUp = (e) => { if (e.pointerId !== dpadPid) return; dpadPid = null; dpadSet(new Set()); };
@@ -235,6 +296,7 @@
       img = img || { x: ins.left, y: 0, w: W - ins.left - ins.right, h: H - ins.bottom };
       const B = (n) => $q(`[data-b="${n}"]`);
       const face = $q(".pad-face");
+      const badge = $q(".pad-badge");
       if (ins.left) {
         // R36H: screen in the middle; d-pad over the left stick, A B X Y over the
         // right one, shoulders at the top corners, Select / Start under the sticks.
@@ -268,6 +330,7 @@
         put(B("select"), lx, pY, pillW, pillH);
         put(B("start"), rx - 22, pY, pillW, pillH);
         put(B("fn"), Math.min(W - 24, rx + pillW / 2 + 4), pY, 38, pillH);
+        put(badge, lx, Math.min(H - 14, pY + pillH / 2 + 18), 52, 24);
       } else {
         // R36S: screen on top; under it L1 L2 · R2 R1, then d-pad and A B X Y side
         // by side, both sticks below them, Select / FN / Start along the bottom.
@@ -295,6 +358,7 @@
         put(B("select"), W * 0.5 - pillW * 0.8, pY, pillW, pillH);
         put(B("fn"), W * 0.5, pY, 40, pillH);
         put(B("start"), W * 0.5 + pillW * 0.8, pY, pillW, pillH);
+        put(badge, W * 0.5, shY, 52, 26);   // between L2 and R2
       }
     }
 
@@ -320,6 +384,7 @@
       if (!action) return false;
       e.preventDefault();
       if (e.repeat) return true;
+      if (down) noteLag(e.timeStamp);
       if (STICK_KEYS.includes(action)) {
         (down ? keyStick.add(action) : keyStick.delete(action));
         const x = (keyStick.has("ls_right") ? 1 : 0) - (keyStick.has("ls_left") ? 1 : 0);
@@ -332,30 +397,49 @@
     window.addEventListener("blur", releaseAll);
 
     // ---- external controller (Gamepad API) ----------------------------------------------
+    // Each controller is its own source ("gp:<name>#<n>"), so two controllers on one PC
+    // can be two players. On the same player they share the buttons; a stick follows
+    // whoever moved it first.
     let gpRaf = 0, gpTimer = 0;
-    const gpPrev = {};
+    const gpPrev = {};           // source -> {button: true}
+    const gpByIndex = {};        // Gamepad.index -> source (for the disconnect event)
     const GP_PRESS = [...BUTTONS, "l3", "r3"];  // stick clicks: the R36S has them too
+    function gpName(g) { return g.id.replace(/\s*\(.*$/, "").trim() || "Controle"; }
+    function connectedPads() {
+      const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : [];
+      const seen = {};
+      return pads.map((g) => {
+        const name = gpName(g);
+        const n = seen[name] = (seen[name] || 0) + 1;
+        return { g, key: n > 1 ? `${name} #${n}` : name, name: n > 1 ? `${name} (${n}º)` : name };
+      });
+    }
     function pollGamepads() {
       gpRaf = 0;
       if (!prefs.gp || !navigator.getGamepads) return;
-      const pads = [...navigator.getGamepads()].filter(Boolean);
+      const pads = connectedPads();
       if (!pads.length) return;
-      const now = {};
-      let sx = 0, sy = 0, rx = 0, ry = 0;
-      for (const g of pads) {
+      for (const { g, key } of pads) {
+        const src = "gp:" + key;
+        gpByIndex[g.index] = src;
+        const prev = gpPrev[src] || (gpPrev[src] = {});
+        const now = {};
         g.buttons.forEach((bt, i) => {
           const name = GP_BUTTONS[i];
-          if (!name) return;
-          if (bt.pressed || bt.value > 0.5) now[name] = true;
+          if (name && (bt.pressed || bt.value > 0.5)) now[name] = true;
         });
-        const ax = g.axes[0] || 0, ay = g.axes[1] || 0;
-        if (Math.hypot(ax, ay) > DEAD && Math.abs(ax) + Math.abs(ay) > Math.abs(sx) + Math.abs(sy)) { sx = ax; sy = ay; }
-        const bx = g.axes[2] || 0, by = g.axes[3] || 0;
-        if (Math.hypot(bx, by) > DEAD && Math.abs(bx) + Math.abs(by) > Math.abs(rx) + Math.abs(ry)) { rx = bx; ry = by; }
+        for (const b of GP_PRESS) {
+          if (!!now[b] === !!prev[b]) continue;
+          if (now[b] && g.timestamp) noteLag(g.timestamp);
+          press(b, src, !!now[b]); prev[b] = !!now[b];
+        }
+        const p = playerOf(src);
+        if (!p) continue;
+        const ax = g.axes[0] || 0, ay = g.axes[1] || 0, bx = g.axes[2] || 0, by = g.axes[3] || 0;
+        const on = (x, y) => Math.hypot(x, y) > DEAD;
+        if (on(ax, ay)) stick("left", ax, ay, src); else if (stickOf(p, "left").from === src) stick("left", 0, 0, src);
+        if (on(bx, by)) stick("right", bx, by, src); else if (stickOf(p, "right").from === src) stick("right", 0, 0, src);
       }
-      for (const b of GP_PRESS) if (!!now[b] !== !!gpPrev[b]) { press(b, "gamepad", !!now[b]); gpPrev[b] = !!now[b]; }
-      if (sx || sy || sticks.left.from === "gamepad") stick("left", sx, sy, "gamepad");
-      if (rx || ry || sticks.right.from === "gamepad") stick("right", rx, ry, "gamepad");
       if (!document.hidden && !gpTimer) gpRaf = requestAnimationFrame(pollGamepads);
     }
     // Controller-only mode: the window may be in the background while you look at the
@@ -368,19 +452,23 @@
     function gpStatus() {
       const el = document.getElementById("pad-gp-status");
       if (!el) return;
-      const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : [];
+      const pads = connectedPads();
+      const who = (src) => maxPlayers > 1 ? ` (${playerLabel(playerOf(src))})` : "";
       const text = !navigator.getGamepads ? "Este navegador não lê controles." :
-        pads.length ? "Conectado: " + pads.map((g) => g.id.replace(/\s*\(.*$/, "")).join(", ") + "." :
+        pads.length ? "Conectado: " + pads.map((x) => x.name + who("gp:" + x.key)).join(", ") + "." :
           "Nenhum controle encontrado. Ligue o controle e aperte um botão.";
       el.textContent = text;
       const ctl = document.getElementById("ctl-gp-status");
       if (ctl) ctl.textContent = text;
     }
-    window.addEventListener("gamepadconnected", () => { gpStatus(); if (!gpRaf) gpRaf = requestAnimationFrame(pollGamepads); });
-    window.addEventListener("gamepaddisconnected", () => {
-      gpStatus();
-      for (const b of GP_PRESS) if (gpPrev[b]) { press(b, "gamepad", false); gpPrev[b] = false; }
-      for (const n of ["left", "right"]) if (sticks[n].from === "gamepad") stick(n, 0, 0, "gamepad");
+    window.addEventListener("gamepadconnected", () => {
+      gpStatus(); renderPlayers(); announce();
+      if (!gpRaf) gpRaf = requestAnimationFrame(pollGamepads);
+    });
+    window.addEventListener("gamepaddisconnected", (e) => {
+      const src = gpByIndex[e.gamepad.index];
+      if (src) { releaseSource(src); delete gpPrev[src]; delete gpByIndex[e.gamepad.index]; }
+      gpStatus(); renderPlayers(); announce();
     });
     document.addEventListener("visibilitychange", () => { if (!document.hidden && !gpRaf) gpRaf = requestAnimationFrame(pollGamepads); });
 
@@ -404,6 +492,113 @@
         list.appendChild(row);
       }
     }
+    // ---- players (local multiplayer) -----------------------------------------------------
+    function playerLabel(p) { return p ? "P" + p : "desligado"; }
+    function deviceLabel() {
+      const ua = navigator.userAgent || "";
+      if (/iPad|Macintosh.*Mobile/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return "iPad";
+      if (/iPhone|Android.*Mobile|Mobile/.test(ua)) return "Celular";
+      return "PC";
+    }
+    // Sources this page uses now, each with its name in the list.
+    function activeSources() {
+      const out = [];
+      if (shown()) out.push({ src: "screen", name: "Botões na tela" });
+      if (prefs.kbd) out.push({ src: "key", name: "Teclado" });
+      if (prefs.gp) for (const x of connectedPads()) out.push({ src: "gp:" + x.key, name: x.name });
+      return out;
+    }
+    // Tell the console which players this page plays: it creates their pads now,
+    // before the game opens (the game only gets the controllers it sees at launch).
+    function announce() {
+      if (maxPlayers <= 1 || !o.control) return;
+      const use = [...new Set(activeSources().map((x) => playerOf(x.src)).filter((p) => p > 0))];
+      const parts = activeSources().filter((x) => playerOf(x.src) > 1).map((x) => x.name);
+      o.control({ t: "players", use, label: deviceLabel() + (parts.length ? " · " + parts.join(", ") : "") });
+    }
+    function setPlayer(src, p) {
+      releaseSource(src);
+      if (src.startsWith("gp:")) prefs.players.gp[src.slice(3)] = p; else prefs.players[src] = p;
+      store.set("pad.players", prefs.players);
+      renderPlayers(); gpStatus(); paintBadge(); announce();
+    }
+    function paintBadge() {
+      const b = root.querySelector(".pad-badge");
+      const p = playerOf("screen");
+      b.textContent = playerLabel(p).toUpperCase();
+      b.classList.toggle("hidden", maxPlayers <= 1 || p === 1);
+    }
+    function renderPlayers() {
+      const box = document.getElementById("pad-players");
+      if (!box) return;
+      box.classList.toggle("hidden", maxPlayers <= 1);
+      if (maxPlayers <= 1) return;
+      const list = document.getElementById("pad-players-list");
+      list.innerHTML = "";
+      for (const { src, name } of activeSources()) {
+        const row = document.createElement("label");
+        row.className = "field playerrow";
+        const sel = document.createElement("select");
+        for (let p = 1; p <= maxPlayers; p++) sel.add(new Option(p === 1 ? "P1 (o do console)" : "P" + p, String(p)));
+        sel.add(new Option("Desligado", "0"));
+        sel.value = String(playerOf(src));
+        sel.addEventListener("change", () => setPlayer(src, +sel.value));
+        const span = document.createElement("span");
+        span.textContent = name;
+        row.append(span, sel);
+        list.appendChild(row);
+      }
+      const who = document.getElementById("pad-players-who");
+      if (who) {
+        const st = playersState;
+        const lines = [];
+        for (let p = 1; p <= maxPlayers; p++) {
+          const names = st && st.who && st.who[String(p)] ? st.who[String(p)] : [];
+          const pad = !st || (st.pads || []).includes(p);
+          if (p === 1) lines.push("P1: console" + (names.length ? " + " + names.join(", ") : ""));
+          else if (names.length || pad) lines.push(`P${p}: ` + (names.length ? names.join(", ") : "ninguém agora (o controle continua ligado no console)"));
+        }
+        const errs = st && st.errors ? Object.values(st.errors) : [];
+        who.textContent = lines.join(" · ") + (errs.length ? " · Erro: " + errs.join("; ") : "");
+      }
+    }
+    function setPlayers(n) {
+      const was = maxPlayers;
+      maxPlayers = Math.max(1, Math.min(4, +n || 1));
+      if (was !== maxPlayers) releaseAll();
+      renderPlayers(); paintBadge(); gpStatus(); announce();
+    }
+    function onPlayers(m) { playersState = m; renderPlayers(); }
+
+    // Latency test of this page's controls: echo messages over the same connection as the
+    // buttons (app.js), plus how long the browser took to hand us each press.
+    function pct(a, q) { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(q * s.length))]; }
+    function runLatencyTest() {
+      const out = document.getElementById("pad-lat-result");
+      const btn = document.getElementById("pad-lat-test");
+      if (!o.latencyTest || !out) return;
+      btn.disabled = true;
+      out.textContent = "Medindo por 10 s… aperte alguns botões do controle que vai jogar.";
+      lagSamples.length = 0;
+      o.latencyTest(10000, (r) => {
+        btn.disabled = false;
+        if (!r || !r.rtt.length) { out.textContent = "Não foi possível medir (sem conexão com o console)."; return; }
+        const net50 = pct(r.rtt, 0.5) / 2, net95 = pct(r.rtt, 0.95) / 2, netMax = Math.max(...r.rtt) / 2;
+        const lag95 = pct(lagSamples, 0.95);
+        const total95 = net95 + (lag95 || 0);
+        const spikes = r.rtt.filter((v) => v / 2 > 80).length / r.sent;
+        const lost = 1 - r.rtt.length / r.sent;
+        let verdict;
+        if (total95 > 35 || spikes > 0.01 || lost > 0.01) verdict = "Atraso alto: não vale a pena jogar por aqui.";
+        else if (total95 > 20) verdict = "Dá para jogar, com um pouco de atraso (bom para jogos mais calmos).";
+        else verdict = "Bom: o atraso é perto de 1 quadro.";
+        const f = (v) => (v === null ? "–" : v.toFixed(1) + " ms");
+        out.textContent = `${verdict} Rede (ida): ${f(net50)} típico, ${f(net95)} no pior 5%, ${f(netMax)} máximo` +
+          `${lost > 0 ? `, ${(lost * 100).toFixed(1)}% perdidos` : ""}. Navegador: ${lagSamples.length ? f(lag95) + " no pior 5%" : "aperte botões durante o teste para medir"}.` +
+          ` Total estimado: ${f(total95)}.`;
+      });
+    }
+
     function bindSettings(onChange) {
       const sel = document.getElementById("in-pad-show");
       if (sel) {
@@ -416,9 +611,12 @@
         el.checked = prefs[k];
         el.addEventListener("change", () => { prefs[k] = el.checked; store.set("pad." + k, prefs[k]); if (!prefs[k]) releaseAll(); if (after) after(); onChange(); });
       };
+      if (sel) sel.addEventListener("change", () => { renderPlayers(); announce(); });
       bind("in-pad-stick", "stick");
-      bind("in-pad-kbd", "kbd");
-      bind("in-pad-gp", "gp", () => { if (prefs.gp && !gpRaf) gpRaf = requestAnimationFrame(pollGamepads); gpStatus(); });
+      bind("in-pad-kbd", "kbd", () => { renderPlayers(); announce(); });
+      bind("in-pad-gp", "gp", () => { if (prefs.gp && !gpRaf) gpRaf = requestAnimationFrame(pollGamepads); gpStatus(); renderPlayers(); announce(); });
+      const lat = document.getElementById("pad-lat-test");
+      if (lat) lat.addEventListener("click", runLatencyTest);
       const reset = document.getElementById("pad-keys-reset");
       if (reset) reset.addEventListener("click", () => { prefs.keys = Object.assign({}, DEFAULT_KEYS); store.set("pad.keys", prefs.keys); capture = null; renderKeys(); });
       renderKeys();
@@ -426,7 +624,7 @@
     }
 
     return {
-      insets, place, key, releaseAll, bindSettings, gpStatus, gpBackground,
+      insets, place, key, releaseAll, bindSettings, gpStatus, gpBackground, setPlayers, onPlayers, announce,
       setSupported(on) { supported = !!on; if (!on) releaseAll(); },
       get supported() { return supported; },
       get shown() { return shown(); },
@@ -438,6 +636,7 @@
         const sel = document.getElementById("in-pad-show");
         if (sel) sel.value = prefs.show;
         if (prefs.show === "off") releaseAll();
+        renderPlayers(); announce();
       },
     };
   }

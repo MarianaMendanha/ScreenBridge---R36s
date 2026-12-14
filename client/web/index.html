@@ -181,9 +181,15 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
 
 <aside id="panel" class="panel glass hidden" aria-label="Configurações">
   <div class="panel-head"><h2>Configurações</h2><button id="btn-close" class="btn icon ghost" aria-label="Fechar"><svg><use href="#i-close"/></svg></button></div>
+  <div id="panel-tabs" class="tabs" role="tablist" aria-label="Seções das configurações">
+    <button role="tab" data-tab="tela" class="tab">Tela</button>
+    <button role="tab" data-tab="controles" class="tab">Controles</button>
+    <button role="tab" data-tab="console" class="tab">Console</button>
+    <button role="tab" data-tab="desempenho" class="tab">Desempenho</button>
+  </div>
   <div id="panel-body" class="panel-body">
 
-  <section id="sec-devices">
+  <section id="sec-devices" data-tab="console">
     <h3>Console</h3>
     <div class="group">
       <div id="device-list" class="device-list"></div>
@@ -210,7 +216,7 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
     </div>
   </section>
 
-  <section>
+  <section data-tab="tela">
     <h3>Aparência</h3>
     <div class="group">
       <div class="segmented" id="seg-appearance" role="radiogroup" aria-label="Modo">
@@ -223,7 +229,7 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
     </div>
   </section>
 
-  <section>
+  <section data-tab="tela">
     <h3>Imagem</h3>
     <div class="group">
       <button id="panel-adjust" class="btn wide"><svg><use href="#i-adjust"/></svg><span>Ajustar imagem</span></button>
@@ -260,15 +266,15 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
     </div>
   </section>
 
-  <section>
-    <h3>Controle</h3>
+  <section data-tab="controles">
+    <h3>Toque</h3>
     <div class="group">
       <label class="check"><span>Tocar no console pela imagem</span><input id="in-input" type="checkbox" class="switch" checked></label>
       <p class="hint" id="touch-hint">Toque ou clique na imagem: vira um toque na tela do console.</p>
     </div>
   </section>
 
-  <section id="sec-pad" class="hidden">
+  <section id="sec-pad" class="hidden" data-tab="controles">
     <h3>Botões do console</h3>
     <div class="group">
       <label class="field"><span>Botões na tela</span>
@@ -286,7 +292,18 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
     </div>
   </section>
 
-  <section id="sec-console" class="hidden">
+  <section id="pad-players" class="hidden" data-tab="controles">
+    <h3>Jogadores</h3>
+    <div class="group">
+      <div id="pad-players-list"></div>
+      <p class="hint">Cada controle, o teclado e os botões na tela podem ser um jogador. O P1 é o do próprio console; do P2 ao P4 o console cria um controle a mais (aparece para o jogo como um controle de Xbox 360). Escolha o jogador <b>antes de abrir o jogo</b>: o jogo recebe os controles que existem quando ele abre.</p>
+      <p class="hint" id="pad-players-who"></p>
+      <button id="pad-lat-test" class="btn wide">Testar o atraso dos controles</button>
+      <p class="hint" id="pad-lat-result">Mede o caminho deste aparelho até o console. Abaixo de 20 ms é bom; acima de 35 ms não vale a pena jogar por aqui.</p>
+    </div>
+  </section>
+
+  <section id="sec-console" class="hidden" data-tab="console">
     <h3>No console</h3>
     <div class="group">
       <label class="field"><span>Perfil de transmissão</span>
@@ -315,7 +332,7 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
     </div>
   </section>
 
-  <section>
+  <section data-tab="desempenho">
     <h3>Desempenho</h3>
     <div class="group">
       <label class="check"><span>Mostrar métricas sobre a imagem</span><input id="in-hud" type="checkbox" class="switch"></label>

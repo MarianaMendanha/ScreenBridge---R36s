@@ -243,7 +243,7 @@ class TestAbsMouseHybrid(unittest.TestCase):
 
     def test_default_devices(self):
         b, calls = self._backend()
-        self.assertEqual(b.modes(), ["touch", "absmouse"])  # the helper mouse is not a mode of its own
+        self.assertEqual(b.modes(), ["touch", "absmouse", "players"])  # the helper mouse is not a mode of its own
         b.absmouse("down", 0.5, 0.25)
         b.absmouse("move", 0.75, 0.5)
         b.absmouse("up", 0.75, 0.5)

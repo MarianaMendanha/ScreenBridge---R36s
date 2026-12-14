@@ -81,6 +81,8 @@ O ajuste é salvo neste aparelho, **um para a tela em pé e outro para deitada**
 
 ### Configurações (⚙)
 
+O painel tem quatro abas, para não virar uma rolagem longa: **Tela** (Aparência e Imagem), **Controles** (Toque, Botões do console e Jogadores), **Console** (escolher o console no app do PC e No console) e **Desempenho**. A última aba aberta fica salva no navegador; uma aba sem nada para mostrar some (por exemplo, Console numa página que não tem menu do console).
+
 | Seção | Opção | Efeito |
 |---|---|---|
 | Console | lista / IP / Procurar | só no app do PC: escolher o console |
@@ -93,7 +95,9 @@ O ajuste é salvo neste aparelho, **um para a tela em pé e outro para deitada**
 | | Ampliação: Nítida (padrão: amplia por pixels inteiros e realça um pouco as cores), Suave, Pixels quadrados, Pixel art (xBR), 3D (FSR) ou IA para desenho (Anime4K, experimental). Os três últimos rodam na placa de vídeo deste aparelho (WebGL2); com eles aparece *Limpar a compressão* | só neste aparelho |
 | | Cor: Normal (4:2:0) ou Cheia (4:4:4, quadros ~40% maiores) · Enviar só o que mudou na tela | do **servidor** |
 | | Imagens por WebRTC (desligado de início): ligado, as imagens vão por WebRTC quando o aparelho consegue e o painel mostra o canal em uso; desligado, tudo vai pelo WebSocket | só neste aparelho |
-| Controle | Tocar no console pela imagem (liga/desliga; também o botão da mão na barra e a tecla T) | ver abaixo |
+| Toque | Tocar no console pela imagem (liga/desliga; também o botão da mão na barra e a tecla T) | ver abaixo |
+| Botões do console | botões na tela, teclado, controle, modo controle | ver *Botões do console* |
+| Jogadores | jogador de cada fonte, teste de atraso | ver *Multiplayer local* |
 | No console | Perfil, Conexão, Tema do console, Autostart, Reiniciar, Configuração avançada | grava no `screenbridge.conf` do console |
 | Desempenho | métricas e HUD | |
 
@@ -116,8 +120,21 @@ Desde a 0.2.6 o PC/iPad também aperta os botões do console. O servidor escreve
 - Controle ligado no PC/iPad (Gamepad API, mapeamento padrão): botões pela posição, analógicos esquerdo e direito.
 - Mensagem: `{"t":"input","kind":"pad","button":"a","action":"down|up"}` e `{"t":"input","kind":"pad","stick":"left|right","x":-1..1,"y":-1..1}`. Botões: `a b x y l1 r1 l2 r2 select start fn l3 r3 up down left right`. Tudo é solto quando o cliente desconecta.
 - `[input] buttons = true` (padrão). Com `false` o modo `pad` não aparece.
-- **Modo controle** (tela inicial ou ⚙ › Botões do console): a transmissão para (o console não captura nada), mas a conexão continua e os botões do controle e do teclado seguem para o console. O controle é lido por um timer de 8 ms, não por quadro de animação, para continuar funcionando com a janela atrás de outras. O app do PC abre o Chrome/Edge com `--disable-backgrounding-occluded-windows`, porque o Chrome para de ler controles em página escondida. Minimizada, a janela para de ler o controle.
+- **Modo controle** (tela inicial ou ⚙ › Controles › Botões do console): a transmissão para (o console não captura nada), mas a conexão continua e os botões do controle e do teclado seguem para o console. O controle é lido por um timer de 8 ms, não por quadro de animação, para continuar funcionando com a janela atrás de outras. O app do PC abre o Chrome/Edge com `--disable-backgrounding-occluded-windows`, porque o Chrome para de ler controles em página escondida. Minimizada, a janela para de ler o controle.
 - L3/R3 do controle (cliques dos analógicos) também são enviados.
+
+### Multiplayer local (vários controles)
+
+Até 4 jogadores no mesmo console: o próprio console é o **P1**, e cada fonte de botões da página (os botões na tela, o teclado e cada controle ligado no PC/celular) pode ser **P1, P2, P3, P4** ou desligada, em ⚙ › Controles › **Jogadores**. Dá para jogar com o console + 1 controle externo (externo em P2) ou com 2 controles externos (um em P1, outro em P2). Dois controles no mesmo PC podem ser jogadores diferentes.
+
+- P1 continua sendo o controle do próprio console (injeção, como acima). Do P2 ao P4, o console cria um controle virtual por jogador (uinput), que se apresenta como um **controle de Xbox 360 com fio** (`Microsoft X-Box 360 pad`, 045e:028e). O ArchR já traz a configuração dele para o RetroArch, o SDL e o PortMaster, então nada é instalado no console.
+- **Escolha o jogador antes de abrir o jogo.** O launcher do ArchR passa ao jogo os controles que existem quando ele abre, na ordem: o do console é o P1, o primeiro virtual é o P2. O controle virtual é criado quando a página escolhe aquele jogador e continua ligado até o ScreenBridge parar, mesmo que a página feche, para o jogo não perder o jogador.
+- Os atalhos do RetroArch (Select + …) continuam só no P1: o P2 não fecha o jogo.
+- Testado no R36S com Arch‑R (Contra, NES): o P2 virtual entra como jogador 2, aparece na Porta 2 do RetroArch, e volta sozinho se for recriado com o jogo aberto.
+- Para 3 ou 4 jogadores, alguns sistemas pedem multitap nas opções do núcleo (SNES, Mega Drive, PS1); no N64 é direto.
+- **Testar o atraso dos controles** (⚙ › Controles › Jogadores): 10 s de eco a ~60 Hz pela mesma conexão dos botões, mais o tempo que o navegador leva para entregar cada toque/tecla. Até 20 ms é bom; acima de 35 ms (ou mais de 1% de picos acima de 80 ms) não vale a pena jogar por aquele aparelho. Quem joga pelo celular olha a tela do PC ou do console, então só o atraso dos botões importa.
+- Mensagens: as de `pad` ganham `"player": 2..4` (sem o campo = 1, como antes). A página avisa quais jogadores usa com `{"t":"players","use":[1,2],"label":"PC · Teclado"}` e pode pedir `{"t":"players","remove":2}`; o console responde a todos com `{"t":"players","max":4,"pads":[1,2],"who":{"1":[…],"2":[…]}}`. Ao desconectar, cada página solta só os botões dela.
+- `[input] players = 4` (padrão). Com `1`, só o controle do console.
 
 ### Som do jogo
 
@@ -149,7 +166,7 @@ Servidor em primeiro plano: `python3 -m screenbridge --port 8090 --capture drm -
 
 ## PIN para ver o console
 
-Desligado de início. Ligue no menu do console (**PIN de acesso**) ou no PC/iPad (⚙ › No console › **Pedir PIN para ver o console**).
+Desligado de início. Ligue no menu do console (**PIN de acesso**) ou no PC/iPad (⚙ › Console › No console › **Pedir PIN para ver o console**).
 
 - Ligado, um PC/iPad novo só vê a pergunta do PIN: nada de imagem, botões, som ou configurações. Com o PIN certo, o aparelho guarda uma chave e não é perguntado de novo (a chave é por console e por navegador).
 - O PIN só aparece no console: no menu, no painel do QR code e na tela do QR. Quem liga o PIN pelo PC/iPad continua entrando.

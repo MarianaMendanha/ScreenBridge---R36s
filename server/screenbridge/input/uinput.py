@@ -21,7 +21,7 @@ BTN_SELECT, BTN_START, BTN_MODE, BTN_THUMBL, BTN_THUMBR = 0x13A, 0x13B, 0x13C, 0
 BTN_TOOL_FINGER, BTN_TOUCH = 0x145, 0x14A
 BTN_DPAD_UP = 0x220
 INPUT_PROP_POINTER, INPUT_PROP_DIRECT = 0x00, 0x01
-BUS_VIRTUAL = 0x06
+BUS_USB, BUS_VIRTUAL = 0x03, 0x06
 
 NAMES = {k: v for k, v in globals().items() if k.startswith(("ABS_", "BTN_", "REL_")) and isinstance(v, int)}
 
@@ -52,6 +52,10 @@ EVIOCGRAB = _IOC(1, "E", 0x90, 4)
 
 def EVIOCGNAME(n):
     return _IOC(2, "E", 0x06, n)
+
+
+def EVIOCGPHYS(n):
+    return _IOC(2, "E", 0x07, n)
 
 
 def EVIOCGBIT(ev, n):
@@ -144,6 +148,11 @@ def inspect_device(path: str) -> dict:
         ident = bytearray(8)
         fcntl.ioctl(fd, EVIOCGID, ident, True)
         bustype, vendor, product, version = struct.unpack("=4H", ident)
+        phys = bytearray(256)
+        try:
+            fcntl.ioctl(fd, EVIOCGPHYS(256), phys, True)
+        except OSError:  # uinput devices without a phys answer ENOENT
+            phys = bytearray()
         ev = bytearray(4)
         fcntl.ioctl(fd, EVIOCGBIT(0, 4), ev, True)
         evs = _bits(ev)
@@ -165,6 +174,7 @@ def inspect_device(path: str) -> dict:
                 absd[code] = ABSINFO.unpack(ai)
         return {"path": path, "name": name.rstrip(b"\0").decode(errors="replace"),
                 "bustype": bustype, "vendor": vendor, "product": product, "version": version,
+                "phys": phys.rstrip(b"\0").decode(errors="replace"),
                 "ev": evs, "keys": keys, "abs": absd, "rels": rels}
     finally:
         os.close(fd)
