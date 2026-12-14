@@ -17,6 +17,12 @@ Where saves are (Arch-R, the same for most R36S systems):
     on either card: TF1 = /storage/roms, TF2 = /storage/games-external;
   * PPSSPP keeps one folder per save in <psp>/PSP/SAVEDATA, named after the
     game's code (ULUS10336DATA0) with PARAM.SFO (game title) and ICON0.PNG.
+  * Ports keep their saves inside their own folder (<card>/ports/<game>/...), each
+    in its own place: PORT_SAVE_DIRS / PORT_SAVE_GLOBS below say where to look
+    (3DS pocket-native, Unity, Stardew, GemRB, Klei, Supergiant...). One port is
+    one item with every save file of that game, by its path inside the folder.
+    The page asks for them with "list --ports" (older PC apps keep files flat
+    and would drop the port's subfolders).
 Save states (.state) are not included: they belong to one emulator version.
 
 Sending saves back never loses anything: a file that would be replaced is first
@@ -58,6 +64,33 @@ if os.environ.get("SCREENBRIDGE_SAVES_CARDS"):  # tests / development: "tf1=/pat
              enumerate(x.partition("=") for x in os.environ["SCREENBRIDGE_SAVES_CARDS"].split(";") if "=" in x)]
     RA_SAVES = None
 SYSTEMS_CFG = ("/storage/.config/archr/systems.cfg", "/usr/share/archr/systems.cfg")
+
+# -- ports ---------------------------------------------------------------------------------
+PORTS_DIR = "ports"
+PORT_SKIP = {"portmaster", "media", "images", "update", "autoinstall", "covers", "videos", "manuals"}
+# folders (any depth up to PORT_DEPTH) whose name says "saves": everything inside is kept
+PORT_SAVE_DIRS = {"save", "saves", "savedata", "savegames", "savegame", "shared_prefs"}
+# places with a fixed shape (relative to the port folder; glob patterns), files or folders
+PORT_SAVE_GLOBS = (
+    "games/*/data/user/savedata", "games/*/data/user/extdata",   # 3DS (pocket-native)
+    "config/unity3d", "home/*",                                   # Unity / games writing to $HOME
+    "conf/user*.dat", "conf/.klei/*/save", "conf/.config/*",      # Hollow Knight, Don't Starve, XDG
+    "data/files", "files/Documents",                              # Android-style ports, Hades
+    "games/*/Save", "games/*/MPSave",                             # GemRB (Baldur's Gate)
+    "*.rxdata", "LastSave.dat", "*savegame*.txt", "*.sav", "*.srm",
+)
+# never inside a port's saves: big or throwaway things
+PORT_NOISE_DIRS = {"logs", "log", "cache", "caches", "shadercache", "shaders", "textures", "analytics", "insights",
+                   "crashes", "crashdumps", "gpucache", "save-backups", "backups", "trophies-local", "historico",
+                   "il2cpp", "assets", "gamedata", "game_data", "lib", "libs", "runtime", "mods", "unityshadercache",
+                   "soundbanks", "decodedbanks", "unity", "mus", "music", "vid", "video", "videos", "sound", "sounds", "audio", "fonts"}
+PORT_NOISE_FILES = re.compile(r"(\.log|\.tmp|\.lock|\.pid|\.bak\d*|\.bak-.*|\.orig|\.old|\.prev|\.ogg|\.mp3|\.wav"
+                              r"|\.mp4|\.webm|\.bnk|\.wem|\.ini|\.aspx|\.dll|\.so|\.pck|\.png|\.jpe?g)$|^player(-prev)?\.log$"
+                              r"|^events\.jsonl$|^output_log|^tombstone_", re.I)
+TITLE_ID = re.compile(r"\b(000[0-9A-Fa-f]{13})\b")  # 3DS title id, as the launch scripts pass it
+PORT_DEPTH = 4           # how deep to look for a "saves" folder (game data stays out of the walk)
+PORT_FILE_MAX = 64 << 20
+PORT_ITEM_MAX = 256 << 20
 CURRENT_GAME = os.environ.get("SCREENBRIDGE_CURRENT_GAME", "/run/archr/current-game")
 SAVING = "/run/archr/saving"
 # a game started outside runemu.sh still shows up by its process name
@@ -325,7 +358,191 @@ def _psp_item(cid, label, root, rel_savedata, name, names):
     }
 
 
-def scan(cards=None, ra_saves=RA_SAVES) -> list:
+# -- ports: each game keeps its saves in its own folder -----------------------------------------
+def safe_rel(name: str) -> bool:
+    """A relative path inside a port's folder ("conf/user1.dat"): no way out, no absolute path."""
+    if not name or "\\" in name or "\0" in name or name.startswith("/"):
+        return False
+    parts = name.split("/")
+    return all(p and p not in (".", "..") for p in parts)
+
+
+def _port_noise(name: str) -> bool:
+    return bool(PORT_NOISE_FILES.search(name)) or name.startswith(".sb-")
+
+
+def _port_collect(folder: str, rel: str, out: dict):
+    """Every save-ish file under folder/rel (file or folder) into out {relpath: stat}."""
+    p = os.path.join(folder, rel)
+    if os.path.isfile(p):
+        if not _port_noise(os.path.basename(p)):
+            try:
+                st = os.stat(p)
+            except OSError:
+                return
+            if 0 < st.st_size <= PORT_FILE_MAX:
+                out[rel] = st
+        return
+    for d, dirs, files in os.walk(p):
+        dirs[:] = [x for x in dirs if x.lower() not in PORT_NOISE_DIRS - PORT_SAVE_DIRS and not x.startswith(".nx")]
+        for f in files:
+            if _port_noise(f):
+                continue
+            fp = os.path.join(d, f)
+            try:
+                st = os.stat(fp)
+            except OSError:
+                continue
+            if 0 < st.st_size <= PORT_FILE_MAX:
+                out[os.path.relpath(fp, folder).replace(os.sep, "/")] = st
+
+
+def port_save_files(folder: str) -> dict:
+    """{path inside the port folder: stat} of the game's saves."""
+    import glob
+    out = {}
+    for pat in PORT_SAVE_GLOBS:
+        for hit in glob.glob(os.path.join(glob.escape(folder), pat)):
+            rel = os.path.relpath(hit, folder).replace(os.sep, "/")
+            dirs = rel.split("/") if os.path.isdir(hit) else rel.split("/")[:-1]
+            if not any(x.lower() in PORT_NOISE_DIRS - PORT_SAVE_DIRS for x in dirs):  # home/il2cpp is the game
+                _port_collect(folder, rel, out)
+    for d, dirs, files in os.walk(folder):
+        depth = d[len(folder):].count(os.sep)
+        keep = []
+        for x in dirs:
+            lx = x.lower()
+            if lx in PORT_SAVE_DIRS:
+                _port_collect(folder, os.path.relpath(os.path.join(d, x), folder).replace(os.sep, "/"), out)
+            elif depth < PORT_DEPTH - 1 and lx not in PORT_NOISE_DIRS and not x.startswith("."):
+                keep.append(x)
+        dirs[:] = keep
+    total, kept = 0, {}
+    for rel in sorted(out, key=lambda r: -out[r].st_mtime):  # over the limit: the newest files stay
+        total += out[rel].st_size
+        if total > PORT_ITEM_MAX:
+            break
+        kept[rel] = out[rel]
+    return kept
+
+
+_PORT_TITLES: dict = {}
+
+
+def port_titles(ports_dir: str) -> dict:
+    """{port folder: (title, image path)} from the menu's gamelist.xml and the launch scripts."""
+    try:
+        key = (ports_dir, os.path.getmtime(ports_dir))
+    except OSError:
+        return {}
+    if key in _PORT_TITLES:
+        return _PORT_TITLES[key]
+    games = {}
+    try:
+        root = ElementTree.parse(os.path.join(ports_dir, "gamelist.xml")).getroot()
+        for g in root.iter("game"):
+            path, name = (g.findtext("path") or "").strip(), (g.findtext("name") or "").strip()
+            if path.endswith(".sh") and name:
+                img = (g.findtext("image") or "").strip()
+                games[os.path.basename(path)] = (name, os.path.normpath(os.path.join(ports_dir, img)) if img else None)
+    except (OSError, ElementTree.ParseError):
+        pass
+    try:
+        folders = [e.name for e in os.scandir(ports_dir) if e.is_dir() and not e.name.startswith(".")]
+        scripts = [e.name for e in os.scandir(ports_dir) if e.is_file() and e.name.endswith(".sh")]
+    except OSError:
+        folders, scripts = [], []
+    out = {}
+    for sh in scripts:
+        try:
+            with open(os.path.join(ports_dir, sh), "rb") as f:
+                text = f.read(16384).decode("utf-8", "replace")
+        except OSError:
+            continue
+        # the folder the script runs: the longest folder name it mentions as a path part
+        hits = [d for d in folders if d.lower() not in PORT_SKIP and d in text  # cheap test first
+                and re.search(r'[/"\'$}]' + re.escape(d) + r'(?:[/"\'\s]|$)', text)]
+        if not hits:
+            continue
+        d = max(hits, key=len)
+        title, img = games.get(sh, (nice_title(os.path.splitext(sh)[0]), None))
+        img = img if img and os.path.isfile(img) else None
+        tid = TITLE_ID.search(text)
+        if tid:  # one folder, several 3DS games (pocket-native): one title per game
+            out[f"{d}#{tid.group(1).upper()}"] = (title, img)
+        if d not in out or sh in games:
+            out[d] = (title, img)
+    _PORT_TITLES.clear()
+    _PORT_TITLES[key] = out
+    return out
+
+
+def _port_games(folder: str) -> list:
+    """3DS title ids when one port folder holds several games (pocket-native packs)."""
+    try:
+        ids = [e.name.upper() for e in os.scandir(os.path.join(folder, "games")) if e.is_dir()
+               and TITLE_ID.fullmatch(e.name)]
+    except OSError:
+        return []
+    return sorted(ids) if len(ids) > 1 else []
+
+
+def _port_item(cid, label, root, name, names, titles=None, tid="", files=None):
+    folder = os.path.join(root, PORTS_DIR, name)
+    if files is None:
+        files = port_save_files(folder)
+        if tid:
+            files = {k: v for k, v in files.items() if k.upper().startswith(f"GAMES/{tid}/")}
+    if not files:
+        return None
+    if titles is None:
+        titles = port_titles(os.path.join(root, PORTS_DIR))
+    title, img = titles.get(f"{name}#{tid}" if tid else name,
+                            titles.get(name, (nice_title(name), None)) if not tid else (f"{nice_title(name)} ({tid})", None))
+    rel = f"{PORTS_DIR}/{name}"
+    tops = sorted({f.split("/")[0] if "/" in f else f for f in files})
+    detail = ", ".join(tops[:3]) + (f" e mais {len(tops) - 3}" if len(tops) > 3 else "")
+    return {
+        "id": _id(cid, folder, tid), "ref": f"{cid}:{rel}" + (f"#{tid}" if tid else ""), "kind": "port",
+        "system": PORTS_DIR, "system_name": names.get(PORTS_DIR, "Ports"), "game": title,
+        "code": name + (f"#{tid}" if tid else ""),
+        "detail": f"{len(files)} arquivo(s) em {detail}", "card": cid, "card_label": label,
+        "rel": rel, "path": folder, "files": len(files), "size": sum(st.st_size for st in files.values()),
+        "mtime": int(max(st.st_mtime for st in files.values())), "has_rom": True, "rom": "",
+        "image": img, "pfiles": sorted(files),
+    }
+
+
+def scan_ports(card_roots, names) -> list:
+    items = []
+    for cid, label, root in card_roots:
+        pdir = os.path.join(root, PORTS_DIR)
+        if not os.path.isdir(pdir):
+            continue
+        titles = port_titles(pdir)
+        try:
+            folders = sorted(e.name for e in os.scandir(pdir) if e.is_dir())
+        except OSError:
+            continue
+        for name in folders:
+            if name.startswith(".") or name.lower() in PORT_SKIP:
+                continue
+            tids = _port_games(os.path.join(pdir, name))
+            if not tids:
+                it = _port_item(cid, label, root, name, names, titles)
+                if it:
+                    items.append(it)
+                continue
+            files = port_save_files(os.path.join(pdir, name))
+            for tid in tids:
+                sub = {k: v for k, v in files.items() if k.upper().startswith(f"GAMES/{tid}/")}
+                it = _port_item(cid, label, root, name, names, titles, tid, sub)
+                if it:
+                    items.append(it)
+    return items
+
+
+def scan(cards=None, ra_saves=RA_SAVES, ports=False) -> list:
     names = system_names()
     croots = roots(cards)
     items = []
@@ -356,6 +573,8 @@ def scan(cards=None, ra_saves=RA_SAVES) -> list:
                 it = _psp_item(cid, label, root, rel, name, names)
                 if it:
                     items.append(it)
+    if ports:
+        items += scan_ports(croots, names)
     if ra_saves and os.path.isdir(ra_saves[2]):
         for f in sorted(os.listdir(ra_saves[2])):
             p = os.path.join(ra_saves[2], f)
@@ -385,6 +604,11 @@ def item_from(ref: str, cards=None, ra_saves=RA_SAVES):
     for c, label, root in roots(cards):
         if c != cid:
             continue
+        prel, _, tid = rel.partition("#")
+        if os.path.dirname(prel) == PORTS_DIR and os.path.isdir(os.path.join(root, prel)):
+            if tid and not TITLE_ID.fullmatch(tid):
+                return None
+            return _port_item(c, label, root, os.path.basename(prel), names, tid=tid.upper())
         p = os.path.join(root, rel)
         if os.path.isdir(p):
             parent = os.path.dirname(rel)
@@ -402,6 +626,8 @@ def key_of(item: dict) -> str:
     """The same save wherever it is (either card, the PC folder): "psp/<save folder>" or "<system>/<file>"."""
     if item["kind"] == "psp":
         return "psp/" + (item.get("code") or os.path.basename(item["rel"].rstrip("/")))
+    if item["kind"] == "port":
+        return "port/" + (item.get("code") or os.path.basename(item["rel"].rstrip("/")))
     return f"{item.get('system', '')}/{os.path.basename(item['rel'])}"
 
 
@@ -426,7 +652,7 @@ def item_hash(item: dict) -> str:
 
 def public(item: dict, with_hash: bool = True) -> dict:
     """What the page gets (no absolute paths)."""
-    out = {k: v for k, v in item.items() if k not in ("path", "image")}
+    out = {k: v for k, v in item.items() if k not in ("path", "image", "pfiles")}
     out["image"] = bool(item.get("image"))
     out["key"] = key_of(item)
     if with_hash:
@@ -440,15 +666,37 @@ def _item_files(item: dict) -> list:
     if item["kind"] == "psp":
         return [(os.path.join(item["path"], f), f) for f in sorted(os.listdir(item["path"]))
                 if os.path.isfile(os.path.join(item["path"], f))]
+    if item["kind"] == "port":
+        return [(os.path.join(item["path"], *f.split("/")), f) for f in item["pfiles"]]
     return [(item["path"], os.path.basename(item["path"]))]
 
 
-def pack(items: list, out, host: str = "") -> int:
+def console_id(path: str = "/etc/machine-id") -> dict:
+    """Which console the saves came from: {"id": short and stable, "name": shown to people}.
+    The PC app files every backup under it, so saves of two consoles stay apart."""
+    import hashlib
+    raw = ""
+    for p in (os.environ.get("SCREENBRIDGE_MACHINE_ID", ""), path, "/var/lib/dbus/machine-id"):
+        if p and os.path.isfile(p):
+            try:
+                with open(p) as f:
+                    raw = f.read().strip()
+            except OSError:
+                continue
+            if raw:
+                break
+    node = os.uname().nodename if hasattr(os, "uname") else ""
+    name = os.environ.get("SCREENBRIDGE_CONSOLE_NAME", "").strip() or node or "Console"
+    return {"id": hashlib.sha256((raw or node).encode()).hexdigest()[:12] if (raw or node) else "", "name": name[:60]}
+
+
+def pack(items: list, out, host: str = "", console: dict = None) -> int:
     """Write a zip of the items to the binary stream `out`; returns how many."""
-    manifest = {"screenbridge_saves": 1, "created": int(time.time()), "host": host, "items": []}
+    manifest = {"screenbridge_saves": 1, "created": int(time.time()), "host": host,
+                "console": console or {}, "items": []}
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
         for it in items:
-            arc_dir = f"{it['card']}/{it['rel']}" if it["kind"] == "psp" else f"{it['card']}/{os.path.dirname(it['rel'])}"
+            arc_dir = f"{it['card']}/{it['rel']}" if it["kind"] in ("psp", "port") else f"{it['card']}/{os.path.dirname(it['rel'])}"
             files = []
             for path, name in _item_files(it):
                 st = os.stat(path)
@@ -520,6 +768,19 @@ def _psp_target(card_roots):
     return None
 
 
+def _port_target(entry, card_roots):
+    """The port's folder on the console: the card it came from first, else any card that has it."""
+    name = entry.get("rel", "").replace("\\", "/").rstrip("/").split("/")[-1]
+    if not _safe_name(name):
+        return None
+    hits = [(cid != entry.get("card"), cid, label, root) for cid, label, root in card_roots
+            if os.path.isdir(os.path.join(root, PORTS_DIR, name))]
+    if not hits:
+        return None
+    _, cid, label, root = sorted(hits, key=lambda h: h[0])[0]
+    return cid, label, root, os.path.join(root, PORTS_DIR, name)
+
+
 def _entries_from_upload(path: str, name: str) -> list:
     """What was sent, as entries: {"kind", "system", "game", "detail", "card", "rel", "files": [(arc|None, name, mtime)]}."""
     lname = name.lower()
@@ -545,9 +806,10 @@ def _entries_from_upload(path: str, name: str) -> list:
                 raise SavesError("O manifest.json do zip está estragado.")
             out = []
             for it in (man.get("items") or [])[:MAX_UPLOAD_ITEMS]:
+                ok_name = safe_rel if it.get("kind") == "port" else _safe_name
                 files = [(f["arc"], f["name"], int(f.get("mtime") or 0)) for f in it.get("files") or []
-                         if f.get("arc") in names and _safe_name(f.get("name", ""))]
-                if files and it.get("kind") in ("file", "psp"):
+                         if f.get("arc") in names and ok_name(f.get("name", ""))]
+                if files and it.get("kind") in ("file", "psp", "port"):
                     out.append({"kind": it["kind"], "system": str(it.get("system", "")),
                                 "game": str(it.get("game", "")), "detail": str(it.get("detail", "")),
                                 "card": str(it.get("card", "")), "rel": str(it.get("rel", "")), "files": files})
@@ -592,7 +854,12 @@ def plan(path: str, name: str, cards=None) -> list:
                "system_name": names.get(e["system"], e["system"] or ""), "files": len(e["files"]),
                "mtime": max(f[2] for f in e["files"]) if e["files"] else 0}
         target = None
-        if e["kind"] == "psp":
+        if e["kind"] == "port":
+            t = _port_target(e, croots)
+            if t:
+                target = {"dir": t[3], "card_label": t[1], "shown": f"{t[1]}: {os.path.relpath(t[3], t[2])}"}
+                row["system_name"] = names.get(PORTS_DIR, "Ports")
+        elif e["kind"] == "psp":
             t = _psp_target(croots)
             if t:
                 dname = e["rel"].replace("\\", "/").rstrip("/").split("/")[-1]
@@ -622,7 +889,8 @@ def plan(path: str, name: str, cards=None) -> list:
                 row["game"] = nice_title(os.path.splitext(rom)[0])
         if not target:
             row.update(action="no_game", target="",
-                       why="O jogo não está no console. Copie o jogo antes e mande o save de novo.")
+                       why="O jogo não está no console. Copie o jogo antes e mande o save de novo."
+                       if e["kind"] != "port" else "Esse port não está no console. Instale o port antes e mande o save de novo.")
             out.append(row)
             continue
         row["target"] = target["shown"]
@@ -705,7 +973,8 @@ def apply(path: str, name: str, picks, backups: str, cards=None) -> dict:
             folder = row["_dir"]
             os.makedirs(folder, exist_ok=True)
             for arc, fname, mt in entries[row["n"]]["files"]:
-                dest = os.path.join(folder, fname)
+                dest = os.path.join(folder, *fname.split("/"))
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
                 if os.path.isfile(dest):  # keep what was there
                     if bdir is None:
                         bdir = backup_dir(backups)
@@ -713,7 +982,7 @@ def apply(path: str, name: str, picks, backups: str, cards=None) -> dict:
                     os.makedirs(os.path.join(bdir, os.path.dirname(rel)), exist_ok=True)
                     shutil.copy2(dest, os.path.join(bdir, rel))
                 data = zf.read(arc) if arc is not None else Path(path).read_bytes()
-                fd, tmp = tempfile.mkstemp(dir=folder, prefix=".sb-")
+                fd, tmp = tempfile.mkstemp(dir=os.path.dirname(dest), prefix=".sb-")
                 with os.fdopen(fd, "wb") as f:
                     f.write(data)
                     f.flush()
@@ -761,12 +1030,13 @@ def main(argv=None) -> int:
             json.dump(playing(), out)
         elif cmd == "list":
             p = playing()
-            json.dump({"playing": p["playing"], "game": p["game"],
-                       "items": [public(i) for i in scan()] if not p["playing"] else []}, out, ensure_ascii=False)
+            json.dump({"playing": p["playing"], "game": p["game"], "console": console_id(),
+                       "items": [public(i) for i in scan(ports="--ports" in args)] if not p["playing"] else []},
+                      out, ensure_ascii=False)
         elif cmd == "pack":
             require_idle()
-            if args == ["--all"]:
-                items = scan()
+            if args and args[0] == "--all":
+                items = scan(ports="--ports" in args)
             else:  # by "card:path" (fast: no scan) or by id
                 items = [i for i in (item_from(a) for a in args if ":" in a) if i]
                 ids = {a for a in args if ":" not in a}
@@ -775,7 +1045,7 @@ def main(argv=None) -> int:
             if not items:
                 raise SavesError("Nenhum save escolhido.")
             buf = io.BytesIO()
-            pack(items, buf, host=os.uname().nodename if hasattr(os, "uname") else "")
+            pack(items, buf, host=os.uname().nodename if hasattr(os, "uname") else "", console=console_id())
             sys.stdout.buffer.write(buf.getvalue())
         elif cmd == "image":
             item = item_from((args or [""])[0])

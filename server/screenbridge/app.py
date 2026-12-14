@@ -1104,7 +1104,8 @@ class App:
         # subprocess.run in a helper thread, not asyncio's subprocesses: on Python 3.7
         # those need the loop in the main thread to notice the child ending.
         import subprocess
-        env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parent.parent))
+        env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parent.parent),
+                   SCREENBRIDGE_CONSOLE_NAME=str(self.cfg.get("server", "name") or ""))  # backups say which console
 
         def run():
             return subprocess.run([sys.executable, "-m", "screenbridge.saves", *args], env=env,
@@ -1173,7 +1174,8 @@ class App:
                 except (ValueError, asyncio.IncompleteReadError, asyncio.TimeoutError):
                     return reply({"ok": False, "error": "JSON inválido"}, 400)
             if path == "/api/saves" and method == "GET":
-                return reply({"ok": True, **json.loads(await self.saves_worker("list"))})
+                ports = ["--ports"] if str(query.get("ports", [""])[0]) == "1" else []  # pages that keep port subfolders
+                return reply({"ok": True, **json.loads(await self.saves_worker("list", *ports))})
             if path == "/api/saves/image" and method == "GET":
                 data = await self.saves_worker("image", str(query.get("ref", [""])[0])[:400], timeout=20)
                 ctype = "image/png" if data[:4] == b"\x89PNG" else "image/jpeg"
@@ -1182,7 +1184,8 @@ class App:
                 refs = [str(i)[:400] for i in body.get("refs") or [] if ":" in str(i)][:5000]
                 if not refs and not body.get("all"):
                     return reply({"ok": False, "error": "Nenhum save escolhido."}, 400)
-                data = await self.saves_worker("pack", *(["--all"] if body.get("all") else refs), timeout=300)
+                every = ["--all"] + (["--ports"] if body.get("ports") else [])
+                data = await self.saves_worker("pack", *(every if body.get("all") else refs), timeout=300)
                 return self._respond(writer, 200, data, "application/zip")
             if path == "/api/saves/apply" and method == "POST":
                 token = str(body.get("upload", ""))
