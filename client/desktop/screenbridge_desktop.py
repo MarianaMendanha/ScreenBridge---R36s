@@ -17,6 +17,7 @@ Usage:  python screenbridge_desktop.py [--host 192.168.1.50:8090] [--port 47801]
 from __future__ import annotations
 
 import argparse
+import hashlib
 import http.server
 import json
 import os
@@ -24,9 +25,12 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import urllib.request
 import webbrowser
+import zipfile
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -36,7 +40,11 @@ HERE = Path(__file__).resolve().parent
 WEB_CANDIDATES = [HERE / "web", HERE.parent / "web"]
 if getattr(sys, "_MEIPASS", None):  # PyInstaller build (web/ is in _internal/)
     WEB_CANDIDATES.insert(0, Path(sys._MEIPASS) / "web")
-VERSION = "0.2.15"
+VERSION = "0.2.16"
+REPO = "MarianaMendanha/ScreenBridge---R36s"
+MANIFEST_URL = f"https://github.com/{REPO}/releases/latest/download/latest.json"
+WINDOW: dict = {"proc": None}  # the app window (closed before an update restarts the launcher)
+SEEN = {"t": time.monotonic()}  # last request from the page (it checks in every 15 s)
 
 
 def find_web_root() -> Path:
@@ -391,6 +399,125 @@ def open_folder(p: Path) -> None:
         subprocess.Popen(["xdg-open", str(p)])
 
 
+# -- updates of this PC app ---------------------------------------------------------------------
+# The release writes latest.json (tools/make_manifest.py) with the Windows zip's URL, size and
+# SHA-256. The Windows app (PyInstaller folder) updates itself in place: the new files are
+# checked, a small script waits for this app to close, copies them over the same folder
+# (so shortcuts keep working and no second copy is left around) and opens the app again.
+# The previous files are kept in %LOCALAPPDATA%\ScreenBridge\previous.
+WIN_FOLDER = "ScreenBridge-Windows"  # folder inside the Windows zip (tools/build_exe.py)
+_update_cache: dict = {"t": 0.0, "info": None}
+_update_state: dict = {"busy": False, "error": ""}
+
+
+def parse_version(v: str) -> tuple:
+    out = []
+    for part in str(v or "").strip().lstrip("vV").split("."):
+        digits = "".join(c for c in part if c.isdigit())
+        out.append(int(digits or 0))
+    return tuple(out)
+
+
+def app_folder() -> Path | None:
+    """Folder of the Windows app (ScreenBridge.exe), or None when not running as that app."""
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return None
+
+
+def fetch(url: str, timeout: float = 10.0) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": f"ScreenBridge-desktop/{VERSION}"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def check_update(force: bool = False, get=fetch) -> dict:
+    """{current, latest, newer, page, can_install, error}; asks GitHub at most every 30 min."""
+    now = time.monotonic()
+    if not force and _update_cache["info"] is not None and now - _update_cache["t"] < 1800:
+        return _update_cache["info"]
+    info = {"current": VERSION, "latest": None, "newer": False, "page": f"https://github.com/{REPO}/releases/latest",
+            "can_install": False, "error": ""}
+    try:
+        m = json.loads(get(MANIFEST_URL))
+        info["latest"] = str(m.get("version") or "")
+        info["page"] = m.get("page") or info["page"]
+        info["newer"] = parse_version(info["latest"]) > parse_version(VERSION)
+        win = m.get("windows") or {}
+        info["can_install"] = bool(info["newer"] and app_folder() is not None and win.get("url") and win.get("sha256"))
+        info["_windows"] = win
+    except Exception as e:  # noqa: BLE001 - offline, GitHub down, bad JSON: just no notice
+        info["error"] = str(e)
+    _update_cache.update(t=now, info=info)
+    return info
+
+
+def download_checked(asset: dict, dest: Path, get=fetch) -> Path:
+    data = get(asset["url"], timeout=120)
+    if asset.get("size") and len(data) != int(asset["size"]):
+        raise ValueError(f"download incompleto ({len(data)} de {asset['size']} bytes)")
+    if hashlib.sha256(data).hexdigest() != str(asset["sha256"]).lower():
+        raise ValueError("o arquivo baixado não confere (SHA-256)")
+    dest.write_bytes(data)
+    return dest
+
+
+def unpack_windows(zip_path: Path, into: Path) -> Path:
+    """Extract the Windows zip; returns the folder with ScreenBridge.exe."""
+    with zipfile.ZipFile(zip_path) as zf:
+        for n in zf.namelist():  # nothing may land outside `into`
+            if n.startswith(("/", "\\")) or ".." in Path(n).parts:
+                raise ValueError(f"caminho inválido no zip: {n}")
+        zf.extractall(into)
+    new = into / WIN_FOLDER
+    if not (new / "ScreenBridge.exe").is_file():
+        raise ValueError("ScreenBridge.exe não está no pacote")
+    return new
+
+
+def swap_script(pid: int, new: Path, app: Path, keep: Path, work: Path) -> str:
+    """Windows batch: wait for this app to close, keep a copy of it, put the new files in the
+    same folder (robocopy /MIR: removed files go too) and open it again."""
+    return "\r\n".join([
+        "@echo off",
+        ":wait",
+        f'tasklist /FI "PID eq {pid}" 2>nul | find "{pid}" >nul && (timeout /t 1 /nobreak >nul & goto wait)',
+        f'robocopy "{app}" "{keep}" /MIR /R:3 /W:1 /NFL /NDL /NJH /NJS /NP >nul',
+        f'robocopy "{new}" "{app}" /MIR /R:10 /W:1 /NFL /NDL /NJH /NJS /NP >nul',
+        "if errorlevel 8 (",
+        f'  robocopy "{keep}" "{app}" /MIR /R:10 /W:1 /NFL /NDL /NJH /NJS /NP >nul',
+        ")",
+        f'start "" "{app / "ScreenBridge.exe"}"',
+        f'rmdir /s /q "{work}"',
+        "",
+    ])
+
+
+def install_update(info: dict) -> None:
+    """Download and check the new Windows app, then hand over to the swap script and quit."""
+    app = app_folder()
+    if app is None or not info.get("can_install"):
+        raise ValueError("a atualização automática é só para o app do Windows (ScreenBridge.exe)")
+    work = Path(tempfile.mkdtemp(prefix="screenbridge-update-"))
+    new = unpack_windows(download_checked(info["_windows"], work / "windows.zip"), work / "pkg")
+    keep = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "ScreenBridge" / "previous"
+    keep.parent.mkdir(parents=True, exist_ok=True)
+    bat = work / "update.cmd"
+    bat.write_text(swap_script(os.getpid(), new, app, keep, work), encoding="mbcs" if sys.platform == "win32" else "utf-8")
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+    subprocess.Popen(["cmd", "/c", str(bat)], cwd=tempfile.gettempdir(), creationflags=flags, close_fds=True)
+
+    def quit_for_update():
+        proc = WINDOW.get("proc")
+        if proc is not None:
+            try:
+                proc.terminate()  # the new version opens its own window
+            except OSError:
+                pass
+        os._exit(0)
+    threading.Timer(1.0, quit_for_update).start()
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     server_version = "ScreenBridgeDesktop/" + VERSION
     # Fixed types: on Windows Python takes them from the registry, where .js/.svg
@@ -503,6 +630,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._json({"error": str(e)}, 400)
 
     def do_GET(self):
+        SEEN["t"] = time.monotonic()
         path = self.path.split("?", 1)[0]
         if path.startswith(("/api/backup/", "/api/fs")):
             return self._backup("GET", path)
@@ -512,9 +640,27 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._json(discover())
         if path == "/api/share":
             return self._json(BRIDGE.status())
+        if path == "/api/update":
+            info = check_update(force=self._query().get("force") == "1")
+            return self._json({**{k: v for k, v in info.items() if not k.startswith("_")}, **_update_state})
         return super().do_GET()
 
+    def _update_post(self):
+        if not self._local():
+            return self._json({"error": "só neste PC"}, 403)
+        if _update_state["busy"]:
+            return self._json({"ok": False, "error": "já atualizando"}, 409)
+        _update_state.update(busy=True, error="")
+        try:
+            install_update(check_update(force=True))
+        except Exception as e:  # noqa: BLE001 - network, disk, bad package: the app keeps running
+            _update_state.update(busy=False, error=str(e))
+            return self._json({"ok": False, "error": str(e)}, 500)
+        return self._json({"ok": True, "restarting": True})
+
     def do_POST(self):
+        if self.path.split("?", 1)[0] == "/api/update":
+            return self._update_post()
         if self.path.split("?", 1)[0].startswith(("/api/backup/", "/api/fs")):
             return self._backup("POST", self.path.split("?", 1)[0])
         if self.path.split("?", 1)[0] != "/api/share":
@@ -624,9 +770,18 @@ def main(argv=None) -> int:
     print(f"ScreenBridge desktop {VERSION}: {url}")
     print("Close this window (or press Ctrl+C) to quit.")
     proc = None if args.no_window else open_window(url)
+    WINDOW["proc"] = proc
     try:
         if proc is not None:
+            t0 = time.monotonic()
             proc.wait()  # quit when the app window is closed
+            if time.monotonic() - t0 < 5:
+                # The browser handed the page to a window it already had open (same profile,
+                # e.g. one left from an earlier run) and its process ended at once. Stay while
+                # the page keeps checking in instead of quitting under it.
+                SEEN["t"] = time.monotonic()
+                while time.monotonic() - SEEN["t"] < 60:
+                    time.sleep(2)
             time.sleep(0.3)
         else:
             while True:

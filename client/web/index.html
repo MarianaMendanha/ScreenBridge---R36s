@@ -197,6 +197,13 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
         <button id="btn-share" class="btn"><span>Abrir no iPad/celular por este PC</span></button>
       </div>
       <p class="hint" id="share-hint">Use se o iPad ou o celular não abrem o endereço do console: alguns roteadores não deixam aparelhos do Wi‑Fi conversarem entre si, mas deixam falar com o PC. Este PC repassa a conexão (deixe o app aberto).</p>
+      <div id="pc-update" class="hidden">
+        <p class="hint" id="pc-update-text"></p>
+        <div class="row">
+          <button id="btn-pc-update" class="btn"><span>Atualizar o app do PC</span></button>
+          <a id="pc-update-page" class="link" target="_blank" rel="noopener">Ver novidades</a>
+        </div>
+      </div>
     </div>
   </section>
 

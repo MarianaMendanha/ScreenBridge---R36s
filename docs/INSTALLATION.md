@@ -86,6 +86,7 @@ Rode o diagnóstico **com um jogo aberto** (via SSH): ele salva `/tmp/screenbrid
 ## PC e iPad
 
 - **Windows (app)**: extraia `ScreenBridge-<versão>-windows.zip` e abra `ScreenBridge.exe` de dentro da pasta `ScreenBridge-Windows` (não tire ele de lá: a pasta `_internal` precisa estar junto). Se o Windows mostrar "O Windows protegeu o computador", clique em **Mais informações › Executar assim mesmo**: o aviso aparece para qualquer programa sem certificado de assinatura pago, não é vírus. Procura o console na rede (UDP 47800) e abre uma janela do Chrome (ou do Edge, se não tiver Chrome) em modo app. Permita no firewall (rede privada).
+- **Atualizar o app do Windows** (a partir da 0.2.16): quando sai uma versão nova, o app avisa ao abrir e mostra em ⚙ › Console o botão **Atualizar o app do PC**. Ele baixa o novo pacote, confere o SHA‑256 (do `latest.json` da release), fecha, troca os arquivos **na mesma pasta** (atalhos continuam valendo e não sobram cópias de versões antigas) e abre de novo. Uma cópia da versão anterior fica em `%LOCALAPPDATA%\ScreenBridge\previous`; se a cópia falhar, os arquivos antigos voltam. O pacote `-pc.zip` (Python) só avisa e aponta a página da versão.
 - **Windows/macOS/Linux (Python)**: `ScreenBridge.bat` ou `screenbridge-desktop.sh` do pacote `-pc.zip`, ou `python3 client/desktop/screenbridge_desktop.py`.
 - **Qualquer navegador**: `http://IP-DO-CONSOLE:8090/`.
 - **iPad**: escaneie o QR do console, abra no Safari e use *Compartilhar › Adicionar à Tela de Início*. O ícone abre em tela cheia, como um app.
