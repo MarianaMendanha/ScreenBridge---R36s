@@ -45,6 +45,7 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
   <symbol id="i-gear" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M10.3 3.6h3.4l.5 2.3 1.6.9 2.2-.8 1.7 2.9-1.7 1.6v1.9l1.7 1.6-1.7 2.9-2.2-.8-1.6.9-.5 2.3h-3.4l-.5-2.3-1.6-.9-2.2.8-1.7-2.9 1.7-1.6v-1.9L4.3 8.9 6 6l2.2.8 1.6-.9z"/><circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
   <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4.5 9V5.8c0-.7.6-1.3 1.3-1.3H9M15 4.5h3.2c.7 0 1.3.6 1.3 1.3V9M19.5 15v3.2c0 .7-.6 1.3-1.3 1.3H15M9 19.5H5.8c-.7 0-1.3-.6-1.3-1.3V15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
   <symbol id="i-save" viewBox="0 0 24 24"><path d="M5.5 4.5h10.3l3.7 3.7v10.3c0 .6-.4 1-1 1h-13c-.6 0-1-.4-1-1v-13c0-.6.4-1 1-1z M8 4.5v4.3h7V4.5 M8 19.5v-5.3h8v5.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-close" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
   <symbol id="i-adjust" viewBox="0 0 24 24"><path d="M7 3.5v11.2c0 1.2 1 2.2 2.2 2.2h11.3M3.5 7h11.3c1.2 0 2.2 1 2.2 2.2v11.3" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
   <symbol id="i-rotl" viewBox="0 0 24 24"><path d="M5 9.5A7.5 7.5 0 1 1 6.6 17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M4.4 4.6v5.2h5.2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
@@ -157,11 +158,13 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
       <label class="check"><span>Mostrar só o que precisa de backup</span><input id="saves-only-missing" type="checkbox" class="switch"></label>
       <div class="row"><button id="saves-dl-all" class="btn primary">Baixar todos (.zip)</button><button id="saves-dl-sel" class="btn">Baixar os marcados</button><button id="saves-refresh" class="btn">Atualizar</button></div>
       <div id="saves-zip-bar" class="save-bar hidden"><i></i></div>
+      <div class="row saves-fold-row"><button id="saves-fold" class="btn ghost small-btn" data-list="saves-list">Expandir tudo</button></div>
       <div id="saves-list" class="saves-list"></div>
     </div>
 
     <h3>Mandar para o console</h3>
     <div class="group">
+      <div class="row saves-fold-row"><label id="saves-console-box" class="saves-console hidden">Console <select id="saves-console"></select></label><button id="saves-fold-v" class="btn ghost small-btn" data-list="saves-versions">Expandir tudo</button></div>
       <div id="saves-versions" class="saves-list"></div>
       <p class="hint">Ou escolha um arquivo: o .zip de backup, um save (.srm, .sav, .dsv…) ou um .zip com pastas de save do PSP. Antes de gravar, você vê o que vai para onde.</p>
       <div class="row"><button id="saves-file-btn" class="btn">Escolher arquivo…</button></div>

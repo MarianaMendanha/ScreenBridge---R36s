@@ -9,10 +9,13 @@ The encoder takes YUV 4:2:0, not RGB, so the colour conversion stays on the
 CPU: libjpeg-turbo's tjEncodeYUVPlanes (NEON) writes it straight into the
 encoder's own buffers (no extra copy).
 
-Used for the big pictures only (whole frames and large patches). Small patches
-keep libjpeg-turbo: they are cheap anyway and every size change means
-reconfiguring the hardware. 4:4:4 also stays in software (the hardware does
-4:2:0 only). Any error from the driver switches the hardware off for the rest
+Used for whole frames and for patches of a few fixed heights (BUCKETS): the
+delta encoder widens a changed run of rows to the next of those heights with
+rows of the current picture (align()), and each height keeps its own encoder
+context (every open() of the V4L2 node is a separate context), so nothing is
+reconfigured from frame to frame. Patches of 1 or 2 strips stay in
+libjpeg-turbo: they are cheap anyway. 4:4:4 also stays in software (the
+hardware does 4:2:0 only). Any error from the driver switches the hardware off for the rest
 of the run and libjpeg-turbo takes over, so a kernel without the driver, or
 with a different one, only loses the speed-up.
 """
@@ -28,7 +31,7 @@ import os
 import select
 import struct
 
-from ..capture.base import Frame
+from ..capture.base import Frame, frame_address
 from .encoder import TJPF, EncoderError, TurboJpegEncoder
 
 log = logging.getLogger("screenbridge.hwjpeg")
@@ -128,32 +131,32 @@ class _Buf:
         self.maps = []
 
 
-class HantroJpegEncoder:
-    name = "hantro"
-    TIMEOUT_S = 0.5
+class _Context:
+    """One encoder context, configured once for one picture size."""
 
-    def __init__(self, device: str | None = None, soft: TurboJpegEncoder | None = None):
-        self.soft = soft or TurboJpegEncoder()
-        self.device = device or find_device()
-        if not self.device:
-            raise EncoderError("no Hantro JPEG encoder (/dev/video*)")
-        self.path = f"{self.device} + {self.soft.path}"
-        lib = self.soft.lib
-        if not hasattr(lib, "tjEncodeYUVPlanes"):
-            raise EncoderError("libturbojpeg without tjEncodeYUVPlanes")
-        lib.tjEncodeYUVPlanes.restype = ctypes.c_int
-        lib.tjEncodeYUVPlanes.argtypes = [
-            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-            ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_int), ctypes.c_int, ctypes.c_int]
-        self.fd = os.open(self.device, os.O_RDWR | os.O_NONBLOCK)
-        self.size = None
+    def __init__(self, device: str, w: int, h: int):
+        self.fd = os.open(device, os.O_RDWR | os.O_NONBLOCK)
+        self.size = (w, h)
         self.quality = None
         self.out = self.cap = None
-        self.disabled = None
-        self.largest = 0
-        self.hw_frames = 0
+        try:
+            w2, h2, strides = self._s_fmt(OUT, YM12, w, h, 3)
+            if (w2, h2) != (w, h) or len(strides) != 3:
+                raise EncoderError(f"hardware wants {w2}x{h2}, not {w}x{h}")
+            self._s_fmt(CAP, JPEG, w, h, 1)
+            self._reqbufs(OUT, 1)
+            self._reqbufs(CAP, 1)
+            self.out = _Buf(self.fd, OUT, 3)
+            self.cap = _Buf(self.fd, CAP, 1)
+            self.strides = (ctypes.c_int * 3)(*strides)
+            self.plane_ptrs = (ctypes.c_void_p * 3)(*self.out.addrs)
+            self.used = [strides[0] * h, strides[1] * h // 2, strides[2] * h // 2]
+            for t in (OUT, CAP):
+                fcntl.ioctl(self.fd, STREAMON, struct.pack("I", t))
+        except Exception:
+            self.close()
+            raise
 
-    # -- hardware setup ---------------------------------------------------------
     def _s_fmt(self, t, pf, w, h, nplanes):
         b = bytearray(208)
         struct.pack_into("I", b, 0, t)
@@ -169,8 +172,16 @@ class HantroJpegEncoder:
         struct.pack_into("III", b, 0, n, t, MEM_MMAP)
         fcntl.ioctl(self.fd, REQBUFS, b)
 
-    def _teardown(self):
-        if self.size is None:
+    def set_quality(self, q):
+        q = max(5, min(100, int(q)))
+        if q != self.quality:
+            c = bytearray(8)
+            struct.pack_into("Ii", c, 0, CID_JPEG_QUALITY, q)
+            fcntl.ioctl(self.fd, S_CTRL, c)
+            self.quality = q
+
+    def close(self):
+        if self.fd < 0:
             return
         for t in (OUT, CAP):
             try:
@@ -186,43 +197,71 @@ class HantroJpegEncoder:
                 self._reqbufs(t, 0)
             except OSError:
                 pass
-        self.size = None
-        self.quality = None
+        try:
+            os.close(self.fd)
+        except OSError:
+            pass
+        self.fd = -1
 
-    def _configure(self, w, h):
-        self._teardown()
-        w2, h2, strides = self._s_fmt(OUT, YM12, w, h, 3)
-        if (w2, h2) != (w, h) or len(strides) != 3:
-            raise EncoderError(f"hardware wants {w2}x{h2}, not {w}x{h}")
-        self._s_fmt(CAP, JPEG, w, h, 1)
-        self._reqbufs(OUT, 1)
-        self._reqbufs(CAP, 1)
-        self.out = _Buf(self.fd, OUT, 3)
-        self.cap = _Buf(self.fd, CAP, 1)
-        self.strides = (ctypes.c_int * 3)(*strides)
-        self.plane_ptrs = (ctypes.c_void_p * 3)(*self.out.addrs)
-        self.used = [strides[0] * h, strides[1] * h // 2, strides[2] * h // 2]
-        for t in (OUT, CAP):
-            fcntl.ioctl(self.fd, STREAMON, struct.pack("I", t))
-        self.size = (w, h)
 
-    def _set_quality(self, q):
-        q = max(5, min(100, int(q)))
-        if q != self.quality:
-            c = bytearray(8)
-            struct.pack_into("Ii", c, 0, CID_JPEG_QUALITY, q)
-            fcntl.ioctl(self.fd, S_CTRL, c)
-            self.quality = q
+class HantroJpegEncoder:
+    name = "hantro"
+    TIMEOUT_S = 0.5
+    # Patch heights encoded in hardware (multiples of the 16-row strip). A run
+    # of changed rows is widened to the next one; above the last, more than
+    # 70% of the screen changed and the whole frame is sent anyway.
+    BUCKETS = (48, 64, 96, 128, 192, 256, 336)
+    MIN_ROWS = 48           # 1-2 strips: libjpeg-turbo (cheap, no hardware round trip)
+    MAX_CONTEXTS = 8
 
-    # -- encoding ---------------------------------------------------------------
+    def __init__(self, device: str | None = None, soft: TurboJpegEncoder | None = None):
+        self.soft = soft or TurboJpegEncoder()
+        self.device = device or find_device()
+        if not self.device:
+            raise EncoderError("no Hantro JPEG encoder (/dev/video*)")
+        self.path = f"{self.device} + {self.soft.path}"
+        lib = self.soft.lib
+        if not hasattr(lib, "tjEncodeYUVPlanes"):
+            raise EncoderError("libturbojpeg without tjEncodeYUVPlanes")
+        lib.tjEncodeYUVPlanes.restype = ctypes.c_int
+        lib.tjEncodeYUVPlanes.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+            ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_int), ctypes.c_int, ctypes.c_int]
+        self.contexts: dict = {}   # (w, h) -> _Context, oldest use first
+        self.disabled = None
+        self.largest = 0
+        self.width = 0             # width of the whole frames seen
+        self.hw_frames = 0
+
+    # -- which pictures go to the hardware -------------------------------------------
+    def usable(self, frame: Frame, subsampling: str) -> bool:
+        return (not self.disabled and subsampling in ("420", "") and frame.fmt in TJPF
+                and frame.width % 16 == 0 and frame.width >= 96)
+
+    def align(self, y0: int, y1: int, height: int):
+        """Widen rows [y0, y1) of a `height`-row frame to a hardware height
+        (see BUCKETS), staying inside the frame. Unchanged when the run is
+        small (software) or no height fits (bigger than the last)."""
+        rows = y1 - y0
+        if self.disabled or rows < self.MIN_ROWS or rows >= height:
+            return y0, y1
+        for b in self.BUCKETS:
+            if b >= rows:
+                if b >= height:
+                    return y0, y1
+                if y0 + b <= height:
+                    return y0, y0 + b
+                return height - b, height
+        return y0, y1
+
     def wants(self, frame: Frame, subsampling: str) -> bool:
-        if self.disabled or subsampling not in ("420", "") or frame.fmt not in TJPF:
+        if not self.usable(frame, subsampling):
             return False
-        if frame.width % 16 or frame.height % 16 or frame.width < 64 or frame.height < 64:
+        if frame.height % 16 or frame.height < 32:
             return False
         area = frame.width * frame.height
         self.largest = max(self.largest, area)
-        return area * 2 >= self.largest  # whole frames and big patches
+        return area * 2 >= self.largest or (frame.height in self.BUCKETS and frame.height >= self.MIN_ROWS)
 
     def encode(self, frame: Frame, quality: int, subsampling: str = "420") -> bytes:
         if not self.wants(frame, subsampling):
@@ -232,42 +271,48 @@ class HantroJpegEncoder:
         except (OSError, EncoderError) as e:
             self.disabled = str(e)
             log.warning("hardware JPEG off (%s): using %s", e, self.soft.name)
-            try:
-                self._teardown()
-            except OSError:
-                pass
+            self._close_all()
             return self.soft.encode(frame, quality, subsampling)
 
+    # -- hardware ------------------------------------------------------------------------
+    def _context(self, w: int, h: int) -> _Context:
+        key = (w, h)
+        ctx = self.contexts.pop(key, None)
+        if ctx is None:
+            ctx = _Context(self.device, w, h)
+            while len(self.contexts) >= self.MAX_CONTEXTS:
+                self.contexts.pop(next(iter(self.contexts))).close()
+        self.contexts[key] = ctx  # most recently used last
+        return ctx
+
     def _encode_hw(self, frame: Frame, quality: int) -> bytes:
-        if self.size != (frame.width, frame.height):
-            self._configure(frame.width, frame.height)
-        self._set_quality(quality)
-        src = frame.data
-        if isinstance(src, memoryview) and not src.readonly:
-            src_buf = (ctypes.c_char * len(src)).from_buffer(src)
-        elif isinstance(src, (bytes, memoryview)):
-            src_buf = ctypes.c_char_p(bytes(src))
-        else:
-            src_buf = (ctypes.c_char * len(src)).from_buffer(src)
+        ctx = self._context(frame.width, frame.height)
+        ctx.set_quality(quality)
+        addr, _keep = frame_address(frame)  # read in place, no copy
         lib = self.soft.lib
-        rc = lib.tjEncodeYUVPlanes(self.soft.handle, ctypes.cast(src_buf, ctypes.c_void_p), frame.width,
-                                   frame.pitch, frame.height, TJPF[frame.fmt], self.plane_ptrs, self.strides,
+        rc = lib.tjEncodeYUVPlanes(self.soft.handle, ctypes.c_void_p(addr), frame.width,
+                                   frame.pitch, frame.height, TJPF[frame.fmt], ctx.plane_ptrs, ctx.strides,
                                    TJSAMP_420, 2048)
         if rc != 0:
             raise EncoderError("tjEncodeYUVPlanes failed")
-        self.cap.queue([0])
-        self.out.queue(self.used)
-        if not select.select([self.fd], [], [], self.TIMEOUT_S)[0]:
+        ctx.cap.queue([0])
+        ctx.out.queue(ctx.used)
+        if not select.select([ctx.fd], [], [], self.TIMEOUT_S)[0]:
             raise EncoderError("hardware encoder timed out")
-        n = self.cap.dequeue()
-        self.out.dequeue()
-        if n < 4 or self.cap.maps[0][:2] != b"\xff\xd8":
+        n = ctx.cap.dequeue()
+        ctx.out.dequeue()
+        if n < 4 or ctx.cap.maps[0][:2] != b"\xff\xd8":
             raise EncoderError("hardware returned no JPEG")
         self.hw_frames += 1
-        return self.cap.maps[0][:n]
+        return ctx.cap.maps[0][:n]
+
+    def _close_all(self):
+        for ctx in self.contexts.values():
+            try:
+                ctx.close()
+            except OSError:
+                pass
+        self.contexts.clear()
 
     def close(self):
-        try:
-            self._teardown()
-        finally:
-            os.close(self.fd)
+        self._close_all()

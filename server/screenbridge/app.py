@@ -67,6 +67,7 @@ def port80_owner() -> str:
     return ""
 
 SCALES = (1.0, 0.75, 0.5)
+CABLE_LINKS = ("usb", "ethernet")  # viewers that get the sound as PCM instead of Opus
 PING_AFTER_S = 5.0          # quiet viewer: send a protocol ping (browsers answer it themselves)
 AUDIO_BACKLOG = 256 * 1024  # sound queued for a viewer that is not reading: stop adding
 
@@ -283,9 +284,24 @@ class FramePump(threading.Thread):
                 self.flip_paced = False
                 self.next_t = self.next_t + interval if now - self.next_t < interval else now + interval
                 break
-            time.sleep(self.POLL_S)
+            time.sleep(self._idle_wait(now, fps))
         self.last_grab = time.monotonic()
         self.tokens = max(0.0, self.tokens - 1.0)
+
+    def _idle_wait(self, now: float, fps: int) -> float:
+        """How long the pace loop may sleep before looking at the screen again.
+
+        While following a game's flips with less than one capture in the
+        budget, no flip can be taken until the budget refills (or the 250 ms
+        fallback is due), and a flip seen meanwhile would only be noted, not
+        captured. So sleep until one poll before that moment instead of
+        waking every 2 ms: no capture comes later after the game's flip, with
+        a fraction of the wake-ups (each one an ioctl and a turn of Python that competes
+        with the network loop for the interpreter)."""
+        if now - self.flip_seen >= 1.0 or self.tokens >= 1.0:
+            return self.POLL_S
+        until = min((1.0 - self.tokens) / fps, self.last_grab + 0.25 - now) - self.POLL_S
+        return min(max(self.POLL_S, until), 0.1)
 
     def refund(self):
         """A capture that brought nothing new costs no budget.
@@ -325,6 +341,12 @@ class FramePump(threading.Thread):
                 self.source.close()
             finally:
                 self.source = None
+            close = getattr(self.encoder, "close", None)
+            if close is not None:  # hardware encoder contexts: memory back while nobody watches
+                try:
+                    close()
+                except OSError:
+                    pass
 
     def run(self):
         app = self.app
@@ -356,21 +378,29 @@ class FramePump(threading.Thread):
             self.capture_ms.add(frame.capture_ms)
             self.cap_rate.add()
             force = app.force_frame
-            if skip_unchanged:
+            # With delta on, the strip comparison below already finds an
+            # unchanged frame (encode() returns None); a CRC of the whole frame
+            # first would read it once more for nothing. It still guards the
+            # paths that encode without comparing (delta off, downscaling).
+            if skip_unchanged and (not s.delta or s.scale < 0.999):
                 crc = zlib.crc32(frame.data)
                 if crc == self.last_crc and not force:
                     self.skipped += 1
                     self.refund()
                     continue
                 self.last_crc = crc
+            else:
+                self.last_crc = None
             app.force_frame = False
             try:
                 t0 = time.perf_counter()
                 scaled = scale_frame(frame, s.scale)
                 if force:
                     self.delta.reset()
+                usable = getattr(self.encoder, "usable", None)
+                align = self.encoder.align if usable and usable(scaled, s.subsampling) else None
                 res = self.delta.encode(scaled, self.seq + 1,
-                                        lambda f: self.encoder.encode(f, s.quality, s.subsampling), s.delta)
+                                        lambda f: self.encoder.encode(f, s.quality, s.subsampling), s.delta, align)
                 enc_ms = (time.perf_counter() - t0) * 1000.0
             except Exception as e:  # noqa: BLE001
                 self.error = f"encode failed: {e}"
@@ -643,6 +673,11 @@ class App:
             self.update_audio()
         elif t == "audio":  # this viewer plays the sound ("opus" / "pcm") or not
             c.audio = {"opus": CODEC_OPUS, "pcm": CODEC_PCM}.get(msg.get("codec"), 0)
+            if c.audio == CODEC_OPUS and c.link.get("kind") in CABLE_LINKS:
+                # Over a cable 1.5 Mbit/s of raw sound is nothing, and the
+                # console skips the Opus encoder (~5% of a core). Every viewer
+                # plays PCM (no decoder either, so no added delay).
+                c.audio = CODEC_PCM
             self.update_audio()
         elif t == "stop":
             c.streaming = False
@@ -1069,7 +1104,8 @@ class App:
         # subprocess.run in a helper thread, not asyncio's subprocesses: on Python 3.7
         # those need the loop in the main thread to notice the child ending.
         import subprocess
-        env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parent.parent))
+        env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parent.parent),
+                   SCREENBRIDGE_CONSOLE_NAME=str(self.cfg.get("server", "name") or ""))  # backups say which console
 
         def run():
             return subprocess.run([sys.executable, "-m", "screenbridge.saves", *args], env=env,
@@ -1138,7 +1174,8 @@ class App:
                 except (ValueError, asyncio.IncompleteReadError, asyncio.TimeoutError):
                     return reply({"ok": False, "error": "JSON inválido"}, 400)
             if path == "/api/saves" and method == "GET":
-                return reply({"ok": True, **json.loads(await self.saves_worker("list"))})
+                ports = ["--ports"] if str(query.get("ports", [""])[0]) == "1" else []  # pages that keep port subfolders
+                return reply({"ok": True, **json.loads(await self.saves_worker("list", *ports))})
             if path == "/api/saves/image" and method == "GET":
                 data = await self.saves_worker("image", str(query.get("ref", [""])[0])[:400], timeout=20)
                 ctype = "image/png" if data[:4] == b"\x89PNG" else "image/jpeg"
@@ -1147,7 +1184,8 @@ class App:
                 refs = [str(i)[:400] for i in body.get("refs") or [] if ":" in str(i)][:5000]
                 if not refs and not body.get("all"):
                     return reply({"ok": False, "error": "Nenhum save escolhido."}, 400)
-                data = await self.saves_worker("pack", *(["--all"] if body.get("all") else refs), timeout=300)
+                every = ["--all"] + (["--ports"] if body.get("ports") else [])
+                data = await self.saves_worker("pack", *(every if body.get("all") else refs), timeout=300)
                 return self._respond(writer, 200, data, "application/zip")
             if path == "/api/saves/apply" and method == "POST":
                 token = str(body.get("upload", ""))

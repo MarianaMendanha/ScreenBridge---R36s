@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import time
 from dataclasses import dataclass, field
 
@@ -21,6 +22,28 @@ class Frame:
     fmt: str
     t_capture: float = field(default_factory=lambda: time.monotonic() * 1000.0)  # ms
     capture_ms: float = 0.0
+    # Where the pixels live when `data` is a view into a bigger buffer (a patch
+    # of a captured frame): (buffer, byte offset). Lets the encoders read the
+    # rows in place instead of copying them out first.
+    src: object = None
+    src_off: int = 0
+
+
+def frame_address(frame: Frame):
+    """(address of the first pixel, object to keep alive while it is used).
+
+    No copy for bytes (the usual case: a captured frame or a patch of one) and
+    for writable buffers; a read-only view of anything else is copied once."""
+    buf, off = (frame.src, frame.src_off) if frame.src is not None else (frame.data, 0)
+    if isinstance(buf, bytes):
+        keep = ctypes.c_char_p(buf)  # points at the bytes object's own storage
+        return ctypes.cast(keep, ctypes.c_void_p).value + off, (buf, keep)
+    if isinstance(buf, memoryview) and buf.readonly:
+        buf = buf.tobytes()
+        keep = ctypes.c_char_p(buf)
+        return ctypes.cast(keep, ctypes.c_void_p).value + off, (buf, keep)
+    keep = (ctypes.c_char * len(buf)).from_buffer(buf)
+    return ctypes.addressof(keep) + off, keep
 
 
 class CaptureError(RuntimeError):

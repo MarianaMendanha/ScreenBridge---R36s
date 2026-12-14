@@ -229,12 +229,128 @@ class PcFolderTest(Base):
         with self.assertRaises(ValueError):
             desk.backup_zip(root, "../../etc")
 
+    def test_backups_say_which_console_newest_first(self):
+        root = desk.Path(self.base) / "Backups"
+        spyro = next(i for i in self.scan() if i["game"].startswith("Spyro"))
+        gow = next(i for i in self.scan() if i["kind"] == "psp")
+
+        def one(it, cid, name):
+            buf = io.BytesIO()
+            saves.pack([it], buf, console={"id": cid, "name": name})
+            return buf.getvalue()
+        desk.store_backup(root, one(spyro, "aaa111", "R36S sala"))
+        time.sleep(1.1)
+        desk.store_backup(root, one(gow, "aaa111", "R36S sala"))
+        self.assertTrue(desk.store_backup(root, one(spyro, "bbb222", "R36S quarto"))["same"])
+        idx = desk.backup_index(root)
+        self.assertEqual([v["game"] for v in idx][0], gow["game"])          # the newest first
+        sp = next(v for v in idx if v["key"] == saves.key_of(spyro))
+        self.assertEqual([c["id"] for c in sp["consoles"]], ["aaa111", "bbb222"])  # same save, both consoles
+        self.assertTrue(desk.store_backup(root, one(spyro, "bbb222", "R36S quarto"))["same"])
+        sp = next(v for v in desk.backup_index(root) if v["key"] == saves.key_of(spyro))
+        self.assertEqual(len(sp["consoles"]), 2)                            # not twice
+
+    def test_console_id_is_stable(self):
+        mid = os.path.join(self.base, "machine-id")
+        write(mid, b"0123456789abcdef\n")
+        with mock.patch.dict(os.environ, {"SCREENBRIDGE_CONSOLE_NAME": "Meu R36S", "SCREENBRIDGE_MACHINE_ID": ""}):
+            a, b = saves.console_id(mid), saves.console_id(mid)
+        self.assertEqual(a, b)
+        self.assertEqual((a["name"], len(a["id"])), ("Meu R36S", 12))
+
     def test_folder_names_work_on_windows(self):
         self.assertEqual(desk.safe_part('Pokémon: "Black"?'), "Pokémon_ _Black__")
         self.assertEqual(desk.safe_part("..."), "save")
         self.assertFalse(desk.safe_part("x" * 79 + " from Earth").endswith(" "))
         listing = desk.list_dir(self.base)
         self.assertIn("tf1", listing["dirs"])
+
+
+class PortsTest(Base):
+    """Ports keep their saves inside their own folder, each in its own place."""
+
+    def setUp(self):
+        super().setUp()
+        t = time.time() - 86400
+        ports = os.path.join(self.tf1, "ports")
+        self.hk = os.path.join(ports, "hollowknight")
+        write(os.path.join(ports, "Hollow Knight.sh"), b'#!/bin/bash\nGAMEDIR="/$directory/ports/hollowknight"\n')
+        write(os.path.join(ports, "gamelist.xml"), b"<gameList><game><path>./Hollow Knight.sh</path>"
+              b"<name>Hollow Knight</name><image>./media/hk.png</image></game></gameList>")
+        write(os.path.join(ports, "media", "hk.png"), PNG)
+        write(os.path.join(self.hk, "conf", "user1.dat"), b"hk-save" * 40, t)
+        write(os.path.join(self.hk, "conf", "shared_prefs", "prefs.xml"), b"<prefs/>", t)
+        write(os.path.join(self.hk, "conf", "Player.log"), b"noise")                  # a log, not a save
+        write(os.path.join(self.hk, "gamedata", "Data", "level1.assets"), b"x" * 999)  # the game itself
+        pn = os.path.join(ports, "pocket-native 3ds")                                  # one folder, two games
+        for tid in ("0004000000055D00", "0004000000164800"):
+            write(os.path.join(pn, "games", tid, "data", "user", "savedata", "main"), tid.encode() * 9, t)
+        write(os.path.join(ports, "Pokemon X.sh"), b'exec "$(dirname "$0")/pocket-native 3ds/run.sh" 0004000000055D00\n')
+        write(os.path.join(ports, "PortMaster", "saves", "x.sav"), b"tool")            # PortMaster: not a game
+
+    def ports(self):
+        return {i["game"]: i for i in saves.scan(self.cards, ra_saves=None, ports=True) if i["kind"] == "port"}
+
+    def test_off_unless_asked(self):
+        self.assertFalse([i for i in self.scan() if i["kind"] == "port"])  # older PC apps would flatten them
+
+    def test_finds_port_saves_and_leaves_the_rest(self):
+        p = self.ports()
+        self.assertEqual(set(p), {"Hollow Knight", "Pokemon X", "pocket-native 3ds (0004000000164800)"})
+        hk = p["Hollow Knight"]
+        self.assertEqual(sorted(hk["pfiles"]), ["conf/shared_prefs/prefs.xml", "conf/user1.dat"])
+        self.assertEqual((hk["system_name"], hk["key"] if "key" in hk else saves.key_of(hk)), ("Ports", "port/hollowknight"))
+        self.assertTrue(hk["image"].endswith("hk.png"))
+        self.assertEqual(saves.item_from(hk["ref"], self.cards, ra_saves=None)["pfiles"], hk["pfiles"])
+        px = p["Pokemon X"]
+        self.assertEqual(px["pfiles"], ["games/0004000000055D00/data/user/savedata/main"])
+        self.assertEqual(saves.item_from(px["ref"], self.cards, ra_saves=None)["pfiles"], px["pfiles"])
+        self.assertIsNone(saves.item_from("tf1:ports/hollowknight#../../x", self.cards, ra_saves=None))
+
+    def test_round_trip_and_restore(self):
+        hk = self.ports()["Hollow Knight"]
+        path = self.zip_of([hk])
+        (row,) = saves.plan(path, "up.zip", self.cards)
+        self.assertEqual(row["action"], "same")
+        shutil.rmtree(os.path.join(self.hk, "conf"))
+        (row,) = saves.plan(path, "up.zip", self.cards)
+        self.assertEqual(row["action"], "new")
+        self.assertIn("ports/hollowknight", row["target"])
+        saves.apply(path, "up.zip", [0], os.path.join(self.base, "bk"), self.cards)
+        with open(os.path.join(self.hk, "conf", "user1.dat"), "rb") as f:
+            self.assertEqual(f.read(), b"hk-save" * 40)
+        self.assertTrue(os.path.isfile(os.path.join(self.hk, "conf", "shared_prefs", "prefs.xml")))
+        shutil.rmtree(self.hk)
+        self.assertEqual(saves.plan(path, "up.zip", self.cards)[0]["action"], "no_game")
+
+    def test_no_way_out_of_the_port(self):
+        z = os.path.join(self.base, "evil.zip")
+        man = {"version": 1, "items": [{"kind": "port", "card": "tf1", "rel": "ports/hollowknight", "system": "ports",
+                                        "game": "HK", "key": "port/hollowknight",
+                                        "files": [{"arc": "a", "name": "../../../evil.sav", "mtime": 1}]}]}
+        with zipfile.ZipFile(z, "w") as zf:
+            zf.writestr("manifest.json", json.dumps(man))
+            zf.writestr("a", b"x")
+        rows = saves.plan(z, "evil.zip", self.cards)
+        self.assertFalse([r for r in rows if r.get("kind") == "port"])
+        self.assertFalse(saves.safe_rel("conf/../../x") or saves.safe_rel("/etc/passwd") or saves.safe_rel("a\\b"))
+        self.assertTrue(saves.safe_rel("conf/shared_prefs/prefs.xml"))
+
+    def test_pc_keeps_the_subfolders_and_sends_them_back(self):
+        hk = self.ports()["Hollow Knight"]
+        buf = io.BytesIO()
+        saves.pack([hk], buf)
+        root = desk.Path(self.base) / "Backups"
+        self.assertFalse(desk.store_backup(root, buf.getvalue())["same"])
+        self.assertTrue(desk.store_backup(root, buf.getvalue())["same"])
+        (v,) = desk.backup_index(root)
+        self.assertEqual((v["key"], v["hash"]), (saves.key_of(hk), saves.item_hash(hk)))
+        self.assertTrue((root / v["dir"] / "conf" / "shared_prefs" / "prefs.xml").is_file())
+        z = os.path.join(self.base, "back.zip")
+        with open(z, "wb") as f:
+            f.write(desk.backup_zip(root, v["dir"]))
+        (row,) = saves.plan(z, "back.zip", self.cards)
+        self.assertEqual(row["action"], "same")
 
 
 class SavesServerTest(unittest.TestCase):

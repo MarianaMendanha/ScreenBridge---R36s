@@ -12,7 +12,18 @@
   const SB = () => window.SBapi;
   let items = [], picked = new Set(), upload = null, busy = false, isPlaying = false;
   let pc = false, root = "", versions = [], onlyMissing = false;
+  // PC backups of more than one console: which one to show ("" = all, "-" = backups made before consoles had names)
+  let here = null;    // the console this page is connected to: {id, name}
+  let pickConsole = null;
+  try { pickConsole = localStorage.getItem("sb-saves-console"); } catch (e) { /* private mode */ }
+  const newest = (xs, f) => Math.max(0, ...xs.map(f));
   const rowEls = new Map();      // ref -> {bar, note}
+  // which games are unfolded (kept between visits); a search unfolds what it finds
+  const OPEN_KEY = "sb-saves-open";
+  let opened = new Set();
+  try { opened = new Set(JSON.parse(localStorage.getItem(OPEN_KEY) || "[]")); } catch (e) { /* private mode */ }
+  const keepOpened = () => { try { localStorage.setItem(OPEN_KEY, JSON.stringify([...opened].slice(-300))); } catch (e) { /* full */ } };
+  const searching = () => !!$("saves-search").value.trim();
   const imgCache = new Map();
 
   const fmtSize = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`;
@@ -91,7 +102,8 @@
       pc = !!(SB().launcher && SB().launcher());
       $("saves-pc").classList.toggle("hidden", !pc);
       if (pc) await loadPc();
-      const j = await asJson(await consoleFetch("/api/saves"));
+      const j = await asJson(await consoleFetch("/api/saves?ports=1"));
+      here = j.console && j.console.id ? j.console : null;
       isPlaying = !!j.playing;
       $("saves-playing").classList.toggle("hidden", !isPlaying);
       $("saves-playing-game").textContent = j.game ? ` (${j.game})` : "";
@@ -128,7 +140,8 @@
       if (!map.has(k)) map.set(k, { game: it.game, system: it.system_name, items: [] });
       map.get(k).items.push(it);
     }
-    return [...map.values()];
+    // the most recently played first
+    return [...map.values()].sort((a, b) => newest(b.items, (i) => i.mtime || 0) - newest(a.items, (i) => i.mtime || 0));
   }
   function thumb(label, load) {
     const box = el("div", "save-thumb", (label || "?").replace(/[^A-Z0-9]/g, "").slice(0, 3) || "?");
@@ -143,14 +156,66 @@
     io.observe(box);
     return box;
   }
+  // a game's card: header always visible, its saves fold under it
+  function foldCard(key, head, summary) {
+    const card = el("div", "save-game");
+    const isOpen = () => searching() || opened.has(key);
+    card.classList.toggle("open", isOpen());
+    head.tabIndex = 0;
+    head.setAttribute("role", "button");
+    const chev = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    chev.setAttribute("class", "save-chev");
+    const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+    use.setAttribute("href", "#i-chev");
+    chev.appendChild(use);
+    head.append(summary || el("span"), chev);
+    const toggle = () => {
+      const open = !card.classList.contains("open");
+      card.classList.toggle("open", open);
+      head.setAttribute("aria-expanded", open);
+      open ? opened.add(key) : opened.delete(key);
+      keepOpened();
+      syncFold();
+    };
+    head.setAttribute("aria-expanded", isOpen());
+    head.addEventListener("click", (e) => { if (e.target.closest("input")) return; e.preventDefault(); toggle(); });
+    head.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
+    card.dataset.key = key;
+    card.appendChild(head);
+    return card;
+  }
+  function syncFold() {
+    for (const b of [$("saves-fold"), $("saves-fold-v")]) {
+      const cards = [...$(b.dataset.list).querySelectorAll(".save-game")];
+      b.classList.toggle("hidden", cards.length < 2);
+      b.textContent = cards.length && cards.every((c) => c.classList.contains("open")) ? "Recolher tudo" : "Expandir tudo";
+    }
+  }
+  function foldAll(listId) {
+    const cards = [...$(listId).querySelectorAll(".save-game")];
+    const open = !cards.every((c) => c.classList.contains("open"));
+    for (const c of cards) {
+      c.classList.toggle("open", open);
+      c.querySelector(".save-head").setAttribute("aria-expanded", open);
+      open ? opened.add(c.dataset.key) : opened.delete(c.dataset.key);
+    }
+    keepOpened();
+    syncFold();
+  }
+  // the most urgent state of a game's saves, for its folded header
+  function worstState(its) {
+    const st = its.map(backupState);
+    return st.includes("update") ? "update" : st.includes("new") ? "new" : st.length && st.every((x) => x === "ok") ? "ok" : null;
+  }
+
   function render() {
     const list = $("saves-list");
     list.textContent = "";
     rowEls.clear();
     for (const g of groups()) {
-      const card = el("div", "save-game");
-      const head = el("label", "save-head");
+      const head = el("div", "save-head");
       const all = el("input"); all.type = "checkbox";
+      all.title = "Marcar todos os saves deste jogo";
       all.checked = g.items.every((i) => picked.has(i.ref));
       all.indeterminate = !all.checked && g.items.some((i) => picked.has(i.ref));
       all.addEventListener("change", () => { for (const i of g.items) all.checked ? picked.add(i.ref) : picked.delete(i.ref); render(); });
@@ -158,7 +223,8 @@
       txt.append(el("b", null, g.game), el("span", "muted small", `${g.system} · ${g.items.length === 1 ? "1 save" : g.items.length + " saves"}`));
       const first = g.items.find((i) => i.image);
       head.append(all, thumb(g.system, first && { key: "c:" + first.ref, fetch: () => consoleFetch("/api/saves/image?ref=" + encodeURIComponent(first.ref)) }), txt);
-      card.appendChild(head);
+      const ws = worstState(g.items);
+      const card = foldCard("c:" + g.game + "\u0000" + g.system, head, ws ? el("span", "badge " + STATE[ws][1], STATE[ws][0]) : null);
       for (const it of g.items) {
         const row = el("label", "save-row");
         const cb = el("input"); cb.type = "checkbox"; cb.checked = picked.has(it.ref);
@@ -176,6 +242,7 @@
       list.appendChild(card);
     }
     if (!list.children.length && items.length) list.appendChild(el("p", "hint", onlyMissing ? "Todos os saves já têm backup no PC." : "Nada encontrado."));
+    syncFold();
     syncButtons();
   }
   function progress(ref, frac, text, cls) {
@@ -212,6 +279,11 @@
       const badge = r.bar.closest(".save-row").lastChild, st = backupState(it);
       if (st) { badge.className = "badge " + STATE[st][1]; badge.textContent = STATE[st][0]; }
     }
+    for (const card of $("saves-list").querySelectorAll(".save-game")) {  // and each game's folded summary
+      const its = items.filter((i) => "c:" + i.game + "\u0000" + i.system_name === card.dataset.key);
+      const ws = worstState(its), b = card.querySelector(".save-head > .badge");
+      if (b && ws) { b.className = "badge " + STATE[ws][1]; b.textContent = STATE[ws][0]; }
+    }
     for (const cb of $("saves-list").querySelectorAll("input[type=checkbox]")) { cb.checked = false; cb.indeterminate = false; }
     setBusy(false, `Backup pronto: ${ok} guardado(s)${same ? `, ${same} já tinham` : ""}${fail ? `, ${fail} falharam` : ""}. Pasta: ${root}`);
   }
@@ -220,7 +292,7 @@
     setBusy(true, "Juntando os saves no console…");
     const bar = $("saves-zip-bar"); bar.classList.remove("hidden", "done"); bar.firstChild.style.width = "0";
     try {
-      const blob = await readAll(await consoleFetch("/api/saves/download", postJson(all ? { all: true } : { refs: [...picked] })),
+      const blob = await readAll(await consoleFetch("/api/saves/download", postJson(all ? { all: true, ports: true } : { refs: [...picked] })),
         (f) => { bar.firstChild.style.width = `${Math.round(f * 100)}%`; status(`Baixando… ${Math.round(f * 100)}%`); });
       bar.classList.add("done");
       const d = new Date(), p2 = (n) => String(n).padStart(2, "0");
@@ -233,30 +305,63 @@
   }
 
   // ---- backups kept on the PC ---------------------------------------------------------------------
+  // the console picker: every console seen in the backup folder, this one marked
+  function syncConsoles() {
+    const seen = new Map();
+    let old = false;
+    for (const v of versions) {
+      if (!(v.consoles || []).length) old = true;
+      for (const c of v.consoles || []) if (!seen.has(c.id)) seen.set(c.id, c.name || "Console");
+    }
+    if (here) seen.set(here.id, here.name || seen.get(here.id) || "Console");  // its name now, if it was renamed
+    const sel = $("saves-console");
+    sel.textContent = "";
+    const names = [...seen.values()];
+    const add = (value, text) => { const o = el("option", null, text); o.value = value; sel.appendChild(o); };
+    add("", "Todos");
+    for (const [id, name] of seen) {
+      const twin = names.filter((n) => n === name).length > 1;  // two consoles with one name: tell them apart
+      add(id, name + (twin ? ` (${id.slice(0, 4)})` : "") + (here && here.id === id ? " · conectado" : ""));
+    }
+    if (old) add("-", "Backups antigos (sem console)");
+    $("saves-console-box").classList.toggle("hidden", seen.size + (old ? 1 : 0) < 2);
+    if (pickConsole === null) pickConsole = "";
+    if (![...sel.options].some((o) => o.value === pickConsole)) pickConsole = "";
+    sel.value = pickConsole;
+  }
+  function fromPicked(v) {
+    if (!pickConsole) return true;
+    const cs = v.consoles || [];
+    return pickConsole === "-" ? !cs.length : cs.some((c) => c.id === pickConsole);
+  }
+
   function renderVersions() {
     const box = $("saves-versions");
     box.textContent = "";
+    syncConsoles();
     const byGame = new Map();
-    for (const v of versions) {
+    for (const v of versions) {  // already newest first, so the games are too
+      if (!fromPicked(v)) continue;
       if (!matches(`${v.game} ${v.system_name} ${v.detail}`)) continue;
       const k = `${v.game}\u0000${v.system_name}`;
       if (!byGame.has(k)) byGame.set(k, { game: v.game, system: v.system_name, vs: [] });
       byGame.get(k).vs.push(v);
     }
     for (const g of byGame.values()) {
-      const card = el("div", "save-game");
       const head = el("div", "save-head nocheck");
       const iconV = g.vs.find((v) => v.icon);
       const txt = el("div", "save-title");
       txt.append(el("b", null, g.game), el("span", "muted small", `${g.system} · ${g.vs.length === 1 ? "1 backup" : g.vs.length + " backups"}`));
       head.append(thumb(g.system, iconV && { key: "p:" + iconV.dir, fetch: () => pcFetch("/api/backup/icon?dir=" + encodeURIComponent(iconV.dir)) }), txt);
-      card.appendChild(head);
+      const card = foldCard("v:" + g.game + "\u0000" + g.system, head, null);
       for (const v of g.vs) {
         const row = el("div", "save-row");
         const t = el("div", "save-info");
         const onConsole = items.filter((i) => i.key === v.key);
         const cmp = !onConsole.length ? "não está no console" : onConsole.some((i) => i.hash === v.hash) ? "igual ao do console" : "diferente do console";
-        t.append(el("span", null, v.dir.split("/").pop()), el("span", "muted small", `${v.detail && v.kind !== "psp" ? v.detail + " · " : ""}${cmp}`));
+        const from = (v.consoles || []).map((c) => c.name).filter(Boolean);
+        const where = !pickConsole && from.length ? `${[...new Set(from)].join(", ")} · ` : "";
+        t.append(el("span", null, v.dir.split("/").pop()), el("span", "muted small", `${where}${v.detail && v.kind !== "psp" ? v.detail + " · " : ""}${cmp}`));
         const send = el("button", "btn save-send", "Mandar para o console");
         send.addEventListener("click", (e) => { e.preventDefault(); sendVersion(v); });
         row.append(el("span"), t, send);
@@ -265,6 +370,7 @@
       box.appendChild(card);
     }
     if (!box.children.length) box.appendChild(el("p", "hint", versions.length ? "Nada encontrado." : "Ainda não há backups nesta pasta."));
+    syncFold();
     syncButtons();
   }
   async function sendVersion(v) {
@@ -386,6 +492,13 @@
   $("saves-file-btn").addEventListener("click", () => $("saves-file").click());
   $("saves-file").addEventListener("change", () => { sendFile($("saves-file").files[0]); $("saves-file").value = ""; });
   $("saves-apply").addEventListener("click", apply);
+  $("saves-fold").addEventListener("click", () => foldAll("saves-list"));
+  $("saves-fold-v").addEventListener("click", () => foldAll("saves-versions"));
+  $("saves-console").addEventListener("change", (e) => {
+    pickConsole = e.target.value;
+    try { localStorage.setItem("sb-saves-console", pickConsole); } catch (err) { /* private mode */ }
+    renderVersions();
+  });
   $("saves-cancel").addEventListener("click", () => { upload = null; $("saves-plan").classList.add("hidden"); $("saves-up-bar").classList.add("hidden"); status(""); syncButtons(); });
   $("saves-change-folder").addEventListener("click", openPicker);
   $("saves-open-folder").addEventListener("click", () => pcFetch("/api/backup/open", postJson({})));

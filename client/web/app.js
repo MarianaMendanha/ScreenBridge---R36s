@@ -392,6 +392,7 @@
       $("version").textContent = `Servidor ScreenBridge ${m.version} em ${m.hostname}`;
       showTouch(m.input && m.input.modes);
       if (pad) { pad.setSupported(!!(m.input && m.input.modes && m.input.modes.includes("pad"))); syncPad(); }
+      onCable = !!(m.link && CABLE_LINKS.includes(m.link.kind));
       rtcAvailable = !!m.webrtc; rtcMaybeStart(); renderRtc();
       $("row-audio").classList.toggle("hidden", !m.audio);
       if (window.SBsaves) window.SBsaves.available(!!m.saves);
@@ -426,9 +427,13 @@
   // Frames come over a data channel that never waits for a lost packet: a frame
   // lost on the Wi-Fi is skipped instead of holding up the ones behind it.
   // Everything else (and every fallback) stays on the WebSocket.
-  let rtcAvailable = false, pc = null, dc = null, rtcTimer = null, rtcNote = "";
+  // Over a cable (USB or network) nothing gets lost, so that advantage is gone,
+  // while the console spends 20-40% of a core encrypting the data channel
+  // (measured with Mario Galaxy, 0.2.17). There the frames stay on the WebSocket.
+  const CABLE_LINKS = ["usb", "ethernet"];
+  let rtcAvailable = false, pc = null, dc = null, rtcTimer = null, rtcNote = "", onCable = false;
   function rtcMaybeStart() {
-    if (!rtcAvailable || !prefs.rtc || pc || typeof RTCPeerConnection !== "function" || !ws || ws.readyState !== 1) return;
+    if (!rtcAvailable || !prefs.rtc || onCable || pc || typeof RTCPeerConnection !== "function" || !ws || ws.readyState !== 1) return;
     rtcNote = "conectando…"; renderRtc();
     send({ t: "rtc_start" });
     clearTimeout(rtcTimer);
@@ -472,6 +477,7 @@
     $("row-rtc").classList.toggle("hidden", !rtcAvailable);
     const on = stats.channel === "webrtc";
     el.textContent = !prefs.rtc ? "Desligado: imagens pelo WebSocket." : on ? "Em uso: as imagens chegam por WebRTC." :
+      onCable ? "Pelo cabo as imagens vão pelo WebSocket (mesmo atraso, menos trabalho para o console). No Wi‑Fi, o WebRTC volta a valer." :
       "Imagens pelo WebSocket" + (rtcNote ? " (WebRTC " + rtcNote + ")." : ".");
   }
 

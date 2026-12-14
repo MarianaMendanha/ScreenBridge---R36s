@@ -23,7 +23,7 @@ import os
 import platform
 import time
 
-from ..capture.base import Frame
+from ..capture.base import Frame, frame_address
 
 log = logging.getLogger("screenbridge.encoder")
 
@@ -101,12 +101,8 @@ class TurboJpegEncoder:
             self.out = ctypes.c_void_p(self.lib.tjAlloc(need))
             self.out_cap = need
         size = ctypes.c_ulong(self.out_cap)
-        src = frame.data
-        if isinstance(src, memoryview):
-            src = src.tobytes()
-        # bytes -> c_char_p style pointer without copying
-        src_buf = ctypes.c_char_p(src) if isinstance(src, bytes) else (ctypes.c_char * len(src)).from_buffer(src)
-        rc = self.lib.tjCompress2(self.handle, ctypes.cast(src_buf, ctypes.c_void_p), frame.width, frame.pitch,
+        addr, _keep = frame_address(frame)  # the rows are read in place, no copy
+        rc = self.lib.tjCompress2(self.handle, ctypes.c_void_p(addr), frame.width, frame.pitch,
                                   frame.height, TJPF[frame.fmt], ctypes.byref(self.out), ctypes.byref(size),
                                   samp, int(quality), TJFLAG_NOREALLOC | TJFLAG_FASTDCT)
         if rc != 0:
