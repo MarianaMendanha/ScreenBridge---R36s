@@ -40,7 +40,7 @@ HERE = Path(__file__).resolve().parent
 WEB_CANDIDATES = [HERE / "web", HERE.parent / "web"]
 if getattr(sys, "_MEIPASS", None):  # PyInstaller build (web/ is in _internal/)
     WEB_CANDIDATES.insert(0, Path(sys._MEIPASS) / "web")
-VERSION = "0.2.16"
+VERSION = "0.2.18"
 REPO = "MarianaMendanha/ScreenBridge---R36s"
 MANIFEST_URL = f"https://github.com/{REPO}/releases/latest/download/latest.json"
 WINDOW: dict = {"proc": None}  # the app window (closed before an update restarts the launcher)
@@ -510,7 +510,8 @@ def swap_script(pid: int, new: Path, app: Path, keep: Path, work: Path) -> str:
     return "\r\n".join([
         "@echo off",
         ":wait",
-        f'tasklist /FI "PID eq {pid}" 2>nul | find "{pid}" >nul && (timeout /t 1 /nobreak >nul & goto wait)',
+        # ping, not timeout: timeout fails at once in a cmd that has no console window
+        f'tasklist /FI "PID eq {pid}" 2>nul | find "{pid}" >nul && (ping -n 2 127.0.0.1 >nul & goto wait)',
         f'robocopy "{app}" "{keep}" /MIR /R:3 /W:1 /NFL /NDL /NJH /NJS /NP >nul',
         f'robocopy "{new}" "{app}" /MIR /R:10 /W:1 /NFL /NDL /NJH /NJS /NP >nul',
         "if errorlevel 8 (",
@@ -520,6 +521,24 @@ def swap_script(pid: int, new: Path, app: Path, keep: Path, work: Path) -> str:
         f'rmdir /s /q "{work}"',
         "",
     ])
+
+
+def start_swap(bat: Path, popen=subprocess.Popen) -> None:
+    """Start the swap script so that it outlives this app. When the app was started inside a
+    Windows job that closes with it (a terminal, a launcher, a remote shell), a plain child dies
+    with the app and the swap never happens: ask to leave the job, and if the job does not
+    allow that, start it the old way."""
+    base = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)
+    breakaway = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
+    args = (["cmd", "/c", str(bat)],)
+    kw = dict(cwd=tempfile.gettempdir(), close_fds=True, stdin=subprocess.DEVNULL,
+              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if sys.platform != "win32":
+        base = breakaway = 0
+    try:
+        popen(*args, creationflags=base | breakaway, **kw)
+    except OSError:  # the job does not allow leaving it
+        popen(*args, creationflags=base, **kw)
 
 
 def install_update(info: dict) -> None:
@@ -533,8 +552,7 @@ def install_update(info: dict) -> None:
     keep.parent.mkdir(parents=True, exist_ok=True)
     bat = work / "update.cmd"
     bat.write_text(swap_script(os.getpid(), new, app, keep, work), encoding="mbcs" if sys.platform == "win32" else "utf-8")
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
-    subprocess.Popen(["cmd", "/c", str(bat)], cwd=tempfile.gettempdir(), creationflags=flags, close_fds=True)
+    start_swap(bat)
 
     def quit_for_update():
         proc = WINDOW.get("proc")
