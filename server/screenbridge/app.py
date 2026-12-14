@@ -658,6 +658,8 @@ class App:
             self.update_demand()
         elif t == "input":
             self.input.handle(c.id, msg)
+        elif t == "players":  # local multiplayer: which players this page's controls are
+            self.broadcast_json(self.input.players_msg(c.id, msg, label=c.device))
         elif t == "ping":
             c.ws.send_text(json.dumps({"t": "pong", "id": msg.get("id"), "ts": time.monotonic() * 1000.0}))
         elif t == "start":
@@ -1284,7 +1286,8 @@ class App:
             self.rtc_stop(c)
             if self.clients.get(c.id) is c:
                 self.clients.pop(c.id)
-            self.input.release_client(c.id)
+            if self.input.release_client(c.id):
+                self.broadcast_json(self.input.players_state())
             self.update_demand()
             self.update_audio()
             await ws.close()

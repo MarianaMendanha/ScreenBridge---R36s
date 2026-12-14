@@ -88,6 +88,9 @@ DEFAULTS: dict[str, dict[str, str]] = {
         "stick_axes": "auto",
         "stylus_button": "auto",
         "stick_gain": "40",
+        # Local multiplayer: players the PCs/phones can be (1 = the console's own
+        # pad only; 2..4 add virtual pads, created when a page picks that player).
+        "players": "4",
         # Extra rotation applied to touch coordinates (0/90/180/270).
         "input_rotation": "0",
     },

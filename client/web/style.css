@@ -378,6 +378,11 @@ body.adjusting .mini, body.adjusting .hud, body.adjusting .overlay { display: no
 .keylist { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); gap: 6px 14px; margin: 6px 0 10px; }
 .keyrow { -webkit-user-select: none; user-select: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
 .keycap { min-width: 64px; flex: none; padding: 4px 10px; font: 600 12px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.playerrow { grid-template-columns: 1fr 170px; align-items: center; margin: 8px 0; }
+.playerrow > span { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pad .pad-badge { display: flex; align-items: center; justify-content: center; border-radius: 999px; pointer-events: none;
+  background: var(--accent); color: var(--on-accent); font: 700 13px/1.4 system-ui, sans-serif; letter-spacing: .04em; }
+.pad .pad-badge.hidden { display: none; }
 .keycap.wait { background: var(--accent); color: var(--on-accent); }
 
 /* ---------- PIN (console asks for it) ---------- */

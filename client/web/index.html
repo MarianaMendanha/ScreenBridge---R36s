@@ -286,6 +286,17 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
     </div>
   </section>
 
+  <section id="pad-players" class="hidden">
+    <h3>Jogadores</h3>
+    <div class="group">
+      <div id="pad-players-list"></div>
+      <p class="hint">Cada controle, o teclado e os botões na tela podem ser um jogador. O P1 é o do próprio console; do P2 ao P4 o console cria um controle a mais (aparece para o jogo como um controle de Xbox 360). Escolha o jogador <b>antes de abrir o jogo</b>: o jogo recebe os controles que existem quando ele abre.</p>
+      <p class="hint" id="pad-players-who"></p>
+      <button id="pad-lat-test" class="btn wide">Testar o atraso dos controles</button>
+      <p class="hint" id="pad-lat-result">Mede o caminho deste aparelho até o console. Abaixo de 20 ms é bom; acima de 35 ms não vale a pena jogar por aqui.</p>
+    </div>
+  </section>
+
   <section id="sec-console" class="hidden">
     <h3>No console</h3>
     <div class="group">

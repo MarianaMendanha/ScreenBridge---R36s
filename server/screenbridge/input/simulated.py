@@ -38,23 +38,51 @@ class PointerState:
 class SimulatedBackend:
     name = "simulated"
 
+    max_players = 4
+
     def __init__(self, pointer: PointerState):
         self.p = pointer
         self.mouse_x, self.mouse_y = 0.5, 0.5
-        self.pad_down: set = set()   # console buttons held by the remote controller
+        self.pad_down: set = set()   # console buttons held by the remote controller (player 1)
         self.pad_sticks: dict = {}
+        self.extra: dict = {}        # player 2..4 -> {"down": set, "sticks": dict}
 
     def modes(self):
-        return ["touch", "absmouse", "mouse", "stick", "pad"]
+        return ["touch", "absmouse", "mouse", "stick", "pad", "players"]
 
-    def pad_button(self, name, pressed):
-        (self.pad_down.add if pressed else self.pad_down.discard)(name)
+    def ensure_player(self, player):
+        if 2 <= player <= self.max_players:
+            self.extra.setdefault(player, {"down": set(), "sticks": {}})
+            return True
+        return player == 1
 
-    def pad_stick(self, name, x, y):
+    def remove_player(self, player):
+        self.extra.pop(player, None)
+
+    def players(self):
+        return sorted(self.extra)
+
+    def _state(self, player):
+        if player == 1:
+            return self.pad_down, self.pad_sticks
+        self.ensure_player(player)
+        st = self.extra[player]
+        return st["down"], st["sticks"]
+
+    def pad_button(self, name, pressed, player=1):
+        down, _ = self._state(player)
+        (down.add if pressed else down.discard)(name)
+
+    def pad_stick(self, name, x, y, player=1):
+        _, sticks = self._state(player)
         if x or y:
-            self.pad_sticks[name] = (x, y)
+            sticks[name] = (x, y)
         else:
-            self.pad_sticks.pop(name, None)
+            sticks.pop(name, None)
+
+    def release_pointer(self):
+        with self.p.lock:
+            self.p.down = False
 
     def touch(self, action, x, y):
         self.p.set(x, y, {"down": True, "up": False}.get(action))
@@ -84,6 +112,9 @@ class SimulatedBackend:
             self.p.down = False
         self.pad_down.clear()
         self.pad_sticks.clear()
+        for st in self.extra.values():
+            st["down"].clear()
+            st["sticks"].clear()
 
     def describe(self):
         return {"backend": self.name}
