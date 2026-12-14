@@ -243,6 +243,7 @@ def discover(timeout: float = 1.2) -> list[dict]:
 # server/screenbridge/saves.py) and hands it to this launcher, which keeps it in
 #   <folder>/<System>/<Game>/<date time>[ - what]/  files + save.json
 # One folder per version: a newer save never replaces an older backup.
+# A port's save keeps its own subfolders inside the version folder (conf/user1.dat...).
 SETTINGS_FILE = Path.home() / ".screenbridge" / "desktop.json"
 SAVE_META = "save.json"
 _BAD_CHARS = '<>:"/\\|?*'
@@ -274,6 +275,13 @@ def safe_part(name: str, fallback: str = "save") -> str:
     """A folder name that works on Windows, macOS and Linux."""
     s = "".join("_" if c in _BAD_CHARS or ord(c) < 32 else c for c in str(name)).strip()
     return s[:80].rstrip(". ") or fallback  # Windows refuses names ending in a space or a dot
+
+
+def safe_rel(name: str) -> bool:
+    """Same as saves.safe_rel on the console: a relative path with no way out."""
+    if not name or "\\" in name or "\0" in name or name.startswith("/") or ":" in name:
+        return False
+    return all(p and p not in (".", "..") and p == safe_part(p, "") for p in name.split("/"))
 
 
 def content_hash(pairs) -> str:
@@ -315,8 +323,15 @@ def store_backup(root: Path, zip_bytes: bytes) -> dict:
         if len(items) != 1:
             raise ValueError("expected one save")
         it = items[0]
+        port = it.get("kind") == "port"
+        ok = (lambda n: safe_rel(n) and n != SAVE_META) if port else \
+            (lambda n: n and "/" not in n and "\\" not in n and n not in (".", ".."))
+        if port:
+            bad = [f.get("name") for f in it.get("files") or [] if not ok(f.get("name"))]
+            if bad:  # a file left out would make this backup look different from the console forever
+                raise ValueError(f"nome de arquivo que este PC não aceita: {bad[0]}")
         files = [(f["name"], zf.read(f["arc"]), int(f.get("mtime") or 0)) for f in it.get("files") or []
-                 if f.get("name") and "/" not in f["name"] and "\\" not in f["name"] and f["name"] not in (".", "..")]
+                 if ok(f.get("name"))]
     if not files:
         raise ValueError("empty save")
     h = content_hash([(n, b) for n, b, _ in files])
@@ -332,9 +347,11 @@ def store_backup(root: Path, zip_bytes: bytes) -> dict:
         d, n = game_dir / f"{base} ({n})", n + 1
     d.mkdir(parents=True)
     for name, data, mt in files:
-        (d / name).write_bytes(data)
+        f = d.joinpath(*name.split("/"))
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(data)
         if mt:
-            os.utime(d / name, (mt, mt))
+            os.utime(f, (mt, mt))
     meta = {k: it.get(k) for k in ("key", "kind", "system", "system_name", "game", "detail", "card", "card_label",
                                     "rel", "code", "rom", "mtime")}
     meta.update(hash=h, saved=int(time.time()), files=[{"name": n, "mtime": mt} for n, _, mt in files])
@@ -351,15 +368,18 @@ def backup_zip(root: Path, rel: str) -> bytes:
         raise ValueError("not a backup")
     m = json.loads((d / SAVE_META).read_text(encoding="utf-8"))
     card, srel = m.get("card") or "tf1", (m.get("rel") or "").replace("\\", "/")
-    folder = srel if m.get("kind") == "psp" else srel.rsplit("/", 1)[0] if "/" in srel else ""
+    nested = m.get("kind") in ("psp", "port")
+    folder = srel.split("#")[0] if nested else srel.rsplit("/", 1)[0] if "/" in srel else ""
     buf = io.BytesIO()
     files = []
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for f in sorted(d.iterdir()):
-            if f.is_file() and f.name != SAVE_META:
-                arc = "/".join(x for x in (card, folder, f.name) if x)
+        found = sorted(d.rglob("*")) if m.get("kind") == "port" else sorted(d.iterdir())
+        for f in found:
+            name = f.relative_to(d).as_posix()
+            if f.is_file() and name != SAVE_META:
+                arc = "/".join(x for x in (card, folder, name) if x)
                 zf.writestr(arc, f.read_bytes())
-                files.append({"arc": arc, "name": f.name, "mtime": int(f.stat().st_mtime)})
+                files.append({"arc": arc, "name": name, "mtime": int(f.stat().st_mtime)})
         item = {k: m.get(k) for k in ("kind", "system", "system_name", "game", "detail", "card", "rel", "code",
                                       "key", "hash", "mtime")}
         item["files"] = files

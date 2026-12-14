@@ -238,6 +238,8 @@ Se o cartão do console estragar, você perde o progresso dos jogos. Pelo botão
 
 - Só funciona com **nenhum jogo aberto** no console: feche o jogo antes (o aviso aparece na tela). A cópia roda separada e com prioridade mínima, sem atrapalhar a imagem.
 - Cada save aparece com o **nome do jogo**, o sistema, a figura do jogo (quando o console tem), em qual cartão está e quando foi salvo.
+- **Ports** (jogos da pasta `ports`, como Hollow Knight, Stardew Valley, Celeste, Cuphead e os de 3DS do pocket-native) também entram. Cada port guarda o save num lugar diferente da sua pasta; o ScreenBridge acha esses arquivos, deixa de fora o que é jogo, log e cache, e na volta grava cada arquivo no mesmo lugar dentro da pasta do port. O port precisa estar instalado no console para receber o save.
+- Cada jogo aparece **recolhido**, com o estado do save no cabeçalho. Toque no jogo para ver os saves dele, ou use **Expandir tudo / Recolher tudo**. Ao procurar um jogo, os resultados já vêm abertos.
 - **No app do PC (Windows/macOS/Linux)**, os backups vão para uma pasta do PC. A padrão é *Documentos › ScreenBridge Saves*. **Trocar pasta…** abre as pastas do PC para escolher outra, inclusive uma que já tenha backups.
   - Cada save mostra **Sem backup** (ainda não tem cópia no PC), **Versão nova no console** (você jogou depois do último backup) ou **Em dia**.
   - **Fazer backup do que falta** copia só o que é novo ou mudou. Também dá para marcar saves e usar **Fazer backup dos marcados**. Cada save tem a sua barra de progresso.
