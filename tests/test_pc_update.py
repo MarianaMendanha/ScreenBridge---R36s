@@ -113,9 +113,39 @@ class TestPackage(unittest.TestCase):
         self.assertTrue(any("errorlevel 8" in ln for ln in lines))  # failed copy: the old files come back
         self.assertTrue(any(ln.startswith('start ""') and "ScreenBridge.exe" in ln for ln in lines))
 
+    def test_swap_waits_without_timeout(self):
+        # timeout.exe fails at once without a console window, so the wait would spin
+        bat = desk.swap_script(1234, Path("n"), Path("a"), Path("k"), Path("w"))
+        self.assertNotIn("timeout", bat)
+        self.assertIn("ping -n 2 127.0.0.1", bat)
+
+    def test_swap_leaves_the_apps_job(self):
+        calls = []
+
+        def popen(args, creationflags=0, **kw):
+            calls.append(creationflags)
+            if len(calls) == 1:
+                raise PermissionError("job does not allow breakaway")
+        with mock.patch.object(desk.sys, "platform", "win32"):
+            desk.start_swap(Path("T/update.cmd"), popen=popen)
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(calls[0] & 0x01000000)  # first try: out of the job
+        self.assertFalse(calls[1] & 0x01000000)  # job refuses: started as before
+        self.assertTrue(calls[1] & 0x200)
+
     def test_not_the_windows_app_installs_nothing(self):
         with self.assertRaises(ValueError):
             desk.install_update({"can_install": True})
+
+
+class TestVersion(unittest.TestCase):
+    def test_every_copy_of_the_version_matches(self):
+        # 0.2.17 shipped a Windows app that called itself 0.2.16 and kept offering 0.2.17
+        ver = (Path(ROOT) / "VERSION").read_text().strip()
+        self.assertEqual(desk.VERSION, ver)
+        init = (Path(ROOT) / "server" / "screenbridge" / "__init__.py").read_text()
+        self.assertIn(f'__version__ = "{ver}"', init)
+        self.assertTrue((Path(ROOT) / "docs" / "releases" / f"v{ver}.md").is_file())
 
 
 class TestManifest(unittest.TestCase):
