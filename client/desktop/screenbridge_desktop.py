@@ -40,7 +40,7 @@ HERE = Path(__file__).resolve().parent
 WEB_CANDIDATES = [HERE / "web", HERE.parent / "web"]
 if getattr(sys, "_MEIPASS", None):  # PyInstaller build (web/ is in _internal/)
     WEB_CANDIDATES.insert(0, Path(sys._MEIPASS) / "web")
-VERSION = "0.2.18"
+VERSION = "0.2.19"
 REPO = "MarianaMendanha/ScreenBridge---R36s"
 MANIFEST_URL = f"https://github.com/{REPO}/releases/latest/download/latest.json"
 WINDOW: dict = {"proc": None}  # the app window (closed before an update restarts the launcher)
@@ -436,7 +436,7 @@ def open_folder(p: Path) -> None:
 # The previous files are kept in %LOCALAPPDATA%\ScreenBridge\previous.
 WIN_FOLDER = "ScreenBridge-Windows"  # folder inside the Windows zip (tools/build_exe.py)
 _update_cache: dict = {"t": 0.0, "info": None}
-_update_state: dict = {"busy": False, "error": ""}
+_update_state: dict = {"busy": False, "error": "", "stage": "", "done": 0, "total": 0}
 
 
 def parse_version(v: str) -> tuple:
@@ -481,13 +481,33 @@ def check_update(force: bool = False, get=fetch) -> dict:
     return info
 
 
-def download_checked(asset: dict, dest: Path, get=fetch) -> Path:
-    data = get(asset["url"], timeout=120)
-    if asset.get("size") and len(data) != int(asset["size"]):
-        raise ValueError(f"download incompleto ({len(data)} de {asset['size']} bytes)")
-    if hashlib.sha256(data).hexdigest() != str(asset["sha256"]).lower():
+def open_url(url: str, timeout: float = 30.0):
+    req = urllib.request.Request(url, headers={"User-Agent": f"ScreenBridge-desktop/{VERSION}"})
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+def download_checked(asset: dict, dest: Path, opener=open_url, progress=None) -> Path:
+    """Stream the package to `dest` in pieces (no read or write waits more than 30 s), checking
+    size and SHA-256 on the way. The file is written as .part and renamed only when it checks,
+    so a half download never looks like a package."""
+    size = int(asset.get("size") or 0)
+    digest, got = hashlib.sha256(), 0
+    part = dest.with_name(dest.name + ".part")
+    with opener(asset["url"]) as r, open(part, "wb") as f:
+        while True:
+            chunk = r.read(256 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+            f.write(chunk)
+            got += len(chunk)
+            if progress:
+                progress(got, size)
+    if size and got != size:
+        raise ValueError(f"download incompleto ({got} de {size} bytes)")
+    if digest.hexdigest() != str(asset["sha256"]).lower():
         raise ValueError("o arquivo baixado não confere (SHA-256)")
-    dest.write_bytes(data)
+    os.replace(part, dest)
     return dest
 
 
@@ -541,13 +561,25 @@ def start_swap(bat: Path, popen=subprocess.Popen) -> None:
         popen(*args, creationflags=base, **kw)
 
 
-def install_update(info: dict) -> None:
+def update_dir() -> Path:
+    """Where updates are downloaded: the app's own data folder, not %TEMP% (antivirus and
+    temp cleaners are busiest there; the 0.2.17 -> 0.2.18 update hung writing into %TEMP%)."""
+    d = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "ScreenBridge" / "update"
+    if d.exists():
+        shutil.rmtree(d, ignore_errors=True)  # leftovers of an earlier try
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def install_update(info: dict, progress=None) -> None:
     """Download and check the new Windows app, then hand over to the swap script and quit."""
     app = app_folder()
     if app is None or not info.get("can_install"):
         raise ValueError("a atualização automática é só para o app do Windows (ScreenBridge.exe)")
-    work = Path(tempfile.mkdtemp(prefix="screenbridge-update-"))
-    new = unpack_windows(download_checked(info["_windows"], work / "windows.zip"), work / "pkg")
+    work = update_dir()
+    new = unpack_windows(download_checked(info["_windows"], work / "windows.zip", progress=progress), work / "pkg")
+    if progress:
+        progress(-1, 0)
     keep = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "ScreenBridge" / "previous"
     keep.parent.mkdir(parents=True, exist_ok=True)
     bat = work / "update.cmd"
@@ -563,6 +595,51 @@ def install_update(info: dict) -> None:
                 pass
         os._exit(0)
     threading.Timer(1.0, quit_for_update).start()
+
+
+UPDATE_STALL_S = 120.0  # no progress for this long: give up and say so (the app keeps running)
+
+
+def start_update(install=install_update, check=None, stall_s: float | None = None) -> bool:
+    """Run the update in the background; GET /api/update shows how far it got. False if one runs.
+    A watchdog ends the attempt when it stops moving, so the page is never stuck on "busy"."""
+    if _update_state["busy"]:
+        return False
+    check = check or (lambda: check_update(force=True))
+    stall_s = UPDATE_STALL_S if stall_s is None else stall_s
+    token = object()
+    beat = {"t": time.monotonic()}
+    _update_state.update(busy=True, error="", stage="baixando", done=0, total=0, _token=token)
+
+    def mine():
+        return _update_state.get("_token") is token
+
+    def progress(done, total):
+        beat["t"] = time.monotonic()
+        if mine():
+            if done < 0:
+                _update_state.update(stage="trocando os arquivos")
+            else:
+                _update_state.update(done=done, total=total)
+
+    def run():
+        try:
+            install(check(), progress=progress)
+        except Exception as e:  # noqa: BLE001 - network, disk, bad package: the app keeps running
+            if mine():
+                _update_state.update(busy=False, stage="", error=str(e), _token=None)
+
+    def watch():
+        while mine() and _update_state["busy"]:
+            if _update_state.get("stage") == "baixando" and time.monotonic() - beat["t"] > stall_s:
+                _update_state.update(busy=False, stage="", _token=None,
+                                     error="o download parou de andar (rede ou antivírus segurando o arquivo)")
+                return
+            time.sleep(min(1.0, stall_s / 4))
+
+    threading.Thread(target=run, name="update", daemon=True).start()
+    threading.Thread(target=watch, name="update-watch", daemon=True).start()
+    return True
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -689,7 +766,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._json(BRIDGE.status())
         if path == "/api/update":
             info = check_update(force=self._query().get("force") == "1")
-            return self._json({**{k: v for k, v in info.items() if not k.startswith("_")}, **_update_state})
+            state = {k: v for k, v in _update_state.items() if not k.startswith("_")}
+            return self._json({**{k: v for k, v in info.items() if not k.startswith("_")}, **state})
         return super().do_GET()
 
     def _update_post(self):
@@ -697,13 +775,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._json({"error": "só neste PC"}, 403)
         if _update_state["busy"]:
             return self._json({"ok": False, "error": "já atualizando"}, 409)
-        _update_state.update(busy=True, error="")
-        try:
-            install_update(check_update(force=True))
-        except Exception as e:  # noqa: BLE001 - network, disk, bad package: the app keeps running
-            _update_state.update(busy=False, error=str(e))
-            return self._json({"ok": False, "error": str(e)}, 500)
-        return self._json({"ok": True, "restarting": True})
+        if not start_update():
+            return self._json({"ok": False, "error": "já atualizando"}, 409)
+        return self._json({"ok": True, "started": True})
 
     def do_POST(self):
         if self.path.split("?", 1)[0] == "/api/update":

@@ -175,3 +175,33 @@ class TestUpdater(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCommandLine(unittest.TestCase):
+    def run_main(self, argv):
+        out = io.StringIO()
+        with mock.patch.object(updater, "check") as check, mock.patch.object(updater, "update") as update, \
+                mock.patch("sys.stdout", out):
+            check.return_value = {"current": "1.0.0", "latest": "2.0.0", "newer": True}
+            update.return_value = "2.0.0"
+            code = updater.main(argv)
+        return code, check.called, update.called, out.getvalue()
+
+    def test_help_changes_nothing(self):
+        # 0.2.18 installed the update when asked for --help
+        for argv in (["--help"], ["-h"], ["help"]):
+            code, checked, updated, out = self.run_main(argv)
+            self.assertEqual(code, 0)
+            self.assertFalse(checked or updated)
+            self.assertIn("uso:", out)
+
+    def test_unknown_argument_changes_nothing(self):
+        code, checked, updated, _ = self.run_main(["--yes"])
+        self.assertEqual(code, 2)
+        self.assertFalse(checked or updated)
+        self.assertFalse(self.run_main(["check", "now"])[2])
+
+    def test_check_and_update(self):
+        self.assertEqual(self.run_main(["check"])[1:3], (True, False))
+        self.assertEqual(self.run_main([])[1:3], (True, True))
+        self.assertEqual(self.run_main(["update"])[1:3], (True, True))
