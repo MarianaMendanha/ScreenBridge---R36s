@@ -17,6 +17,7 @@ picture, with no extra encoding per viewer.
 
 from __future__ import annotations
 
+import ctypes
 import struct
 
 from ..capture.base import Frame
@@ -25,6 +26,27 @@ from .protocol import KIND_JPEG, KIND_PATCHES, pack_frame_header
 STRIP = 16
 PATCH_HEAD = struct.Struct("<IH")      # base seq, patch count
 PATCH_ENTRY = struct.Struct("<HHI")    # y, height, JPEG length
+
+
+def _load_memcmp():
+    """libc memcmp: compares two strips where they lie, without copying them
+    (slicing bytes copies both strips first: 2.4 MB per 640x480 frame)."""
+    for name in (None, "libc.so.6", "libc.dylib", "msvcrt"):
+        try:
+            fn = ctypes.CDLL(name).memcmp
+        except (OSError, AttributeError, TypeError):
+            continue
+        fn.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t]
+        fn.restype = ctypes.c_int
+        return fn
+    return None
+
+
+_memcmp = _load_memcmp()
+
+
+def _address(buf: bytes) -> int:
+    return ctypes.cast(ctypes.c_char_p(buf), ctypes.c_void_p).value
 
 
 class Patch:
@@ -47,8 +69,13 @@ class DeltaEncoder:
         """Next frame is encoded whole (settings changed, new source...)."""
         self.prev = None
 
-    def encode(self, frame: Frame, seq: int, enc, enabled: bool = True):
+    def encode(self, frame: Frame, seq: int, enc, enabled: bool = True, align=None):
         """Encode `frame` as frame number `seq` with enc(Frame) -> JPEG bytes.
+
+        `align(y0, y1, height)`, when given, may widen a run of changed rows
+        (for the hardware encoder, which wants a few fixed heights); it must
+        return strip-aligned (y0, y1) covering the run. The extra rows are
+        the current picture, so drawing them changes nothing on the viewer.
 
         Returns (patches snapshot, encoded bytes) or None when nothing changed.
         """
@@ -59,13 +86,7 @@ class DeltaEncoder:
         full = not enabled or self.prev is None or key != self.key or len(self.strips) != n
         runs = []
         if not full:
-            prev, s = self.prev, self.strip
-            changed = []
-            for i in range(n):
-                a = i * s * pitch
-                b = min((i + 1) * s, h) * pitch if i < n - 1 else len(data)
-                if data[a:b] != prev[a:b]:
-                    changed.append(i)
+            changed = self._changed(data, self.prev, n, h, pitch)
             if not changed:
                 return None
             start = last = changed[0]
@@ -77,6 +98,10 @@ class DeltaEncoder:
             runs.append((start, last + 1))
             if len(changed) / n > self.full_above:
                 full = True
+            elif align is not None:
+                runs = self._aligned(runs, align, h, n)
+                if runs is None:
+                    full = True
         nbytes = 0
         if full:
             p = Patch(seq, 0, h, enc(frame))
@@ -85,10 +110,13 @@ class DeltaEncoder:
             self.last_area = 1.0
         else:
             rows = 0
+            view = memoryview(data)
             for a, b in runs:
                 y0, y1 = a * self.strip, min(b * self.strip, h)
-                end = y1 * pitch if y1 < h else len(data)
-                sub = Frame(data[y0 * pitch:end], w, y1 - y0, pitch, frame.fmt, frame.t_capture, frame.capture_ms)
+                start, end = y0 * pitch, (y1 * pitch if y1 < h else len(data))
+                # a view, not a copy: the encoder reads these rows where they are
+                sub = Frame(view[start:end], w, y1 - y0, pitch, frame.fmt, frame.t_capture, frame.capture_ms,
+                            src=data, src_off=start)
                 p = Patch(seq, y0, y1 - y0, enc(sub))
                 for i in range(a, b):
                     self.strips[i] = p
@@ -97,6 +125,43 @@ class DeltaEncoder:
             self.last_area = rows / h
         self.prev, self.key = data, key
         return tuple(self.strips), nbytes
+
+    def _changed(self, data: bytes, prev: bytes, n: int, h: int, pitch: int) -> list:
+        s = self.strip
+        changed = []
+        if _memcmp is not None and len(data) == len(prev):
+            pa, pb = _address(data), _address(prev)
+            for i in range(n):
+                a = i * s * pitch
+                b = min((i + 1) * s, h) * pitch if i < n - 1 else len(data)
+                if _memcmp(pa + a, pb + a, b - a):
+                    changed.append(i)
+            return changed
+        for i in range(n):
+            a = i * s * pitch
+            b = min((i + 1) * s, h) * pitch if i < n - 1 else len(data)
+            if data[a:b] != prev[a:b]:
+                changed.append(i)
+        return changed
+
+    def _aligned(self, runs: list, align, h: int, n: int):
+        """Runs widened by `align` (strip units), overlapping ones merged.
+        None when they end up covering the whole frame."""
+        s = self.strip
+        wide = []
+        for a, b in runs:
+            y0, y1 = align(a * s, min(b * s, h), h)
+            a2, b2 = max(0, y0 // s), min(n, (y1 + s - 1) // s)
+            wide.append((min(a, a2), max(b, b2)))  # never less than what changed
+        out = []
+        for a, b in sorted(wide):
+            if out and a <= out[-1][1]:
+                out[-1] = (out[-1][0], max(out[-1][1], b))
+            else:
+                out.append((a, b))
+        if len(out) == 1 and out[0] == (0, n):
+            return None
+        return out
 
 
 def patches_since(snapshot, base: int) -> list:
