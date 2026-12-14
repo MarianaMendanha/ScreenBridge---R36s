@@ -36,7 +36,7 @@ HERE = Path(__file__).resolve().parent
 WEB_CANDIDATES = [HERE / "web", HERE.parent / "web"]
 if getattr(sys, "_MEIPASS", None):  # PyInstaller build (web/ is in _internal/)
     WEB_CANDIDATES.insert(0, Path(sys._MEIPASS) / "web")
-VERSION = "0.2.14"
+VERSION = "0.2.15"
 
 
 def find_web_root() -> Path:
@@ -72,6 +72,22 @@ def local_broadcasts() -> list[str]:
     return sorted(addrs)
 
 
+def keepalive(sock) -> None:
+    """Notice a console that vanished (USB cable pulled out) in seconds: TCP
+    keepalive probes after 10 s idle, every 3 s. Best effort on every system."""
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        if hasattr(socket, "SIO_KEEPALIVE_VALS"):  # Windows: (on, idle ms, interval ms)
+            sock.ioctl(socket.SIO_KEEPALIVE_VALS, (1, 10000, 3000))
+        else:
+            for name, val in (("TCP_KEEPIDLE", 10), ("TCP_KEEPINTVL", 3), ("TCP_KEEPCNT", 3),
+                              ("TCP_USER_TIMEOUT", 20000)):
+                if hasattr(socket, name):
+                    sock.setsockopt(socket.IPPROTO_TCP, getattr(socket, name), val)
+    except (OSError, ValueError):
+        pass
+
+
 class Bridge:
     """Plain TCP relay: <this PC>:port  <->  console:8090. Page, WebSocket video
     and input all pass through unchanged (the page uses its own address)."""
@@ -81,12 +97,16 @@ class Bridge:
         self.target = None
         self.port = 0
         self.lock = threading.Lock()
+        self.links: dict = {}  # open relays: (page socket, console socket) -> console address
 
     def start(self, target: str, port: int = 47802) -> int:
         host, _, p = target.rpartition(":") if ":" in target else (target, "", "8090")
         dest = (host or target, int(p or 8090))
         with self.lock:
+            moved = self.target is not None and self.target != dest
             self.target = dest
+            if moved:  # the console got a new address: links to the old one are dead
+                self._cut(lambda t: t != dest)
             if self.sock is not None:
                 return self.port
             for cand in range(port, port + 20):
@@ -112,6 +132,18 @@ class Bridge:
                     pass
             self.sock, self.port = None, 0
 
+    def _cut(self, which) -> None:
+        """Close the relays whose console address matches `which` (the page sees
+        the link drop and reconnects through the bridge)."""
+        for pair, t in list(self.links.items()):
+            if which(t):
+                self.links.pop(pair, None)
+                for x in pair:
+                    try:
+                        x.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+
     def _accept(self, s) -> None:
         while True:
             try:
@@ -121,8 +153,9 @@ class Bridge:
             threading.Thread(target=self._serve, args=(c,), daemon=True).start()
 
     def _serve(self, c) -> None:
+        target = self.target
         try:
-            u = socket.create_connection(self.target, timeout=5)
+            u = socket.create_connection(target, timeout=5)
         except OSError:
             c.close()
             return
@@ -132,6 +165,10 @@ class Bridge:
                 x.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             except OSError:
                 pass
+        keepalive(u)
+        pair = (c, u)
+        with self.lock:
+            self.links[pair] = target
 
         def pipe(a, b):
             try:
@@ -150,6 +187,7 @@ class Bridge:
                 x.close()
         threading.Thread(target=pipe, args=(u, c), daemon=True).start()
         pipe(c, u)
+        self.links.pop(pair, None)
 
     def status(self) -> dict:
         on = self.sock is not None

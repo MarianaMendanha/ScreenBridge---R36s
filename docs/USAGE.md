@@ -137,7 +137,7 @@ Use `input_driver = udev` e, nas opções do núcleo, ponteiro do tipo *touch* o
 
 | Seção | Chaves |
 |---|---|
-| `[server]` | `port`, `name`, `token` (com token: `http://IP:8090/?token=SEGREDO`; app do PC: `--token`), `web_root` |
+| `[server]` | `port`, `name`, `token` (com token: `http://IP:8090/?token=SEGREDO`; app do PC: `--token`), `web_root`, `client_timeout_s`, `ack_timeout_s`, `max_clients` (conexões mortas, ver TROUBLESHOOTING) |
 | `[capture]` | `backend` (`auto`/`drm`/`fbdev`/`synthetic`), `drm_device`, `fb_device`, `rotation`, `skip_unchanged` |
 | `[stream]` | `fps`, `quality`, `scale`, `subsampling`, `max_inflight`, `idle_release_s`, `encoder` |
 | `[input]` | `enabled`, `backend`, `devices`, `display_size`, `gamepad_merge`, `gamepad_device`, `stick_axes`, `stylus_button`, `stick_gain`, `input_rotation` |

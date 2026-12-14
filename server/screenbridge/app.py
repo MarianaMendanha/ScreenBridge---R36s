@@ -67,6 +67,26 @@ def port80_owner() -> str:
     return ""
 
 SCALES = (1.0, 0.75, 0.5)
+PING_AFTER_S = 5.0          # quiet viewer: send a protocol ping (browsers answer it themselves)
+AUDIO_BACKLOG = 256 * 1024  # sound queued for a viewer that is not reading: stop adding
+
+
+def tcp_dead_peer_limits(sock) -> None:
+    """Let the kernel notice a vanished viewer in seconds, not ~15 minutes:
+    keepalive probes when idle, and a limit on how long sent data may go
+    unconfirmed (Linux). Best effort: options a system lacks are skipped."""
+    opts = [(socket.SOL_SOCKET, getattr(socket, "SO_KEEPALIVE", None), 1),
+            (socket.IPPROTO_TCP, getattr(socket, "TCP_KEEPIDLE", None), 10),
+            (socket.IPPROTO_TCP, getattr(socket, "TCP_KEEPINTVL", None), 5),
+            (socket.IPPROTO_TCP, getattr(socket, "TCP_KEEPCNT", None), 3),
+            (socket.IPPROTO_TCP, getattr(socket, "TCP_USER_TIMEOUT", None), 20000)]
+    for level, opt, val in opts:
+        if opt is None:
+            continue
+        try:
+            sock.setsockopt(level, opt, val)
+        except OSError:
+            pass
 
 
 class EncodedFrame:
@@ -172,6 +192,17 @@ class Client:
             self.ip = self.ip[7:]
         self.device = ""        # "iPad", "Windows"… (browser) or the name it paired with
         self.since = time.time()
+        self.sid = ""           # page session id (hello): the same page reconnecting replaces its old link
+        self.local_ip = ""      # console address this viewer reached (gone = cable unplugged/new DHCP lease)
+        now = time.monotonic()
+        self.last_rx = now      # last message from the viewer
+        self.ack_wait = 0.0     # first frame sent since the last ack (0 = none waiting)
+        self.last_ping = 0.0
+        self.dropped = ""       # why the console dropped this viewer (empty = still here)
+
+    def heard(self) -> float:
+        """When the viewer was last heard from (any message, protocol pongs too)."""
+        return max(self.last_rx, getattr(self.ws, "last_rx", 0.0))
 
 
 class FramePump(threading.Thread):
@@ -441,6 +472,8 @@ class App:
         c.last_seq = ef.seq
         c.inflight += 1
         c.last_send = time.monotonic()
+        if not c.ack_wait:
+            c.ack_wait = c.last_send
         c.unacked.append((ef.seq, c.last_send))
         c.sent.add(len(data))
 
@@ -455,6 +488,8 @@ class App:
     def _send_audio(self, codec: int, data: bytes):
         for c in list(self.clients.values()):
             if c.streaming and (c.audio == codec or (codec == CODEC_PCM and self.audio.opus_failed)):
+                if c.ws.buffered() > AUDIO_BACKLOG:  # not reading (gone?): no endless pile of sound
+                    continue
                 try:
                     c.ws.send_binary(data)
                 except Exception:  # noqa: BLE001 - viewer gone
@@ -561,6 +596,7 @@ class App:
 
     def handle_message(self, c: Client, msg: dict):
         t = msg.get("t")
+        c.last_rx = time.monotonic()
         if not c.authed:
             if t == "pair":
                 self.pair(c, msg)
@@ -571,6 +607,7 @@ class App:
             return  # nothing else until the PIN is typed
         if t == "ack":
             seq = msg.get("seq")
+            c.ack_wait = 0.0
             if isinstance(seq, int):
                 if seq > c.acked and msg.get("ok", True):
                     c.acked = seq
@@ -597,6 +634,7 @@ class App:
             if not self.any_streaming and self.loop:  # first viewer: Wi-Fi power saving off (subprocess: off-loop)
                 self.loop.run_in_executor(None, self.wifi_ps.watching)
             c.streaming = True
+            c.ack_wait = 0.0
             c.need_all = True
             self.force_frame = True
             if self.last_frame is not None and c.inflight < self.settings.max_inflight:
@@ -608,6 +646,7 @@ class App:
             self.update_audio()
         elif t == "stop":
             c.streaming = False
+            c.ack_wait = 0.0
             c.pending = None
             c.inflight = 0
             c.unacked.clear()
@@ -632,6 +671,12 @@ class App:
             self.broadcast_json({"t": "settings", **self.settings.as_dict()})
         elif t == "hello":
             c.kind = str(msg.get("client", "web"))[:16]
+            sid = msg.get("sid")
+            if isinstance(sid, str) and sid:
+                c.sid = sid[:64]
+                for o in list(self.clients.values()):  # the same page reconnected: its old link is dead
+                    if o is not c and o.sid == c.sid:
+                        self.drop(o, "a mesma página reconectou")
             c.ws.send_text(json.dumps({**self.info(), "link": c.link}))
 
     def pair(self, c: Client, msg: dict):
@@ -718,6 +763,70 @@ class App:
                     self._send_frame(c, ef)
                 self.update_demand()
 
+    # -- dead viewers ------------------------------------------------------------
+    # A viewer can vanish without closing its connection: the USB cable pulled
+    # out (the console gets a new address when it comes back), Wi-Fi gone, an
+    # iPad put to sleep. TCP alone notices only after many minutes, and until
+    # then the console kept capturing, encoding and sending to it (seen: two
+    # such links from old cable addresses next to the live one, one CPU core
+    # at 99 %, the game slowed down and the CPU throttled).
+    def drop(self, c: Client, why: str) -> None:
+        """Forget a viewer at once and cut its connection (handle_ws cleans up)."""
+        if c.dropped:
+            return
+        c.dropped = why
+        log.warning("client %s (%s, %s) dropped: %s", c.id, c.ip, c.device or c.kind, why)
+        c.streaming = False
+        c.pending = None
+        c.inflight = 0
+        c.unacked.clear()
+        self.clients.pop(c.id, None)
+        abort = getattr(c.ws, "abort", None)
+        if abort is not None:
+            abort()
+        self.update_demand()
+        self.update_audio()
+
+    def reap(self, now: float, local_ips: set | None = None) -> None:
+        """Drop viewers that stopped answering, stopped confirming frames, or
+        reached the console at an address it no longer has. Called every second."""
+        srv = self.cfg
+        quiet_max = max(3.0, srv.getfloat("server", "client_timeout_s"))
+        ack_max = max(2.0, srv.getfloat("server", "ack_timeout_s"))
+        for c in list(self.clients.values()):
+            if c.local:  # the console's own menu/tools
+                continue
+            quiet = now - c.heard()
+            if local_ips and c.local_ip and c.local_ip not in local_ips and not c.local_ip.startswith("127."):
+                self.drop(c, f"o console não tem mais o endereço {c.local_ip}")
+            elif quiet > quiet_max:
+                self.drop(c, f"sem resposta há {quiet:.0f} s")
+            elif c.streaming and c.ack_wait and now - c.ack_wait > ack_max:
+                self.drop(c, f"nenhum quadro confirmado há {now - c.ack_wait:.0f} s")
+            elif quiet > PING_AFTER_S and now - c.last_ping > PING_AFTER_S:
+                c.last_ping = now
+                ping = getattr(c.ws, "ping", None)
+                try:
+                    if ping is not None:
+                        ping()
+                except Exception:  # noqa: BLE001 - closing already
+                    pass
+
+    @staticmethod
+    def console_addresses() -> set | None:
+        if not sys.platform.startswith("linux"):
+            return None
+        from .net.links import local_addresses
+        return local_addresses()
+
+    def make_room(self, newcomer: Client) -> None:
+        """At most `max_clients` PC/iPad connections: the one quiet the longest goes."""
+        cap = max(1, self.cfg.getint("server", "max_clients"))
+        others = [c for c in self.clients.values() if not c.local and c is not newcomer]
+        others.sort(key=lambda c: c.heard())
+        while len(others) >= cap:
+            self.drop(others.pop(0), f"limite de {cap} conexões")
+
     # -- stats -------------------------------------------------------------------
     async def stats_loop(self):
         while True:
@@ -730,6 +839,7 @@ class App:
             p = self.pump
             p.cap_rate.roll()
             now = time.monotonic()
+            self.reap(now, self.console_addresses())
             for c in list(self.clients.values()):
                 c.sent.roll()
                 # Lost ack watchdog: never stall forever.
@@ -767,6 +877,7 @@ class App:
                 sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             except OSError:
                 pass
+            tcp_dead_peer_limits(sock)
         try:
             first = await asyncio.wait_for(reader.readexactly(1), timeout=10)
             if first == b"\x16":
@@ -1101,18 +1212,23 @@ class App:
             kind = "other"
         c.link = {"kind": kind, "label": KIND_LABELS.get(kind, "Rede")}  # how this PC/iPad reaches the console
         c.local, c.key = self.is_local(writer), device_key or ""
+        c.local_ip = str((writer.get_extra_info("sockname") or ("",))[0])
+        if c.local_ip.startswith("::ffff:"):
+            c.local_ip = c.local_ip[7:]
         self.pairing.reload()
         c.authed = self.trusted(writer, c.key)
         c.device = self.pairing.name_of(c.key) or ua_device(headers.get("user-agent", ""))
         if c.authed and c.key:
             self.pairing.seen(c.key, c.ip)
+        if not c.local:
+            self.make_room(c)
         self.clients[c.id] = c
         log.info("client %s connected from %s%s", c.id, c.addr, "" if c.authed else " (waiting for the PIN)")
         try:
             ws.send_text(json.dumps({**self.info(), "link": c.link} if c.authed else self.pin_info()))
             while True:
                 m = await ws.recv()
-                if m is None:
+                if m is None or c.dropped:
                     break
                 op, payload = m
                 if op != OP_TEXT:
@@ -1128,7 +1244,8 @@ class App:
                         log.warning("bad message from %s: %s", c.id, e)
         finally:
             self.rtc_stop(c)
-            self.clients.pop(c.id, None)
+            if self.clients.get(c.id) is c:
+                self.clients.pop(c.id)
             self.input.release_client(c.id)
             self.update_demand()
             self.update_audio()

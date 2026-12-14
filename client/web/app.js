@@ -38,6 +38,9 @@
   let token = qs.get("token") || store.get("token", "");
   let ws = null, info = null, playing = false, wantPlay = prefs.autoplay;
   let reconnectTimer = null, backoff = 500;
+  // This page's id: when it reconnects, the console drops the old link of the same page
+  // (one left hanging by a pulled cable would otherwise keep being sent frames).
+  const sessionId = Math.random().toString(36).slice(2) + Date.now().toString(36);
   let lastDrawn = -1, rotation = 0;
   let logW = 640, logH = 480, k = 1; // canvas = logical (rotated frame) size × k
   let drawn = 0, fpsShown = 0, lastFpsT = performance.now();
@@ -331,7 +334,7 @@
       backoff = 500;
       lastDrawn = -1; lastQueued = -1; compSeq = -1; flushQueue(); // a restarted server numbers frames from 0 again
       audioSent = null;  // a new connection knows nothing of what we asked before
-      send({ t: "hello", client: launcher ? "desktop" : "web" });
+      send({ t: "hello", client: launcher ? "desktop" : "web", sid: sessionId });
       setStatus("ok", "Conectado");
       if (launcher) store.set("lastHost", host);
       renderDevices();

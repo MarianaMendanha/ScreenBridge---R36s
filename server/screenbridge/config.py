@@ -25,6 +25,14 @@ DEFAULTS: dict[str, dict[str, str]] = {
         "token": "",
         # Directory with the web client; empty = auto (../client/web).
         "web_root": "",
+        # Viewers that stop answering are dropped (a cable pulled out leaves
+        # connections that would otherwise linger for many minutes):
+        # nothing heard from the viewer for this long (it is pinged before)
+        "client_timeout_s": "20",
+        # streaming, frames sent, and no frame confirmed for this long
+        "ack_timeout_s": "10",
+        # at most this many PC/iPad connections; the one quiet the longest makes room
+        "max_clients": "4",
     },
     "capture": {
         # auto | drm | fbdev | synthetic

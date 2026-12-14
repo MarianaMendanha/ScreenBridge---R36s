@@ -73,6 +73,7 @@ sh ../scripts/diagnostics.sh       # sistema, dispositivos, rede (somente leitur
 - Perfil **Economia**, ou FPS 20–25 / resolução 50%.
 - `[system] nice = 15` e `cpu_affinity = 3`.
 - Pause a transmissão quando não precisar: sem ninguém assistindo, o custo é zero.
+- Antes da 0.2.15, tirar e recolocar o cabo USB deixava conexões antigas penduradas (de IPs antigos do console), e o console seguia transmitindo para elas: um núcleo a 99 %, jogo lento, CPU baixando a frequência por calor. Atualize; o log mostra `client cN (...) dropped: ...` quando uma conexão morta é derrubada. Ajustes em `[server]`: `client_timeout_s`, `ack_timeout_s`, `max_clients`.
 
 ## Toque não funciona no jogo
 
