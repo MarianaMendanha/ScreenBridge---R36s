@@ -27,6 +27,13 @@ class _DisplayMode(ctypes.Structure):
                 ("refresh_rate", ctypes.c_int), ("driverdata", ctypes.c_void_p)]
 
 
+SDL_INIT_JOYSTICK = 0x200
+
+
+class _GUID(ctypes.Structure):
+    _fields_ = [("data", ctypes.c_uint8 * 16)]
+
+
 class SDLDisplay:
     def __init__(self, w: int, h: int, windowed: bool = False):
         name = ctypes.util.find_library("SDL2") or "libSDL2-2.0.so.0"
@@ -101,6 +108,25 @@ class SDLDisplay:
                 sym = int.from_bytes(self.event.raw[20:24], "little")
                 if sym in KEYS:
                     out.append(KEYS[sym])
+        return out
+
+    def joysticks(self) -> list:
+        """[(SDL index, GUID string)] of the pads SDL sees, in its order: what
+        ArchR's launcher passes to runemu.sh as -pNindex/-pNguid."""
+        s, out = self.sdl, []
+        try:
+            if s.SDL_InitSubSystem(SDL_INIT_JOYSTICK) != 0:
+                return out
+            s.SDL_JoystickGetDeviceGUID.restype = _GUID
+            s.SDL_JoystickGetDeviceGUID.argtypes = [ctypes.c_int]
+            s.SDL_JoystickGetGUIDString.argtypes = [_GUID, ctypes.c_char_p, ctypes.c_int]
+            for i in range(max(0, s.SDL_NumJoysticks())):
+                buf = ctypes.create_string_buffer(33)
+                s.SDL_JoystickGetGUIDString(s.SDL_JoystickGetDeviceGUID(i), buf, 33)
+                out.append((i, buf.value.decode()))
+            s.SDL_QuitSubSystem(SDL_INIT_JOYSTICK)
+        except (AttributeError, OSError, ValueError):
+            pass
         return out
 
     def close(self) -> None:

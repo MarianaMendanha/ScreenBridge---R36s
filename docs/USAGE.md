@@ -9,6 +9,7 @@
 | Item | Ação |
 |---|---|
 | Transmissão | liga/desliga o servidor |
+| Jogos multiplayer | os jogos dos cartões que aceitam 2 ou mais jogadores, com capa, título, sistema e um selo (2P, 4P, 2P link). **A** abre as opções do jogo: **Jogar agora**, quantos jogadores, tirar da lista, mostrar todos os jogos, procurar de novo. Veja [Jogos multiplayer](#jogos-multiplayer) |
 | Qualidade | perfil: Equilibrado, Fluido (60 fps), Latência mínima, Economia, Qualidade máx. (←/→) |
 | Conexão | Wi‑Fi (padrão), Rede do console, Cabo de rede, Cabo USB (experimental), com selo EM USO/ESCOLHIDO/PRONTO/POSSÍVEL/INDISPONÍVEL e o motivo. **A** ativa. Veja [Conexão por cabo](#conexão-por-cabo) |
 | Iniciar com o console | autostart (systemd) |
@@ -25,6 +26,23 @@ Controles: D‑pad ou analógico esquerdo, **A**/**B** ou Enter = selecionar, **
 Abrir o menu já liga a transmissão (`--start`). Se o servidor estiver ocupado transmitindo e demorar a responder, o menu continua mostrando LIGADO (ele também confere se a porta está aberta e se o serviço está ativo) e **Ligar** não abre um segundo servidor.
 
 **Capa no Ports:** ao abrir o menu, ao trocar o tema (no menu, pelo PC/iPad ou por `ctl theme`) e na instalação, o ScreenBridge grava `ports/images/ScreenBridge-image.png` nas cores do tema e aponta a entrada `./ScreenBridge.sh` do `ports/gamelist.xml` para ela. O gamelist só é alterado se for um XML válido, por inserção de texto (o resto do arquivo fica igual) e com cópia em `gamelist.xml.screenbridge-backup` na primeira vez. Uma imagem escolhida pelo usuário nunca é trocada. `python3 -m screenbridge.cover` refaz, `python3 -m screenbridge.cover remove` desfaz (o `uninstall.sh` chama). O frontend lê o gamelist ao iniciar: a capa aparece depois de reiniciá-lo. Para usar só a linha de comando: `python3 -m screenbridge.console_ui --help`.
+
+### Jogos multiplayer
+
+A lista se monta sozinha a partir dos cartões (`/storage/roms` e o segundo cartão): ROMs de cada sistema e os Ports. Cada vez que a tela abre, o ScreenBridge confere se entrou ou saiu algum jogo (pela data das pastas e dos `gamelist.xml`) e só lê os cartões de novo quando mudou; **Procurar jogos de novo** força a leitura.
+
+Quantos jogadores, nesta ordem:
+
+1. **você**: o que foi escolhido em **Jogadores** (automático, 1, 2, 3, 4), guardado em `config/games.json` (mantido nas atualizações). Também é lá que fica o **Tirar da lista**;
+2. **do scraper**: o `<players>` do `gamelist.xml` do sistema (ou do `gameinfo.xml` de um port do PortMaster);
+3. **base libretro**: o número de jogadores da [libretro-database](https://github.com/libretro/libretro-database) (`metadat/maxusers`, licença CC BY-SA 4.0), que vai junto em `server/screenbridge/data/players.tsv.gz`, pelo nome do arquivo (região e marcações entre parênteses não contam). Cobre NES, SNES, N64, Mega Drive, Master System, Game Boy/Color/Advance, PC Engine, Atari e outros. Para gerar de novo: `python3 tools/build_players_db.py <pasta da libretro-database>`;
+4. **lista do ScreenBridge**: `server/screenbridge/data/multiplayer_extra.json`, para o que a base não cobre (Ports, PlayStation, arcade).
+
+Os filtros (Esq/Dir) separam 2 jogadores, 3 ou mais e **2 consoles (link)**: Game Boy, GBA, Game Gear, Neo Geo Pocket, Lynx, WonderSwan, DS e PSP, em que o segundo jogador é outro console (cabo link ou wireless) e não um segundo controle.
+
+**Jogar agora** abre o jogo do mesmo jeito que o launcher do ArchR: `runemu.sh <rom> -P<sistema> --controllers=…` com os controles na ordem do SDL, então os jogadores escolhidos na página (⚙ › Controles › Jogadores) entram como P2 a P4. Escolha os jogadores **antes** de abrir o jogo. O núcleo é o padrão do sistema (o que foi trocado só para um jogo no launcher não vale aqui). Ao sair do jogo, o menu volta para a lista.
+
+As capas são as mesmas do launcher (`gamelist.xml`, `media/images`, `media/covers`, `media/boxart`, `media/thumbnails`, `images`). Ficam reduzidas em `~/.cache/screenbridge/covers/`; a lista dos cartões em `~/.cache/screenbridge/games.json`. `python3 -m screenbridge.library` mostra no terminal o que a tela mostraria (`--all` para todos os jogos).
 
 ### Linha de comando (SSH)
 

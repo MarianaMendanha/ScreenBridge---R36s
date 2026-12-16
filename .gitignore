@@ -10,3 +10,4 @@ build/
 config/pairing.json
 config/.audio-muted
 /save-backups/
+config/games.json
