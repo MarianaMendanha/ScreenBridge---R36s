@@ -48,8 +48,12 @@ SYSTEMS_CFG = ("/storage/.config/archr/systems.cfg", "/usr/share/archr/systems.c
 # Systems whose second player is another console (link cable / wireless), not a second pad.
 LINK = {"gb", "gbh", "gbc", "gbch", "gba", "gbah", "gamegear", "ggh", "ngp", "ngpc", "atarilynx",
         "wonderswan", "wonderswancolor", "nds", "psp", "pokemini"}
-# Folders that are not game systems.
-SKIP_SYSTEMS = {"bios", "tools", "music", "mplayer", "moonlight", "screenshots", "savestates", "PortMaster"}
+# Folders that are not game systems (compared in lower case). fsck's LOST+FOUND on a repaired
+# card can hold 100k+ recovered files: never read it.
+SKIP_SYSTEMS = {"bios", "tools", "music", "mplayer", "moonlight", "screenshots", "savestates", "portmaster",
+                "lost+found", "found.000", "system volume information", "$recycle.bin", "themes",
+                "launchimages", "backup", "backups", "saves", "states", "media", "images", "videos"}
+MAX_PER_SYSTEM = 5000
 MEDIA_DIRS = {"media", "images", "videos", "manuals", "downloaded_images", "snap", "boxart", "wheel"}
 NOT_GAMES = {".txt", ".xml", ".png", ".jpg", ".jpeg", ".mp4", ".pdf", ".srm", ".sav", ".state", ".auto",
              ".cfg", ".json", ".ini", ".log", ".dat", ".md", ".nfo", ".db", ".bak", ".rtc", ".ips", ".bps",
@@ -60,6 +64,9 @@ MAX_DEPTH = 3
 MAX_GAMES = 20000
 
 _BRACKETS = re.compile(r"\([^)]*\)|\[[^\]]*\]")
+# "021 Contra", "0003 Mortal Kombat 3", "12 - Golden Axe": a collection's numbering, not the title.
+_NUMBERED = re.compile(r"^\s*\d{1,4}\s*(?:[-._)]\s*)?(?=\D)")
+_ZERO_NUMBERED = re.compile(r"^\s*0\d{0,3}\s*(?:[-._)]\s*)?(?=\D)")
 _NOT_ALNUM = re.compile(r"[^0-9a-z]+")
 
 
@@ -75,9 +82,21 @@ def norm_name(name: str) -> str:
     return _NOT_ALNUM.sub("", name.replace("&", "and"))
 
 
+def name_keys(name: str) -> list:
+    """Keys to look a game up by: as named, then without a collection's leading number
+    ("021 Contra" -> also "contra"; "1942" stays as is)."""
+    keys = [norm_name(name)]
+    bare = _NUMBERED.sub("", name, count=1)
+    if bare != name and norm_name(bare):
+        keys.append(norm_name(bare))
+    return [k for k in keys if k]
+
+
 def clean_name(stem: str) -> str:
-    """Title from a file name when there is no gamelist: "Contra (USA)" -> "Contra"."""
-    out = _BRACKETS.sub("", stem).replace("_", " ").strip(" .-")
+    """Title from a file name when there is no gamelist: "Contra (USA)" -> "Contra",
+    "021 Contra" -> "Contra" (a number with a leading zero is a collection's numbering)."""
+    out = _ZERO_NUMBERED.sub("", stem, count=1) or stem
+    out = _BRACKETS.sub("", out).replace("_", " ").strip(" .-")
     return re.sub(r"\s{2,}", " ", out) or stem
 
 
@@ -274,14 +293,17 @@ def scan(roots=ROOTS, db: dict | None = None, extra: dict | None = None, overrid
     extra = load_extra() if extra is None else extra
     overrides = load_overrides() if overrides is None else overrides
     extensions = load_extensions() if extensions is None else extensions
-    games, seen = [], set()
+    games, seen, ports_seen = [], set(), set()
     for root in roots:
         try:
             systems = sorted(os.scandir(root), key=lambda e: e.name)
         except OSError:
             continue
         for s in systems:
-            if not s.is_dir() or s.name in SKIP_SYSTEMS or s.name.startswith("."):
+            if s.name.lower() in SKIP_SYSTEMS or s.name.startswith(".") or not s.is_dir():
+                continue
+            # With ArchR's catalog, only its systems' folders (not themes/, backups/, psx-data/...).
+            if extensions and s.name not in extensions and s.name != "ports":
                 continue
             real = os.path.realpath(s.path)
             if real in seen:  # /storage/games-external and its roms/ can be the same folder
@@ -300,18 +322,23 @@ def scan(roots=ROOTS, db: dict | None = None, extra: dict | None = None, overrid
                 except OSError:
                     pass
             sys_db, sys_extra = db.get(system, {}), extra.get(system, {})
+            count = 0
             for path in _files(system, s.path, extensions.get(system) if system != "ports" else None):
+                count += 1
+                if count > MAX_PER_SYSTEM:
+                    break
                 stem = os.path.splitext(os.path.basename(path))[0]
                 entry = gl.get(path) or {}
                 name = entry.get("name") or clean_name(stem)
-                key = norm_name(stem)
-                players, source = 0, ""
-                for n, src in ((entry.get("players", 0), "gamelist"), (sys_db.get(key, 0), "libretro"),
-                               (sys_db.get(norm_name(name), 0), "libretro"), (sys_extra.get(key, 0), "lista"),
-                               (sys_extra.get(norm_name(name), 0), "lista")):
-                    if n:
-                        players, source = n, src
-                        break
+                keys = name_keys(stem) + [k for k in name_keys(name) if k not in name_keys(stem)]
+                if system == "ports":  # the same port on both cards: list it once
+                    if keys and keys[0] in ports_seen:
+                        continue
+                    ports_seen.update(keys[:1])
+                players, source = entry.get("players", 0), "gamelist"
+                if not players:
+                    players, source = next(((t[k], src) for t, src in ((sys_db, "libretro"), (sys_extra, "lista"))
+                                            for k in keys if t.get(k)), (0, ""))
                 ov = overrides.get(path) or {}
                 if ov.get("players"):
                     players, source = int(ov["players"]), "voce"

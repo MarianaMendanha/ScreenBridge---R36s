@@ -1,4 +1,5 @@
-"""Small covers for the menu's game list: PNG (pure Python) and JPEG (libturbojpeg).
+"""Small covers for the menu's game list: SDL2_image when the system has it (ArchR does: the
+emulators use it), else PNG in pure Python and JPEG with libturbojpeg.
 
 A cover is decoded once, shrunk to the list's box and kept as raw BGRA under
 ~/.cache/screenbridge/covers/, so the next time the list opens it costs a file read. Decoding
@@ -124,6 +125,77 @@ def decode_png(data: bytes):
     return w, h, rows
 
 
+# -- SDL2_image (C, fast; on the console a 512x460 RGB PNG takes ~4-8 s in pure Python) ---
+class _Surface(ctypes.Structure):
+    _fields_ = [("flags", ctypes.c_uint32), ("format", ctypes.c_void_p), ("w", ctypes.c_int),
+                ("h", ctypes.c_int), ("pitch", ctypes.c_int), ("pixels", ctypes.c_void_p)]
+
+
+SDL_PIXELFORMAT_RGBA32 = 0x16762004  # ABGR8888 = bytes R, G, B, A on little endian
+_img = None
+
+
+def _sdl_image():
+    global _img
+    if _img is None:
+        import ctypes.util
+        import sys as _sys
+        _img = False
+        if _sys.byteorder != "little":
+            return None
+        names = [ctypes.util.find_library("SDL2_image"), "libSDL2_image-2.0.so.0", "libSDL2_image.so"]
+        sdl_names = [ctypes.util.find_library("SDL2"), "libSDL2-2.0.so.0", "libSDL2.so"]
+        img = sdl = None
+        for n in filter(None, sdl_names):
+            try:
+                sdl = ctypes.CDLL(n)
+                break
+            except OSError:
+                continue
+        for n in filter(None, names):
+            try:
+                img = ctypes.CDLL(n)
+                break
+            except OSError:
+                continue
+        if img is None or sdl is None:
+            return None
+        img.IMG_Load.restype = ctypes.POINTER(_Surface)
+        img.IMG_Load.argtypes = [ctypes.c_char_p]
+        sdl.SDL_ConvertSurfaceFormat.restype = ctypes.POINTER(_Surface)
+        sdl.SDL_ConvertSurfaceFormat.argtypes = [ctypes.POINTER(_Surface), ctypes.c_uint32, ctypes.c_uint32]
+        sdl.SDL_FreeSurface.argtypes = [ctypes.POINTER(_Surface)]
+        _img = (img, sdl)
+    return _img or None
+
+
+def decode_sdl(path: str):
+    """(w, h, rows of RGBA bytes) through SDL2_image, None when it is missing or fails."""
+    libs = _sdl_image()
+    if not libs:
+        return None
+    img, sdl = libs
+    with _tj_lock:
+        surf = img.IMG_Load(path.encode())
+        if not surf:
+            return None
+        try:
+            conv = sdl.SDL_ConvertSurfaceFormat(surf, SDL_PIXELFORMAT_RGBA32, 0)
+        finally:
+            sdl.SDL_FreeSurface(surf)
+        if not conv:
+            return None
+        try:
+            c = conv.contents
+            w, h, pitch = c.w, c.h, c.pitch
+            if w <= 0 or h <= 0 or w * h > MAX_PIXELS:
+                return None
+            raw = ctypes.string_at(c.pixels, pitch * h)
+        finally:
+            sdl.SDL_FreeSurface(conv)
+    return w, h, [raw[y * pitch:y * pitch + w * 4] for y in range(h)]
+
+
 # -- JPEG through libturbojpeg (shipped for the encoder) -------------------------------
 _tj = None
 _tj_lock = threading.Lock()
@@ -240,9 +312,16 @@ def load(path: str, w: int, h: int, bg, cache_dir: Path = CACHE_DIR):
         data = Path(path).read_bytes()
     except OSError:
         return None
+    jpeg = data[:2] == b"\xff\xd8"
+    img = None
     try:
-        img = decode_jpeg(data, w, h) if data[:2] == b"\xff\xd8" else decode_png(data)
-    except (zlib.error, struct.error, IndexError, ValueError):
+        if jpeg:
+            img = decode_jpeg(data, w, h)  # scaled while decoding: faster than SDL2_image here
+        if img is None:
+            img = decode_sdl(path)
+        if img is None and not jpeg:
+            img = decode_png(data)
+    except (zlib.error, struct.error, IndexError, ValueError, OSError):
         img = None
     if not img:
         return None

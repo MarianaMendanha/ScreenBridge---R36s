@@ -127,6 +127,35 @@ class TestScan(unittest.TestCase):
         g = self.scan(extensions={"snes": {".smc"}})
         self.assertFalse([n for n, x in g.items() if x["system"] == "snes"])
 
+    def test_skips_lost_found_and_folders_that_are_not_systems(self):
+        r = self.tmp / "roms"
+        for i in range(30):
+            touch(r / "LOST+FOUND" / f"#{i}.sfc")
+        touch(r / "themes" / "art.sfc")
+        g = self.scan()
+        self.assertFalse([x for x in g.values() if x["system"] in ("LOST+FOUND", "themes")])
+        # with ArchR's catalog, only its systems' folders (and ports) are read
+        touch(r / "psx-data" / "x.cue")
+        g = self.scan(extensions={"snes": {".sfc"}, "nes": {".nes"}})
+        self.assertEqual({x["system"] for x in g.values()}, {"snes", "nes", "ports"})
+
+    def test_collection_numbers_in_front_of_names(self):
+        r = self.tmp / "roms"
+        touch(r / "nes" / "021 Contra.nes")
+        touch(r / "snes" / "0003 Solo Quest.sfc")
+        g = L.scan(roots=[str(r)], db=self.db, extra=self.extra, overrides={}, extensions={})
+        by_path = {os.path.basename(x["path"]): x for x in g}
+        self.assertEqual((by_path["021 Contra.nes"]["name"], by_path["021 Contra.nes"]["players"]), ("Contra", 2))
+        self.assertEqual(by_path["0003 Solo Quest.sfc"]["players"], 2)
+        self.assertEqual(L.name_keys("1942"), ["1942"])
+        self.assertEqual(L.clean_name("1943 Kai"), "1943 Kai")
+
+    def test_same_port_on_both_cards_is_listed_once(self):
+        touch(self.tmp / "card2" / "ports" / "Cuphead.sh")
+        games = L.scan(roots=[str(self.tmp / "roms"), str(self.tmp / "card2")], db=self.db, extra=self.extra,
+                       overrides={}, extensions={})
+        self.assertEqual(sum(1 for x in games if x["name"] == "Cuphead"), 1)
+
     def test_user_choice_wins_and_hides(self):
         path = str(self.tmp / "roms" / "snes" / "Solo Quest (USA).sfc")
         bomber = str(self.tmp / "roms" / "snes" / "Super Bomberman 2 (USA).sfc")
@@ -233,6 +262,17 @@ class TestThumbs(unittest.TestCase):
         data[28] = 1  # IHDR interlace method: Adam7
         self.assertIsNone(T.decode_png(bytes(data)))
 
+    def test_sdl_image_matches_pillow_when_present(self):
+        if not T._sdl_image():
+            self.skipTest("no SDL2_image here")
+        tmp = Path(tempfile.mkdtemp())
+        for mode in ("RGB", "RGBA", "P"):
+            data, ref = png(mode)
+            w, h, rows = T.decode_sdl(str(touch(tmp / f"{mode}.png", data)))
+            self.assertEqual((w, h), (30, 40))
+            self.assertEqual(b"".join(rows), ref, mode)
+        self.assertIsNone(T.decode_sdl(str(tmp / "missing.png")))
+
     def test_fit_letterboxes_and_caches(self):
         tmp = Path(tempfile.mkdtemp())
         data, _ = png("RGB", (100, 50))
@@ -241,7 +281,8 @@ class TestThumbs(unittest.TestCase):
         self.assertEqual((t.w, t.h, len(t.rows), len(t.rows[0])), (44, 58, 58, 44 * 4))
         self.assertEqual(t.rows[0][:4], bytes((3, 2, 1, 255)))  # the bar above a wide cover is the background
         self.assertEqual(len(list((tmp / "cache").iterdir())), 1)
-        with mock.patch.object(T, "decode_png", side_effect=AssertionError("decoded twice")):
+        with mock.patch.object(T, "decode_png", side_effect=AssertionError("decoded twice")), \
+                mock.patch.object(T, "decode_sdl", side_effect=AssertionError("decoded twice")):
             self.assertEqual(T.load(str(f), 44, 58, (1, 2, 3), cache_dir=tmp / "cache").rows, t.rows)
         self.assertIsNone(T.load(str(tmp / "missing.png"), 44, 58, (0, 0, 0), cache_dir=tmp / "cache"))
 

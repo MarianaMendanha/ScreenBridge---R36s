@@ -29,7 +29,7 @@ Abrir o menu já liga a transmissão (`--start`). Se o servidor estiver ocupado 
 
 ### Jogos multiplayer
 
-A lista se monta sozinha a partir dos cartões (`/storage/roms` e o segundo cartão): ROMs de cada sistema e os Ports. Cada vez que a tela abre, o ScreenBridge confere se entrou ou saiu algum jogo (pela data das pastas e dos `gamelist.xml`) e só lê os cartões de novo quando mudou; **Procurar jogos de novo** força a leitura.
+A lista se monta sozinha a partir dos cartões (`/storage/roms` e o segundo cartão): ROMs de cada sistema e os Ports. Cada vez que a tela abre, o ScreenBridge confere se entrou ou saiu algum jogo (pela data das pastas e dos `gamelist.xml`) e só lê os cartões de novo quando mudou; **Procurar jogos de novo** força a leitura. Só são lidas as pastas dos sistemas do catálogo do ArchR (`systems.cfg`) e os Ports; `LOST+FOUND` (arquivos recuperados por um reparo do cartão), `themes`, backups e afins ficam de fora. Um número de coleção na frente do nome (`021 Contra`, `0003 Mortal Kombat 3`) não atrapalha.
 
 Quantos jogadores, nesta ordem:
 
