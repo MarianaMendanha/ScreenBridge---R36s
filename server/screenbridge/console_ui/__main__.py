@@ -964,18 +964,14 @@ class MenuApp:
         for i, (name, urls) in enumerate(pages):
             on = i == page
             if on:
-                c.round_rect(lx + 8, ry, lw - 16, 38, ACCENT, 10)
+                c.round_rect(lx + 8, ry, lw - 16, 40, ACCENT, 12)
             bg = ACCENT if on else PANEL
-            c.round_rect(lx + 19, ry + 14, 10, 10, (DARK if on else OK) if urls else MUTED, 5)  # has an address / is open?
-            c.text(lx + 38, ry + 7, name, 20, DARK if on else TEXT, bg, max_w=lw - 50)
+            c.round_rect(lx + 20, ry + 15, 10, 10, (DARK if on else OK) if urls else MUTED, 5)  # has an address / is open?
+            c.text(lx + 40, ry + 8, name, 20, DARK if on else TEXT, bg, max_w=lw - 52)
             ry += 44
         c.rect(lx + 16, ry + 6, lw - 32, 1, LINE)
         for i, t in enumerate(wrap(notes.get(pages[page][0], ""), 16, lw - 32, 5)):
             c.text(lx + 16, ry + 20 + i * 22, t, 16, MUTED, PANEL)
-        hy = bottom - 30
-        arrow(c, lx + 22, hy + 3, MUTED, True, 6)
-        arrow(c, lx + 22, hy + 12, MUTED, False, 6)
-        c.text(lx + 36, hy, "trocar", 16, MUTED, PANEL)
         # -- QR card ---------------------------------------------------------------------
         qx, qw = lx + lw + 12, W - 16 - (lx + lw + 12)
         c.round_rect(qx, top, qw, h, PANEL, 14)
@@ -999,7 +995,7 @@ class MenuApp:
         size = 220 if len(addr) + len(status) > 2 else 236
         block = size + 12 + 14 + len(addr) * 26 + 6 + len(status) * 22
         qy = top + (h - block) // 2 + 6
-        c.round_rect(cx - size // 2 - 6, qy - 6, size + 12, size + 12, (255, 255, 255), 14)
+        c.round_rect(cx - size // 2 - 8, qy - 8, size + 16, size + 16, (255, 255, 255), 14)
         c.qr(cx - size // 2, qy, size, QrCode(urls[0]).modules)
         y = qy + size + 6 + 14
         for t in addr:
