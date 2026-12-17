@@ -436,8 +436,8 @@ class MenuApp:
                 self.screen = "main"
             self.dirty = True
             return True
-        if self.screen == "qr" and action in ("left", "right") and len(self.qr_pages()) > 1:
-            self.qr_page = (self.qr_page + (1 if action == "right" else -1)) % len(self.qr_pages())
+        if self.screen == "qr" and action in ("left", "right", "up", "down") and len(self.qr_pages()) > 1:
+            self.qr_page = (self.qr_page + (1 if action in ("right", "down") else -1)) % len(self.qr_pages())
             self.dirty = True
             return True
         if self.screen != "main":
@@ -850,34 +850,42 @@ class MenuApp:
             return
         pages = self.qr_pages()
         page = self.qr_page % len(pages)
-        if len(pages) > 1:  # which address: < Rede de casa | Tailscale >
-            x = W // 2 - 150
-            c.text(x - 16, 55, "<", 16, MUTED, BG, align="center")
-            for i, (label, _urls) in enumerate(pages):
-                on = i == page
-                c.round_rect(x + i * 150, 52, 146, 26, ACCENT if on else PANEL, 13)
-                c.text(x + i * 150 + 73, 55, label, 16, DARK if on else MUTED, ACCENT if on else PANEL, align="center")
-            c.text(x + 312, 55, ">", 16, MUTED, BG, align="center")
         label, urls = pages[page]
-        if not urls:
-            c.text(W // 2, 200, "Sem rede — conecte o Wi-Fi", 20, BAD, BG, align="center")
-            return
-        url = urls[0]
-        top, size = (86, 280) if len(pages) > 1 else (64, 304)
-        c.qr(W // 2 - size // 2, top, size, QrCode(url).modules)
-        alt = st.get("alt_port")
-        shown = url + (f"   ou   http://{url.split('//', 1)[1].split(':', 1)[0]}/" if alt == 80 and page == 0 else "")
-        c.text(W // 2, 374, shown, 20, ACCENT, BG, max_w=W - 24, align="center")
-        if label == "Tailscale":
-            c.text(W // 2, 404, "Só nos seus aparelhos com Tailscale · amigos: convite na aba Sala", 16, MUTED, BG,
-                   max_w=W - 24, align="center")
-            return
         if not st["running"]:
             line, col = "Ligue a transmissão no menu para abrir no iPad/PC", MUTED
         else:
             line, col = self.visitor_line()
         if self.pairing.enabled:
             line, col = f"PIN {self.pairing.pin}   ·   " + line, col
+        if len(pages) > 1:
+            # side menu: which address (up/down or left/right), the QR on the right
+            x0, wmenu, y0, rowh = 16, 176, 70, 36
+            for i, (name, _urls) in enumerate(pages):
+                on = i == page
+                if on:
+                    c.round_rect(x0, y0 + i * rowh, wmenu, rowh - 2, ACCENT, 8)
+                c.text(x0 + 14, y0 + i * rowh + 4, name, 20, DARK if on else TEXT, ACCENT if on else BG, max_w=wmenu - 20)
+            notes = (["De qualquer lugar,", "nos seus aparelhos", "com o app Tailscale.", "", "Amigos: convite", "na aba Sala."]
+                     if label == "Tailscale" else ["No mesmo Wi-Fi", "(ou cabo) do console."])
+            for i, t in enumerate(notes):
+                c.text(x0 + 4, y0 + 2 * rowh + 16 + i * 22, t, 16, MUTED, BG, max_w=wmenu)
+            cx, size, top = 212 + (W - 212 - 16) // 2, 272, 62
+            if not urls:
+                c.text(cx, 200, "Sem rede — conecte o Wi-Fi", 20, BAD, BG, align="center")
+                return
+            c.qr(cx - size // 2, top, size, QrCode(urls[0]).modules)
+            c.text(cx, top + size + 10, urls[0], 20, ACCENT, BG, max_w=W - 212 - 24, align="center")
+            if label != "Tailscale":
+                c.text(cx, top + size + 40, line, 16, col, BG, max_w=W - 212 - 24, align="center")
+            return
+        if not urls:
+            c.text(W // 2, 200, "Sem rede — conecte o Wi-Fi", 20, BAD, BG, align="center")
+            return
+        url = urls[0]
+        c.qr(W // 2 - 152, 64, 304, QrCode(url).modules)
+        alt = st.get("alt_port")
+        shown = url + (f"   ou   http://{url.split('//', 1)[1].split(':', 1)[0]}/" if alt == 80 else "")
+        c.text(W // 2, 374, shown, 20, ACCENT, BG, max_w=W - 24, align="center")
         c.text(W // 2, 404, line, 16, col, BG, max_w=W - 32, align="center")
 
     # -- "Aparelhos": who is connected, who paired, wrong PINs -------------------------------
