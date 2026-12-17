@@ -7,11 +7,16 @@ reach the port, and only after that rule is in place and checked. Off by default
 asks once. Turning it off (or uninstalling) puts the setting back as it was and removes
 the rule.
 
+The port is never left on for a console without ScreenBridge: the saved retroarch.cfg has
+it on only while ScreenBridge runs. ScreenBridge turns it on at start (after putting the
+rule back and checking it), puts the setting back when it stops (the rule stays, closed is
+the safe side), and turning "Iniciar com o console" off turns the feature off.
+
 Where it works: a system whose RetroArch config is at a known place (ArchR, ROCKNIX, JELOS,
 AmberELEC: /storage/.config/retroarch; ArkOS and dArkOS: ~/.config/retroarch) and which has
 iptables. Anywhere else the feature stays off and nothing changes.
 
-python3 -m screenbridge.ingame on|off|status|boot"""
+python3 -m screenbridge.ingame on|off|status|boot|rest"""
 from __future__ import annotations
 
 import json
@@ -121,6 +126,16 @@ def _get(path: str):
     return None
 
 
+def _restore(d: dict) -> None:
+    """Each config's line as it was before ScreenBridge (port off, unless the person had it on)."""
+    for p, line in (d.get("before") or {}).items():
+        if os.path.isfile(p):
+            try:
+                _put(p, line)
+            except OSError:
+                pass
+
+
 def _put(path: str, line) -> None:
     with open(path, encoding="utf-8") as f:
         lines = f.read().splitlines()
@@ -145,11 +160,21 @@ def game_running() -> bool:
 
 
 # -- on / off ----------------------------------------------------------------------------
-def enable(state=None, cfgs=None, fw_on=firewall_on, running=game_running) -> tuple:
+def _autostart() -> bool:
+    try:
+        from . import platforms
+        return bool(platforms.detect().autostart_enabled())
+    except Exception:  # noqa: BLE001 - unknown: do not block on it
+        return True
+
+
+def enable(state=None, cfgs=None, fw_on=firewall_on, running=game_running, autostart=None) -> tuple:
     """-> (ok, message). The port opens only after the rule is in and checked."""
     cfgs = ra_configs() if cfgs is None else cfgs
     if not cfgs:
         return False, "Este sistema não tem o RetroArch num lugar conhecido"
+    if not (autostart or _autostart)():
+        return False, "Ligue antes \"Iniciar com o console\" (é ele que protege a porta depois de religar)"
     if running():
         return False, "Feche o jogo antes"
     if not fw_on():
@@ -170,9 +195,7 @@ def disable(state=None, fw_off=firewall_off, running=game_running) -> tuple:
     d = load(state)
     if running() and d.get("before"):
         return False, "Feche o jogo antes"
-    for p, line in (d.get("before") or {}).items():
-        if os.path.isfile(p):
-            _put(p, line)
+    _restore(d)
     fw_off()
     d.update(on=False, asked=True, before={})
     save(d, state)
@@ -180,19 +203,45 @@ def disable(state=None, fw_off=firewall_off, running=game_running) -> tuple:
 
 
 def boot(state=None, fw_on=firewall_on, running=game_running) -> bool:
-    """When ScreenBridge starts (also after a reboot): the rule again, or the port closed."""
+    """When ScreenBridge starts (also after a reboot): the rule again and checked, then the
+    port on; without the rule the setting goes back and the feature off."""
     d = load(state)
     if not d.get("on"):
         return False
     if fw_on():
-        return True
-    if not running():  # no rule, no open port: back to how it was
-        for p, line in (d.get("before") or {}).items():
+        for p in d.get("before") or {}:
             if os.path.isfile(p):
-                _put(p, line)
-        d.update(on=False, before={}, off_why="firewall")
-        save(d, state)
+                try:
+                    _put(p, f'{KEY} = "true"')
+                except OSError:
+                    pass
+        return True
+    _restore(d)  # no rule, no open port
+    d.update(on=False, before={}, off_why="firewall")
+    save(d, state)
     return False
+
+
+def rest(state=None) -> None:
+    """ScreenBridge is stopping: the saved setting goes back to how it was, so a console
+    started without ScreenBridge never has the port on. The rule stays until the reboot.
+    A game open now keeps what it loaded; the next start turns it on again."""
+    d = load(state)
+    if d.get("on"):
+        _restore(d)
+
+
+def autostart_changed(enabled: bool, state=None, fw_off=firewall_off) -> None:
+    """'Iniciar com o console' off: nobody would put the rule back after a reboot, so the
+    feature goes off for good (the person can turn both on again)."""
+    if enabled:
+        return
+    d = load(state)
+    if d.get("on"):
+        _restore(d)
+        fw_off()
+        d.update(on=False, before={}, off_why="autostart")
+        save(d, state)
 
 
 def notify(text: str) -> bool:
@@ -208,6 +257,9 @@ def main(argv=None) -> int:
         ok, msg = disable()
     elif cmd == "boot":
         ok, msg = boot(), ""
+    elif cmd == "rest":
+        rest()
+        ok, msg = True, ""
     else:
         d = load()
         ok, msg = True, f"on={bool(d.get('on'))} supported={supported()} configs={ra_configs()}"
