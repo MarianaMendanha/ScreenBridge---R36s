@@ -50,3 +50,92 @@ def wait_for_host(host: str, port: int = PORT, limit: float = 600.0, stop=lambda
             return True
         sleep(2.0)
     return False
+
+
+# ArchR's runemu.sh leaves two things behind after a netplay game (seen on the console,
+# ArchR with RetroArch 1.22.2): system.cfg keeps "netplay.mode=host|client", and
+# retroarch.cfg keeps savestate_auto_save = "false" (the append config lends that key twice,
+# so archr-retroarch-unappend takes RetroArch's saved value for the user's own). ScreenBridge
+# notes those lines before a netplay game and puts them back when its menu comes back.
+SYSTEM_CFG = "/storage/.config/system/configs/system.cfg"
+RA_CFG = "/storage/.config/retroarch/retroarch.cfg"
+KEEP = {SYSTEM_CFG: ("netplay.mode",),
+        RA_CFG: ("savestate_auto_save", "savestate_auto_load", "cheevos_hardcore_mode_enable",
+                 "netplay_input_latency_frames_min", "netplay_input_latency_frames_range")}
+
+# Heavy systems: a fixed input delay on both consoles, so RetroArch rolls back less often
+# (each rollback re-runs frames, which an RK3326 cannot afford on N64/PS1). Light systems
+# keep RetroArch's own setting.
+HEAVY = {"n64": 3, "psx": 2, "dreamcast": 3, "saturn": 3, "psp": 3, "nds": 2}
+NOTE = "/tmp/screenbridge-netplay-keys.json"
+
+
+def _key(line: str) -> str:
+    return line.split("=", 1)[0].strip()
+
+
+def note_settings(keep=None, note: str = NOTE) -> None:
+    import json
+    keep = KEEP if keep is None else keep
+    saved = {}
+    for path, keys in keep.items():
+        try:
+            with open(path, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+        except OSError:
+            continue
+        saved[path] = {k: next((ln for ln in lines if "=" in ln and _key(ln) == k), None) for k in keys}
+    with open(note, "w", encoding="utf-8") as f:
+        json.dump(saved, f)
+
+
+def set_delay(system: str, path: str = RA_CFG) -> int:
+    """The fixed delay for this system in retroarch.cfg (noted before, put back after)."""
+    frames = HEAVY.get(system, 0)
+    if not frames:
+        return 0
+    want = {"netplay_input_latency_frames_min": f'netplay_input_latency_frames_min = "{frames}"',
+            "netplay_input_latency_frames_range": 'netplay_input_latency_frames_range = "0"'}
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    out = [ln for ln in lines if not ("=" in ln and _key(ln) in want)] + list(want.values())
+    tmp = path + ".sb-tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("\n".join(out) + "\n")
+    import os
+    os.replace(tmp, path)
+    return frames
+
+
+def restore_settings(note: str = NOTE) -> bool:
+    """After a netplay game: each noted key gets its line back (or goes, when it had none)."""
+    import json
+    import os
+    try:
+        with open(note, encoding="utf-8") as f:
+            saved = json.load(f)
+    except (OSError, ValueError):
+        return False
+    for path, keys in saved.items():
+        try:
+            with open(path, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+        except OSError:
+            continue
+        out, put = [], set()
+        for ln in lines:
+            k = _key(ln) if "=" in ln else None
+            if k in keys:
+                if keys[k] is not None and k not in put:
+                    out.append(keys[k])
+                put.add(k)
+                continue
+            out.append(ln)
+        out += [v for k, v in keys.items() if v is not None and k not in put]
+        if out != lines:
+            tmp = path + ".sb-tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write("\n".join(out) + "\n")
+            os.replace(tmp, path)
+    os.remove(note)
+    return True

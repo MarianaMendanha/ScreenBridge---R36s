@@ -27,6 +27,30 @@ class TestArgs(unittest.TestCase):
         self.assertEqual(len(tries), 3)
         self.assertFalse(netplay.wait_for_host("h", stop=lambda: True, probe=lambda h, p: True))
 
+    def test_settings_come_back_after_a_netplay_game(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        sysc, rac, note = (os.path.join(d, n) for n in ("system.cfg", "retroarch.cfg", "note.json"))
+        open(sysc, "w").write("global.netplay=0\naudio.volume=10\n")
+        open(rac, "w").write('a = "1"\nsavestate_auto_save = "true"\n')
+        netplay.note_settings({sysc: ("netplay.mode",), rac: ("savestate_auto_save",)}, note)
+        open(sysc, "a").write("netplay.mode=host\n")                     # what runemu.sh leaves
+        open(rac, "w").write('savestate_auto_save = "false"\na = "1"\n')
+        self.assertTrue(netplay.restore_settings(note))
+        self.assertEqual(open(sysc).read(), "global.netplay=0\naudio.volume=10\n")
+        self.assertEqual(open(rac).read(), 'savestate_auto_save = "true"\na = "1"\n')
+        self.assertFalse(os.path.exists(note))
+        self.assertFalse(netplay.restore_settings(note))
+
+    def test_heavy_systems_get_a_fixed_delay(self):
+        import tempfile
+        rac = os.path.join(tempfile.mkdtemp(), "retroarch.cfg")
+        open(rac, "w").write('netplay_input_latency_frames_min = "0"\nx = "1"\n')
+        self.assertEqual(netplay.set_delay("nes", rac), 0)
+        self.assertEqual(netplay.set_delay("n64", rac), 3)
+        self.assertEqual(open(rac).read(), 'x = "1"\nnetplay_input_latency_frames_min = "3"\n'
+                                           'netplay_input_latency_frames_range = "0"\n')
+
 
 def app():
     c = mock.Mock()

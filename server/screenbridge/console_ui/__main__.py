@@ -3999,6 +3999,12 @@ def start_game(game: dict, sdl_pads, extra=()) -> None:
     from .. import config as config_mod
     server_dir = str(config_mod.PROJECT_ROOT / "server")
     library.close_other_games()  # the previous game goes before this one opens
+    if extra:  # netplay: ArchR leaves two settings behind, the menu puts them back after
+        netplay.note_settings()
+        try:
+            netplay.set_delay(game.get("system", ""))
+        except OSError:
+            pass
     args = library.launch_args(game, sdl_pads) + list(extra or ())
     print("ScreenBridge: abrindo", " ".join(args), flush=True)
     script = ('"$@"; cd "$SB_SERVER_DIR" && PYTHONPATH="$SB_SERVER_DIR" '
@@ -4049,6 +4055,7 @@ def main(argv=None, disp=None, prepared=None) -> int:
         args, app = build(argv)
         canvas = Canvas(W, H)
     if not args.screenshot and not args.demo:
+        netplay.restore_settings()  # back from a netplay game
         library.close_other_games()  # a crash or a second port must not leave a game behind
     if args.screenshot:
         app.screen, app.sel = args.screen, args.select
