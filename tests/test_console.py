@@ -454,6 +454,11 @@ class FakeCtl:
         self.st["autostart"] = enabled
         return True, "ok"
 
+    def drop_viewer(self, vid):
+        self.calls.append(("drop", vid))
+        self.st["viewers"] = [v for v in self.st.get("viewers") or [] if v.get("id") != vid]
+        return True, "Aparelho desconectado"
+
 
 class TestMenu(unittest.TestCase):
     def setUp(self):
@@ -528,8 +533,13 @@ class TestMenu(unittest.TestCase):
 
     def test_cycle_preset(self):
         self.select("preset")
-        self.app.act("right")
+        self.app.act("right")  # opens the list; nothing is applied yet
+        self.assertEqual(self.app.screen, "pick")
+        self.assertEqual(self.ctl.calls, [])
+        self.app.act("down")
+        self.app.act("ok")
         self.wait()
+        self.assertEqual(self.app.screen, "main")
         self.assertEqual(self.ctl.calls[-1], ("apply", menu.PRESET_ORDER[1], None))
         keys = [k for k, *_ in self.app.all_items()]
         self.assertNotIn("stylus", keys, "the PC/iPad only sends touch: no stylus items on the console")
@@ -545,7 +555,8 @@ class TestMenu(unittest.TestCase):
         self.app.act("back")
         self.assertEqual(self.app.screen, "main")
         self.assertTrue(self.app.act("down"))
-        self.assertFalse(self.app.act("back"), "back on the main screen quits")
+        self.assertTrue(self.app.act("back"), "B on the main screen stays")
+        self.assertFalse(self.app.act("quit"), "SELECT leaves the port")
 
     def test_connection_screen(self):
         self.ctl.conn = {"mode": "wifi", "message": "", "peers": [], "options": [
@@ -595,26 +606,31 @@ class TestMenu(unittest.TestCase):
     def test_theme_cycle(self):
         self.select("theme")
         with mock.patch.object(menu.cover, "update_async") as cov:
-            self.app.act("right")
-            self.assertEqual(menu.ACCENT, themes.palette("dark", "safira")["ACCENT"], "palette switched at once")
+            self.app.act("ok")
+            self.assertEqual(self.app.screen, "pick")
+            self.app.act("down")  # Ametista -> Safira, still dark; the colours follow the cursor
+            self.assertEqual(menu.ACCENT, themes.palette("dark", "safira")["ACCENT"])
+            self.app.act("back")  # leave without saving
+            self.assertEqual(self.app.st["ui"], {"theme": "ametista", "appearance": "dark"})
+            self.assertEqual(menu.ACCENT, themes.palette("dark", "ametista")["ACCENT"])
+            self.app.act("ok")
+            self.app.act("down")
+            self.app.act("right")  # the light version of the same colour
+            self.app.act("ok")
+            self.assertFalse(self.app.busy)
             self.wait_theme()
-            self.assertEqual(self.ctl.calls[-1], ("apply", {"ui": {"theme": "safira", "appearance": "dark"}}))
-            n = len(self.ctl.calls)
-            for _ in range(9):  # fast presses: no waiting, one save at the end
-                self.app.act("right")
-            self.assertFalse(self.app.busy, "menu never blocks while cycling themes")
-            self.wait_theme()
-        self.assertEqual(self.app.st["ui"], {"theme": "ametista", "appearance": "dark"}, "10 steps = full cycle")
-        self.assertIn("Ametista", self.app.theme_label())
-        self.assertEqual(self.ctl.calls[n:], [("apply", {"ui": {"theme": "ametista", "appearance": "dark"}})])
-        self.assertEqual(cov.call_count, 10)
+        self.assertEqual(self.app.st["ui"], {"theme": "safira", "appearance": "light"})
+        self.assertEqual(self.ctl.calls[-1], ("apply", {"ui": {"theme": "safira", "appearance": "light"}}))
+        self.assertEqual(cov.call_count, 1)
 
     def test_tabs_with_l1_r1(self):
         self.assertEqual([k for k, *_ in self.app.items()], ["power", "games", "qr", "quit"])
         self.app.act("tab_next")
         self.assertIn("conn", [k for k, *_ in self.app.items()])
         self.app.act("tab_prev")
-        self.app.act("tab_prev")   # wraps to the last tab
+        self.app.act("tab_prev")   # wraps to the last tab: Amigos
+        self.assertEqual([k for k, *_ in self.app.items()][-3:], ["f_add", "f_nick", "f_code"])
+        self.app.act("tab_prev")
         self.assertEqual([k for k, *_ in self.app.items()], ["update", "diag"])
         every = {k for _n, keys in menu.TABS for k in keys}
         self.assertEqual(every, {k for k, *_ in self.app.all_items()}, "every item is in a tab")
@@ -630,6 +646,141 @@ class TestMenu(unittest.TestCase):
         self.app.act("down")
         self.assertEqual(self.app.sel, 0)
 
+    def test_friends_tab_rows_nick_and_code_editor(self):
+        app = menu.MenuApp(FakeCtl(), demo=True)
+        while menu.TABS[app.tab][0] != "Amigos":
+            app.act("tab_next")
+        keys = [k for k, *_ in app.items()]
+        self.assertEqual(keys[-3:], ["f_add", "f_nick", "f_code"])
+        self.assertIn("inc:1122334455667788", keys)
+        self.assertIn("friend:a1b2c3d4e5f60718", keys)
+        self.assertEqual(dict((k, v) for k, _l, v in app.items())["friend:a1b2c3d4e5f60718"], "online")
+        # Meu apelido: type "Ana", "pronto" saves it
+        app.sel = keys.index("f_nick")
+        app.act("ok")
+        self.assertEqual(app.screen, "fedit")
+        app.f_text = ""
+        for ch in "ANA":
+            app.f_edit = menu.ED_CHARS.index(ch)
+            app.act("ok")
+        app.f_edit = menu.ED_CHARS.index("pronto")
+        app.act("ok")
+        self.assertEqual(app.screen, "main")
+        self.assertEqual(app.friends_store().me["nick"], "Ana")
+        # Adicionar amigo: codes skip I/O/0/1 and stop at 6 letters
+        app.sel = keys.index("f_add")
+        app.act("ok")
+        app.f_edit = menu.ED_CHARS.index("O")
+        app.act("ok")
+        self.assertEqual(app.f_text, "")
+        for ch in "K7PX4MZ":
+            app.f_edit = menu.ED_CHARS.index(ch)
+            app.act("ok")
+        self.assertEqual(app.f_text, "K7PX4M")
+        app.act("back")
+        # a request: Y refuses it (no other console in the test: the answer just fails quietly)
+        with mock.patch.object(menu, "friends_post", return_value=(0, {})):
+            app.sel = [k for k, *_ in app.items()].index("inc:1122334455667788")
+            app.act("y")
+            for _ in range(50):
+                if not app.busy:
+                    break
+                time.sleep(0.05)
+        self.assertNotIn("inc:1122334455667788", [k for k, *_ in app.items()])
+        c = menu.Canvas(menu.W, menu.H)
+        app.draw(c)
+
+    def test_friend_pad_sends_buttons_and_leaves_on_select_hold(self):
+        from screenbridge.console_ui import friend_pad
+
+        class FakeWS:
+            def __init__(self, *_a):
+                self.sent, self.closed = [], False
+
+            def send_text(self, t):
+                self.sent.append(t)
+
+            def drain_forever(self):
+                while not self.closed:
+                    time.sleep(0.01)
+
+            def close(self):
+                self.closed = True
+        p = friend_pad.FriendPad("Lucas", "100.64.0.2", 8090, "k", connect=FakeWS)
+        p.start()
+        for _ in range(100):
+            if p.state == "playing":
+                break
+            time.sleep(0.01)
+        self.assertEqual(p.state, "playing")
+        p._button("a", True)
+        p._button("a", True)    # no repeat
+        p._button("a", False)
+        p._hat(0x10, -1)
+        sent = [__import__("json").loads(t) for t in p.ws.sent]
+        self.assertEqual(sent[:2], [{"t": "input", "kind": "pad", "button": "a", "action": "down"},
+                                    {"t": "input", "kind": "pad", "button": "a", "action": "up"}])
+        self.assertIn({"t": "input", "kind": "pad", "button": "left", "action": "down"}, sent)
+        p.select_down = time.monotonic() - 1
+        p.pump(0)
+        self.assertTrue(p.done)
+        self.assertIn({"t": "input", "kind": "pad", "button": "left", "action": "up"},
+                      [__import__("json").loads(t) for t in p.ws.sent])
+
+    def test_games_find_by_console_letter_and_name(self):
+        app = menu.MenuApp(FakeCtl(), demo=True)
+        app.open_games()
+        app.games = [{**g, "hidden": False} for g in menu.GAMES_DEMO]  # other tests may hide one
+        view = app.game_view()
+        self.assertEqual([g["name"] for g in view], sorted((g["name"] for g in view), key=menu.plain))
+        self.assertEqual(app.filter_count(0), len(view))
+        rows = app.system_counts()
+        self.assertEqual(rows[0][0], None)
+        self.assertEqual(rows[0][2], sum(n for _s, _l, n in rows[1:]))
+        # X: one console
+        app.act("x")
+        snes = next(i for i, r in enumerate(rows) if r[0] == "snes")
+        app.g_sys_pick = snes
+        app.act("ok")
+        self.assertEqual({g["system"] for g in app.game_view()}, {"snes"})
+        self.assertEqual(len(app.game_view()), rows[snes][2])
+        app.act("x")
+        app.g_sys_pick = 0
+        app.act("ok")
+        self.assertIsNone(app.g_sys)
+        # L1/R1: next initial letter
+        app.g_sel = 0
+        first = menu.initial(app.game_view()[0]["name"])
+        app.act("tab_next")
+        self.assertNotEqual(menu.initial(app.game_view()[app.g_sel]["name"]), first)
+        self.assertEqual(app.g_jump[0], menu.initial(app.game_view()[app.g_sel]["name"]))
+        app.act("tab_prev")
+        self.assertEqual(app.g_sel, 0)
+        # Y: search with the letter editor, no accents, B clears
+        app.act("y")
+        for ch in "POKE":
+            app.g_edit = menu.ED_CHARS.index(ch)
+            app.act("ok")
+        self.assertEqual(app.g_query, "poke")
+        self.assertEqual([g["name"] for g in app.game_view()], ["Pokémon FireRed"])
+        app.act("y")  # deletes one letter
+        self.assertEqual(app.g_query, "pok")
+        app.g_edit = menu.ED_CHARS.index("pronto")
+        app.act("ok")
+        self.assertIsNone(app.g_edit)
+        canvas = Canvas(menu.W, menu.H)
+        app.draw(canvas)
+        app.act("back")  # clears the search, stays on the list
+        self.assertEqual((app.g_query, app.screen), ("", "games"))
+        app.act("y")
+        app.draw(canvas)
+        app.act("back")
+        app.act("x")
+        app.draw(canvas)
+        app.act("back")
+        app.act("back")
+        self.assertEqual(app.screen, "main")
+
     def test_draw_every_screen(self):
         canvas = Canvas(menu.W, menu.H)
         for screen in ("main", "qr", "diag"):
@@ -637,6 +788,11 @@ class TestMenu(unittest.TestCase):
             self.app.diag_lines = ["ok"]
             self.app.draw(canvas)
             self.assertGreater(len(set(bytes(canvas.buf[::997]))), 3, screen)
+        self.app._open_pick("preset")
+        self.app.draw(canvas)
+        self.app._open_pick("theme")
+        self.app.draw(canvas)
+        self.app.screen = "main"
 
 
 if __name__ == "__main__":

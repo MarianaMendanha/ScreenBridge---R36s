@@ -7,9 +7,26 @@ import socket
 import sys
 import tempfile
 import time
+import types
 import unittest
 import urllib.error
 import urllib.request
+
+try:
+    import resource  # noqa: F401
+except ModuleNotFoundError:  # Windows: the console metrics module imports it
+    resource = types.ModuleType("resource")
+    resource.RUSAGE_SELF = 0
+    resource.getrusage = lambda *_a, **_k: types.SimpleNamespace(ru_maxrss=0, ru_utime=0.0, ru_stime=0.0)
+    sys.modules["resource"] = resource
+try:
+    import fcntl  # noqa: F401
+except ModuleNotFoundError:
+    fcntl = types.ModuleType("fcntl")
+    fcntl.ioctl = lambda *_a, **_k: b""
+    fcntl.flock = lambda *_a, **_k: None
+    fcntl.LOCK_EX = fcntl.LOCK_UN = fcntl.LOCK_SH = 0
+    sys.modules["fcntl"] = fcntl
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
 sys.path.insert(0, os.path.dirname(__file__))
@@ -164,12 +181,15 @@ class LifeTailscale:
     """A console's Tailscale from scratch: daemon stopped, then signed out, then signed in."""
     def __init__(self, unit=True, enable_ok=True):
         self.calls, self.daemon, self.logged, self.unit, self.enable_ok = [], False, False, unit, enable_ok
+        self.skipped = False  # ArchR: the unit's ConditionPathExists is not met, systemd skips it
 
     def __call__(self, cmd, timeout=20.0):
         self.calls.append(cmd)
         if cmd[0] == "systemctl":
             if cmd[1] == "cat":
                 return (0, "[Unit]") if self.unit else (1, "No files found")
+            if cmd[1] == "is-active":
+                return (0, "active\n") if self.daemon and not self.skipped else (3, "inactive\n")
             if self.enable_ok:
                 self.daemon = True
                 return 0, ""
@@ -193,9 +213,38 @@ class TestTailscaleConnect(unittest.TestCase):
         self.own = tempfile.mkdtemp()
         self.old_which = room_mod.shutil.which
         room_mod.shutil.which = lambda n: "/usr/bin/systemctl" if n == "systemctl" else None
+        self.old_runemu = Funnel.RUNEMU
+        Funnel.RUNEMU = os.path.join(self.own, "no-runemu.sh")
 
     def tearDown(self):
         room_mod.shutil.which = self.old_which
+        Funnel.RUNEMU = self.old_runemu
+
+    def test_archr_pauses_the_unit_in_games_so_ours_runs_it(self):
+        """ArchR's runemu.sh stops tailscaled.service at every game: a friend watching over
+        Tailscale would drop. The unit is turned off and the daemon runs in a unit of ours."""
+        with open(Funnel.RUNEMU, "w") as fh:
+            fh.write('GAMEPLAY_PAUSE_SERVICES="syncthing tailscaled zerotier-one"\n')
+        ts = LifeTailscale()
+        d = tempfile.mkdtemp()
+        cli = os.path.join(d, "tailscale")
+        for name in ("tailscale", "tailscaled"):
+            with open(os.path.join(d, name), "w") as fh:
+                fh.write("#!/bin/sh\n")
+            os.chmod(os.path.join(d, name), 0o755)
+        spawned = []
+
+        def spawn(cmd):
+            spawned.append(cmd)
+            ts.daemon = True
+        room_mod.shutil.which = lambda n: "/usr/bin/" + n if n in ("systemctl", "systemd-run") else None
+        f = Funnel(8091, tailscale=cli, runner=ts, own_dir=self.own, spawner=spawn)
+        st = f.connect()
+        self.assertEqual(st["state"], "login")
+        self.assertIn(["systemctl", "disable", "--now", "tailscaled.service"], ts.calls)
+        self.assertNotIn(["systemctl", "enable", "--now", "tailscaled.service"], ts.calls)
+        self.assertEqual(spawned[0][:2], ["systemd-run", "--unit=screenbridge-tailscaled"])
+        self.assertIn("--state=/var/lib/tailscale/tailscaled.state", spawned[0])
 
     def test_system_service_started_then_login_link(self):
         ts = LifeTailscale()
@@ -209,6 +258,27 @@ class TestTailscaleConnect(unittest.TestCase):
         ts.logged = True   # she signs in on the phone
         st = f.status()
         self.assertEqual((st["state"], st["url"]), ("ready", "https://screenbridge.tail1.ts.net/"))
+
+    def test_skipped_unit_falls_back_to_the_daemon(self):
+        """ArchR: `systemctl enable --now` succeeds but the unit is skipped (its switch file is
+        missing): the console's tailscaled is started directly and the login link still comes."""
+        ts = LifeTailscale()
+        ts.skipped = True
+        d = tempfile.mkdtemp()
+        cli = os.path.join(d, "tailscale")
+        for name in ("tailscale", "tailscaled"):
+            with open(os.path.join(d, name), "w") as fh:
+                fh.write("#!/bin/sh\n")
+            os.chmod(os.path.join(d, name), 0o755)
+        spawned = []
+
+        def spawn(cmd):
+            spawned.append(cmd)
+        f = Funnel(8091, tailscale=cli, runner=ts, own_dir=self.own, spawner=spawn)
+        st = f.connect()
+        self.assertEqual([c[0] for c in spawned], [os.path.join(d, "tailscaled")])
+        self.assertEqual(st["state"], "login")
+        self.assertEqual(st["login"], "https://login.tailscale.com/a/abc123")
 
     def test_own_daemon_when_no_service(self):
         ts = LifeTailscale(unit=False)
@@ -226,14 +296,29 @@ class TestTailscaleConnect(unittest.TestCase):
         f = Funnel(8091, tailscale=cli, runner=ts, own_dir=self.own, spawner=spawn)
         st = f.connect()
         self.assertEqual(st["state"], "login")
+        # the console's own tailscaled, on the default socket (the one Portverse uses)
         self.assertEqual(spawned[0][0], os.path.join(d, "tailscaled"))
-        self.assertTrue(f.uses_own())
-        # its CLI calls now go to its own daemon's socket
-        self.assertIn("--socket=" + f.own_socket, ts.calls[-1])
-        # after a restart of ScreenBridge the daemon comes back
+        self.assertFalse(f.uses_own())
+        self.assertNotIn("--socket=" + f.own_socket, ts.calls[-1])
         ts.daemon = False
         f.autostart()
         self.assertEqual(len(spawned), 2)
+
+    def test_stale_private_socket_uses_the_system_daemon(self):
+        """Portverse starts tailscaled on the default socket. A leftover private
+        socket must not keep ScreenBridge talking to a daemon that is not running."""
+        def run(cmd, timeout=20.0):
+            if any(str(a).startswith("--socket=") for a in cmd):
+                return 1, "failed to connect to local tailscaled; it doesn't appear to be running"
+            if "status" in cmd:
+                return 0, json.dumps({"BackendState": "Running", "Self": {"DNSName": "console.ts.net."}})
+            return 0, "{}"
+        f = Funnel(8091, tailscale=sys.executable, runner=run, own_dir=self.own)
+        (room_mod.Path(self.own) / "use-own-daemon").write_text("/usr/bin/tailscaled\n")
+        st = f.status()
+        self.assertEqual(st["state"], "ready")
+        self.assertFalse(f.uses_own())
+        self.assertEqual(st["url"], "https://console.ts.net/")
 
     def test_install_checks_sha256(self):
         import hashlib
@@ -304,6 +389,55 @@ async def recv_json(ws, t, timeout=5.0, where=None):
                 return m
 
 
+class TestLobbyQueue(unittest.TestCase):
+    """The owner reorders the room queue; that order is who plays P2, P3 and P4."""
+
+    def test_move_swaps_seats(self):
+        from screenbridge import config as config_mod
+        from screenbridge.app import App, Client
+
+        class Sent:
+            def __init__(self):
+                self.out = []
+
+            def send_text(self, text):
+                self.out.append(json.loads(text))
+
+        over = {"server": {"port": "9", "host": "127.0.0.1"},
+                "capture": {"backend": "synthetic"}, "input": {"backend": "simulated"},
+                "system": {"discovery": "false", "nice": ""}, "stream": {"webrtc": "off"}}
+        app = App(config_mod.load(None, over))
+        self.assertEqual(app.input.max_players, 4)
+
+        def add(nick, player, gkey):
+            c = Client(Sent(), ("127.0.0.1", 1))
+            c.guest = c.authed = True
+            c.nick, c.player, c.gkey, c.joined = nick, player, gkey, player
+            app.clients[c.id] = c
+            app.lobby_slot[gkey] = player
+            if player:
+                app.input.players_msg(c.id, {"use": [player]}, label=nick)
+            return c
+
+        ana = add("Ana", 2, "ka")
+        bia = add("Bia", 3, "kb")
+        self.assertEqual([o.nick for o in app.guest_queue()], ["Ana", "Bia"])
+        app.move_lobby(bia.id, -1)
+        self.assertEqual((bia.player, ana.player), (2, 3))
+        self.assertEqual([o.nick for o in app.guest_queue()], ["Bia", "Ana"])
+        self.assertEqual(app.lobby_slot["kb"], 2)
+        self.assertIn({"t": "room_player", "player": 2}, bia.ws.out)
+        self.assertIn({"t": "room_player", "player": 3}, ana.ws.out)
+        self.assertEqual([p["nick"] for p in bia.ws.out[-1]["people"]], ["Bia", "Ana"])
+        app.in_game = True
+        app.guest_message(ana, {"t": "input", "kind": "pad", "button": "y", "action": "down", "player": 1})
+        self.assertIn("y", app.input.backend.extra[3]["down"])
+        self.assertNotIn("y", app.input.backend.extra[2]["down"])
+        app.move_lobby(bia.id, -1)  # already first
+        app.move_lobby("nobody", 1)
+        self.assertEqual([o.nick for o in app.guest_queue()], ["Bia", "Ana"])
+
+
 class TestRoomServer(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -366,6 +500,82 @@ class TestRoomServer(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError) as e:
                 urllib.request.urlopen(base + path)
             self.assertEqual(e.exception.code, 403)
+
+    def test_friend_joins_as_p2_with_a_play_key(self):
+        """friends.py: /ws?play=KEY lets a friend's console in as player 2, without the owner's
+        PIN or token; /friends/* answers only with a code or a friend's id."""
+        async def run():
+            app = self.srv.app
+            from screenbridge.friends import Friends
+            app.friends = Friends(os.path.join(self.dir.name, "friends.json"))
+            fid = "ab12cd34ef56ab78"
+            with app.friends.edit() as d:
+                d["friends"][fid] = {"nick": "Bia", "host": "100.64.0.2", "since": 0}
+            key = app.friends.make_key(fid)
+            status, _ = await ws_connect(self.srv.port, "/ws?play=wrong")
+            self.assertIn(b"403", status)
+            status, ws = await ws_connect(self.srv.port, f"/ws?play={key}")
+            self.assertIn(b"101", status)
+            hello = await recv_json(ws, "hello")
+            self.assertEqual(hello.get("player"), 2)
+            c = next(o for o in app.clients.values() if o.friend == fid)
+            self.assertTrue(c.guest)
+            self.assertEqual(c.nick, "Bia")
+            ws.send_text(json.dumps({"t": "config", "set": {"capture": {"fps": "5"}}}))  # ignored: not the owner
+
+            def post(path, body):
+                req = urllib.request.Request(f"http://127.0.0.1:{self.srv.port}{path}",
+                                             data=json.dumps(body).encode(),
+                                             headers={"Content-Type": "application/json"})
+                try:
+                    with urllib.request.urlopen(req, timeout=3) as r:
+                        return r.status, json.loads(r.read())
+                except urllib.error.HTTPError as e:
+                    return e.code, json.loads(e.read())
+            loop = asyncio.get_running_loop()
+            self.assertEqual((await loop.run_in_executor(None, post, "/friends/ping", {"id": "00" * 8}))[0], 403)
+            st, r = await loop.run_in_executor(None, post, "/friends/ping", {"id": fid})
+            self.assertEqual(st, 200)
+            self.assertNotIn("code", r)
+
+        self.run_async(asyncio.wait_for(run(), 15))
+
+    def test_console_can_disconnect_a_viewer(self):
+        """Aparelhos on the console: A drops a PC/iPad; the page is told 'bye' first."""
+        async def run():
+            app = self.srv.app
+            sid = "drop-" + str(time.monotonic())
+            _, ws = await ws_connect(self.srv.port)
+            await recv_json(ws, "hello")
+            ws.send_text(json.dumps({"t": "hello", "client": "web", "sid": sid}))
+            await recv_json(ws, "hello")
+            c = next(o for o in app.clients.values() if o.sid == sid)
+            c.local = False  # the test connects from 127.0.0.1; a real viewer is another device
+            self.assertIn(c.id, [v["id"] for v in app.viewers()])
+
+            def post(cid):
+                req = urllib.request.Request(f"http://127.0.0.1:{self.srv.port}/api/viewers/drop",
+                                             data=json.dumps({"id": cid}).encode(),
+                                             headers={"Content-Type": "application/json",
+                                                      "X-ScreenBridge-Token": app.token or ""})
+                try:
+                    with urllib.request.urlopen(req, timeout=3) as r:
+                        return r.status, json.loads(r.read())
+                except urllib.error.HTTPError as e:
+                    return e.code, json.loads(e.read())
+            loop = asyncio.get_running_loop()
+            status, body = await loop.run_in_executor(None, post, c.id)
+            self.assertEqual(status, 200)
+            self.assertTrue(body["ok"])
+            self.assertEqual((await recv_json(ws, "bye"))["why"], "kicked")
+            for _ in range(40):
+                if c.id not in app.clients:
+                    break
+                await asyncio.sleep(0.05)
+            self.assertNotIn(c.id, app.clients)
+            status, body = await loop.run_in_executor(None, post, c.id)  # already gone
+            self.assertEqual(status, 404)
+        self.run_async(asyncio.wait_for(run(), 15))
 
     def test_join_play_kick(self):
         async def run():
@@ -483,6 +693,38 @@ class TestRoomServer(unittest.TestCase):
             self.assertTrue(st["on"])
             self.assertRegex(st["pin"], r"^\d{4}$")
             await ows.close()
+        self.run_async(run())
+
+    def test_owner_reorders_lobby(self):
+        async def run():
+            app = self.srv.app
+            app.in_game = True
+            ows = await self.owner()
+            token, pin = await self.invite(ows)
+            ws, hello, _key = await self.guest(token, pin, "Ana")
+            self.assertEqual(hello["player"], 2)
+            ws2, hello2, _key2 = await self.guest(token, pin, "Bia")
+            self.assertEqual(hello2["player"], 3)
+            room = await recv_json(ows, "room", where=lambda m: sum(p["role"] == "guest" for p in m["people"]) == 2)
+            order = [p["nick"] for p in room["people"] if p["role"] == "guest"]
+            self.assertEqual(order, ["Ana", "Bia"])
+            by = {p["nick"]: p for p in room["people"]}
+            ows.send_text(json.dumps({"t": "room_order", "id": by["Bia"]["id"], "dir": -1}))
+            self.assertEqual((await recv_json(ws, "room_player"))["player"], 3)
+            self.assertEqual((await recv_json(ws2, "room_player"))["player"], 2)
+            moved = await recv_json(ows, "room", where=lambda m: [p["nick"] for p in m["people"] if p["role"] == "guest"][:1] == ["Bia"])
+            self.assertEqual([p["nick"] for p in moved["people"] if p["role"] == "guest"], ["Bia", "Ana"])
+            ws.send_text(json.dumps({"t": "input", "kind": "pad", "button": "y", "action": "down"}))
+            await asyncio.sleep(0.3)
+            self.assertIn("y", app.input.backend.extra[3]["down"])
+            self.assertNotIn("y", app.input.backend.extra.get(2, {}).get("down", set()))
+            ws.send_text(json.dumps({"t": "input", "kind": "pad", "button": "y", "action": "up"}))
+            # a guest cannot move the queue
+            ws.send_text(json.dumps({"t": "room_order", "id": by["Ana"]["id"], "dir": -1}))
+            await asyncio.sleep(0.2)
+            self.assertEqual([o.player for o in app.guests() if o.nick == "Ana"], [3])
+            for w in (ws, ws2, ows):
+                await w.close()
         self.run_async(run())
 
 

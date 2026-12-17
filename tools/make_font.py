@@ -16,7 +16,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps
 ACCENTED = "áàâãäéèêëíìîïóòôõöúùûüçñÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇÑ"
 SYMBOLS = "●○✓✗•…–—°·"
 CHARS = "".join(chr(c) for c in range(32, 127)) + ACCENTED + SYMBOLS
-SIZES = (16, 20, 30)
+SIZES = (14, 16, 20, 30)  # 14: the compact footer
 OUT = Path(__file__).resolve().parents[1] / "server/screenbridge/console_ui/font_data.py"
 
 

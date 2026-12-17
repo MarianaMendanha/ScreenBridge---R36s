@@ -480,7 +480,7 @@
   }
 
   // ---- wiring --------------------------------------------------------------------------------------
-  function open() { $("saves-panel").classList.remove("hidden"); $("panel").classList.add("hidden"); load(); }
+  function open() { $("saves-panel").classList.remove("hidden"); $("panel").classList.add("hidden"); $("chat-panel").classList.add("hidden"); $("room-panel").classList.add("hidden"); load(); }
   function close() { $("saves-panel").classList.add("hidden"); }
   $("btn-saves").addEventListener("click", () => $("saves-panel").classList.contains("hidden") ? open() : close());
   $("saves-close").addEventListener("click", close);

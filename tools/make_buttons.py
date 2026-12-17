@@ -14,13 +14,14 @@ from PIL import Image
 SRC = Path(__file__).parent / "assets" / "console-buttons.png"
 OUT = Path(__file__).resolve().parents[1] / "server/screenbridge/console_ui/button_data.py"
 H = 24
+SMALL = 18  # the compact footer (Jogos multiplayer)
 # (name, box in the source image); round buttons are masked to their circle
-BOXES = {"A": (605, 14, 930, 335), "B": (332, 260, 645, 570), "Y": (890, 260, 1203, 570), "X": (610, 490, 925, 799),
-         "L1": (77, 830, 450, 997), "SELECT": (508, 830, 755, 997), "START": (789, 830, 1031, 997),
-         "R1": (1084, 830, 1458, 997)}
+BOXES = {"A": (590, 10, 948, 358), "B": (298, 272, 645, 608), "Y": (888, 272, 1236, 608), "X": (598, 522, 938, 838),
+         "L1": (58, 815, 435, 1000), "SELECT": (468, 840, 752, 1000), "START": (779, 840, 1069, 1000),
+         "R1": (1100, 815, 1476, 1000)}
 
 
-def cut(im, name, box):
+def cut(im, name, box, H=H):
     part = im.crop(box)
     a = np.array(part)
     if len(name) == 1:   # keep only this circle (neighbours' edges fall in the square)
@@ -44,6 +45,12 @@ def main():
         w, raw = cut(im, name, box)
         lines.append(f'    "{name}": ({w}, "{base64.b64encode(zlib.compress(raw, 9)).decode()}"),')
     lines.append("}")
+    lines += ["", f"SMALL_HEIGHT = {SMALL}", "SMALL = {"]
+    for name, box in BOXES.items():
+        w, raw = cut(im, name, box, SMALL)
+        lines.append(f'    "{name}": ({w}, "{base64.b64encode(zlib.compress(raw, 9)).decode()}"),')
+    lines.append("}")
+    lines += ["", "BY_HEIGHT = {HEIGHT: ICONS, SMALL_HEIGHT: SMALL}"]
     OUT.write_text("\n".join(lines) + "\n")
     print(OUT, OUT.stat().st_size // 1024, "KB")
 

@@ -140,8 +140,9 @@ def check_menu_gamepad():
         return got
 
     assert press(gp.BTN_DPAD_DOWN) == ["down"]
-    assert press(ui.BTN_SOUTH) == ["ok"]
-    assert press(ui.BTN_SELECT) == ["back"]
+    assert press(ui.BTN_EAST) == ["ok"]
+    assert press(ui.BTN_SOUTH) == ["back"]
+    assert press(ui.BTN_SELECT) == ["quit"]
     held = press(gp.BTN_DPAD_UP, hold=0.8)  # auto-repeat after 0.4 s
     assert held[0] == "up" and 3 <= len(held) <= 6 and set(held) == {"up"}, held
     pad.emit([(ui.EV_ABS, ui.ABS_X, 1700)])

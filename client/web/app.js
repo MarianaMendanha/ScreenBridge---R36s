@@ -22,7 +22,7 @@
     set(k, v) { try { localStorage.setItem("sb." + k, JSON.stringify(v)); } catch { /* private mode */ } },
   };
   const prefs = {
-    look: store.get("look", store.get("pixel", false) ? "pixel" : "sharp"), hud: store.get("hud", false), input: store.get("input", true),
+    look: store.get("look", store.get("pixel", false) ? "pixel" : "sharp"), hud: store.get("hud", false),
     autoplay: store.get("autoplay", true), autofs: store.get("autofs", false),
     smooth: store.get("smooth", true), deblock: store.get("deblock", true), rtc: store.get("rtc2", false),
     appearance: store.get("appearance", "dark"), accent: store.get("accent", "ametista"), keep: store.get("keep", false),
@@ -31,6 +31,8 @@
   };
   // Opened from the iPad home screen / installed as a PC app: no browser UI.
   const standalone = matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches || navigator.standalone === true;
+  // Home-screen install (not the PC's fullscreen): the black bars belong only here.
+  if (matchMedia("(display-mode: standalone)").matches || navigator.standalone === true) document.body.classList.add("pwa");
 
   // ---- state ---------------------------------------------------------------
   let launcher = false;
@@ -155,24 +157,12 @@
     applyTheme();
   }
 
-  // Touch is the only way to play from here: a tap or click on the picture is a
-  // tap on the console's screen. Says so when the console could not create it.
+  // A tap or click on the picture is always a tap on the console's screen.
+  // A guest does not get that: their controls are the pad, not the owner's screen.
   let touchOk = true;
   function showTouch(modes) {
     touchOk = !modes || modes.includes("touch");
-    $("touch-hint").textContent = touchOk ? "Toque ou clique na imagem: vira um toque na tela do console."
-      : "O console não conseguiu criar a tela de toque (veja Diagnóstico no console). A imagem continua aparecendo.";
-    syncTouch();
   }
-  function syncTouch() {
-    const on = prefs.input && touchOk;
-    $("in-input").checked = !!prefs.input;
-    $("btn-touch").classList.toggle("off", !on);
-    $("btn-touch").querySelector("use").setAttribute("href", on ? "#i-touch" : "#i-touch-off");
-    $("btn-touch").title = on ? "Toque no console: ligado (clique para só assistir)" : "Toque no console: desligado (só assistindo)";
-  }
-  // Touch on the picture only; the console's buttons (pad, keyboard, controller) have their own button.
-  function setTouch(on) { if (!on) releaseAll(); prefs.input = on; store.set("input", on); syncTouch(); }
 
   // ---- the console's buttons from here (pad.js): on-screen pad, keyboard, gamepad ----
   const pad = window.SBPad ? window.SBPad.create({
@@ -293,7 +283,7 @@
   function pinKey() { return host ? store.get("pinkey:" + host, "") : ""; }
   // Online room (room.js): a guest's key, kept once the room PIN was typed
   function guestKey() { return host ? store.get("gkey:" + host, "") : ""; }
-  let guest = false, leftRoom = false;
+  let guest = false, leftRoom = false, stopped = false;
   function deviceName() {
     const ua = navigator.userAgent;
     if (/iPad|Macintosh/.test(ua) && navigator.maxTouchPoints > 1) return "iPad";
@@ -355,6 +345,7 @@
       if (ws !== sock) return;
       ws = null; setPlaying(false); rtcClose(); if (pad) pad.releaseAll();
       if (leftRoom) { setStatus("bad", "Fora da sala"); return; }  // disconnected by the owner, or left: no reconnecting
+      if (stopped) { setStatus("bad", "Desconectado"); return; }  // the console dropped this device
       setStatus("bad", "Desconectado");
       overlay("Conexão perdida", "Tentando reconectar…");
       scheduleReconnect();
@@ -365,8 +356,8 @@
     guest = on;
     document.body.classList.toggle("guest", on);
     if (on) {
-      prefs.input = false; syncTouch();  // touch = the console's screen: the owner's
-      for (const id of ["btn-touch", "btn-saves"]) $(id).classList.add("hidden");
+      releaseAll();  // a guest does not poke the owner's screen
+      $("btn-saves").classList.add("hidden");
       for (const id of ["sec-console", "sec-devices", "pad-players"]) $(id).classList.add("hidden");
     }
   }
@@ -406,6 +397,12 @@
       return;
     }
     if (m.t === "room_joined") { store.set("gkey:" + host, m.key); return; }
+    if (m.t === "bye") {  // Aparelhos on the console: this device was disconnected
+      stopped = true; wantPlay = false;
+      overlay("O console desconectou este aparelho", "Para voltar, abra a página de novo.");
+      setStatus("bad", "Desconectado");
+      return;
+    }
     if (m.t === "room_bye") {
       leftRoom = true; wantPlay = false; store.set("gkey:" + host, "");
       overlay(m.why === "kicked" ? "Você foi desconectado da sala" : "Você saiu da sala", "Para voltar, abra o link do convite de novo.");
@@ -798,11 +795,22 @@
   }
   // ---- console sound (server audio.py): Opus via WebCodecs, else raw PCM ----
   let actx = null, playhead = 0, adec = null, audioMode = "console", audioCodec = null, audioSent = null;
-  function audioUnlock() {  // browsers start sound only from a tap or click
+  let opusIn = 0, opusOut = 0, audioWarned = false;
+  // Browsers start sound only inside a tap or click. On the iPhone a touch's pointerdown does
+  // not count (only touchend / pointerup / click do), and Web Audio follows the silent switch
+  // unless the page says it plays media (audioSession "playback", Safari 16.4+).
+  function audioUnlock() {
     const C = window.AudioContext || window.webkitAudioContext;
     if (!C) return;
+    try { if (navigator.audioSession && navigator.audioSession.type !== "playback") navigator.audioSession.type = "playback"; } catch { }
     if (!actx) { try { actx = new C({ sampleRate: 48000, latencyHint: "interactive" }); } catch { actx = new C(); } }
-    if (actx.state === "suspended") actx.resume().catch(() => { });
+    if (actx.state !== "running") {
+      actx.resume().catch(() => { });
+      try {  // a one-sample silent sound inside the gesture: what iOS needs to really start
+        const src = actx.createBufferSource(); src.buffer = actx.createBuffer(1, 1, actx.sampleRate);
+        src.connect(actx.destination); src.start(0);
+      } catch { }
+    }
   }
   async function pickCodec() {
     if (audioCodec) return audioCodec;
@@ -828,7 +836,10 @@
     src.start(playhead); playhead += ab.duration;
   }
   function onAudio(dv, buf) {
-    if (!actx || actx.state !== "running") return;
+    if (!actx || actx.state !== "running") {
+      if (!audioWarned) { audioWarned = true; toast("Toque na tela para ligar o som"); }
+      return;
+    }
     const codec = dv.getUint16(2, true), ch = dv.getUint16(24, true), n = dv.getUint16(26, true);
     const data = new Uint8Array(buf, 28);
     if (codec === 2) {
@@ -839,6 +850,7 @@
       if (!adec) {
         adec = new AudioDecoder({
           output: (d) => {
+            opusOut++;
             const ab = actx.createBuffer(d.numberOfChannels, d.numberOfFrames, d.sampleRate);
             for (let c = 0; c < d.numberOfChannels; c++) d.copyTo(ab.getChannelData(c), { planeIndex: c, format: "f32-planar" });
             d.close(); playBuffer(ab);
@@ -848,11 +860,15 @@
         adec.configure({ codec: "opus", sampleRate: 48000, numberOfChannels: 2 });
       }
       adec.decode(new EncodedAudioChunk({ type: "key", timestamp: dv.getUint32(4, true) * 20000, data }));
+      // a decoder that says it knows Opus but gives nothing back (seen on Safari): raw PCM instead
+      if (++opusIn === 50 && opusOut === 0) {
+        try { adec.close(); } catch { }
+        adec = null; audioCodec = "pcm"; audioSent = null; updateAudio();
+      }
     }
   }
   $("in-audio").addEventListener("change", () => { audioUnlock(); audioMode = $("in-audio").value; updateAudio(); });
-  document.addEventListener("pointerdown", audioUnlock, { passive: true });
-  document.addEventListener("keydown", audioUnlock);
+  for (const ev of ["pointerdown", "pointerup", "touchend", "click", "keydown"]) document.addEventListener(ev, audioUnlock, { passive: true, capture: true });
   $("in-quality").addEventListener("input", () => { $("out-quality").textContent = $("in-quality").value; });
   for (const id of ["in-quality", "in-fps", "in-scale", "in-inflight", "in-subsampling", "in-delta", "in-audio"]) $(id).addEventListener("change", pushSettings);
   const LOOK_HINTS = {
@@ -890,9 +906,6 @@
   });
   $("in-hud").checked = prefs.hud;
   $("in-hud").addEventListener("change", () => { prefs.hud = $("in-hud").checked; store.set("hud", prefs.hud); renderStats(); });
-  syncTouch();
-  $("in-input").addEventListener("change", () => setTouch($("in-input").checked));
-  $("btn-touch").addEventListener("click", () => setTouch(!prefs.input));
   for (const id of ["btn-pad", "mini-pad"]) $(id).addEventListener("click", () => {
     if (pad) { pad.toggle(); syncPad(); }
   });
@@ -909,7 +922,7 @@
   $("ctl-only-exit").addEventListener("click", () => setCtlOnly(false));
   $("mini-settings").addEventListener("click", () => $("panel").classList.toggle("hidden"));
   $("mini-exit").addEventListener("click", () => { if (isFullscreen()) toggleFullscreen(); else setImmersive(false); });
-  $("btn-settings").addEventListener("click", () => { $("panel").classList.toggle("hidden"); $("saves-panel").classList.add("hidden"); $("chat-panel").classList.add("hidden"); });
+  $("btn-settings").addEventListener("click", () => { $("panel").classList.toggle("hidden"); $("saves-panel").classList.add("hidden"); $("chat-panel").classList.add("hidden"); $("room-panel").classList.add("hidden"); });
   $("idle-settings").addEventListener("click", () => $("panel").classList.toggle("hidden"));
   $("idle-main").addEventListener("click", () => {
     if (!(ws && ws.readyState === 1)) { if (launcher) { setTab("console"); $("panel").classList.remove("hidden"); scan(); } else connect(); }
@@ -950,6 +963,7 @@
   function setImmersive(on) {
     document.body.classList.toggle("immersive", on);
     $("panel").classList.add("hidden");
+    $("room-panel").classList.add("hidden");
     if (on) pokeMini();
     setTimeout(layout, 60);
   }
@@ -986,7 +1000,6 @@
     if (pad && (playing || ctlOnly) && pad.key(e, true)) return;  // a key of the console's buttons
     if (e.key === "f" || e.key === "F" || e.key === "F11") { e.preventDefault(); toggleFullscreen(); }
     else if (e.key === "s" || e.key === "S") $("panel").classList.toggle("hidden");
-    else if (e.key === "t" || e.key === "T") setTouch(!prefs.input);
     else if (e.key === "Escape" && document.body.classList.contains("immersive")) document.body.classList.remove("immersive");
   });
 
@@ -1017,7 +1030,7 @@
     return p;
   }
   const round4 = (x) => Math.round(x * 10000) / 10000;
-  function sendInput(m) { if (prefs.input && touchOk && playing) send({ t: "input", ...m }); }
+  function sendInput(m) { if (!guest && touchOk && playing) send({ t: "input", ...m }); }
 
   // Throttle high-rate moves to ~125 Hz, always delivering the latest point.
   let moveTimer = null, pendingMove = null, lastMoveT = 0;
@@ -1174,7 +1187,7 @@
     return j;
   }
   window.SB = { send, store, host: () => host, isGuest: () => guest, leave() { leftRoom = true; },
-    openPanel(name) { setTab(name); $("panel").classList.remove("hidden"); $("saves-panel").classList.add("hidden"); $("chat-panel").classList.add("hidden"); },
+    openPanel(name) { setTab(name); $("panel").classList.remove("hidden"); $("saves-panel").classList.add("hidden"); $("chat-panel").classList.add("hidden"); $("room-panel").classList.add("hidden"); },
     toast: (t) => toast(t), name: () => (info && info.name) || "R36S",
     chatKey: () => (pad && pad.keyboard && pad.chatKey ? window.SBPad.keyName(pad.chatKey) : ""),
     releaseKeys: () => { if (pad) pad.releaseAll(); } };

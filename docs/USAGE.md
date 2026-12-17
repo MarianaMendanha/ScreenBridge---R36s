@@ -9,19 +9,19 @@
 | Item | Ação |
 |---|---|
 | Transmissão | liga/desliga o servidor |
-| Jogos multiplayer | os jogos dos cartões que aceitam 2 ou mais jogadores, com capa, título, sistema e um selo (2P, 4P, 2P link). **A** abre as opções do jogo: **Jogar agora**, quantos jogadores, tirar da lista, mostrar todos os jogos, procurar de novo. Veja [Jogos multiplayer](#jogos-multiplayer) |
-| Qualidade | perfil: Equilibrado, Fluido (60 fps), Latência mínima, Economia, Qualidade máx. (←/→) |
+| Jogos multiplayer | os jogos dos cartões que aceitam 2 ou mais jogadores, com capa, título, sistema e um selo (2P, 4P, ou 2P · outro console). **A** abre as opções do jogo: **Jogar agora**, quantos jogadores, tirar da lista, mostrar todos os jogos, procurar de novo. Veja [Jogos multiplayer](#jogos-multiplayer) |
+| Qualidade | **A** abre a lista: Equilibrado, Fluido (60 fps), Latência mínima, Economia, Qualidade máx., cada um com o que muda. **A** usa, **B** volta |
 | Conexão | Wi‑Fi (padrão), Rede do console, Cabo de rede, Cabo USB (experimental), com selo EM USO/ESCOLHIDO/PRONTO/POSSÍVEL/INDISPONÍVEL e o motivo. **A** ativa. Veja [Conexão por cabo](#conexão-por-cabo) |
 | Iniciar com o console | autostart (systemd) |
 | PIN de acesso | mostra o PIN (4 números) quando está ligado. **A** abre: ligar/desligar e **Trocar o PIN** (esquece os aparelhos e fecha quem estiver vendo). Veja [PIN](#pin-para-ver-o-console) |
-| Aparelhos | quem está conectado agora (aparelho, IP, desde quando, vendo a tela ou esperando o PIN), quem já entrou com o PIN (última vez) e as tentativas com PIN errado (quando, IP, pausa). Em vermelho no menu quando houve PIN errado; **A** apaga as tentativas |
-| Tema | 10 temas: Grafite, Rubi, Ametista, Safira, Esmeralda × Escuro/Claro (←/→). A capa do ScreenBridge no Ports segue o tema |
+| Aparelhos | quem está conectado agora (aparelho, IP, desde quando, vendo a tela ou esperando o PIN), quem já entrou com o PIN (última vez) e as tentativas com PIN errado (quando, IP, pausa). Em vermelho no menu quando houve PIN errado. Cima/baixo escolhe um aparelho conectado e **A** desconecta ele (a página não reconecta sozinha). **A** em "Apagar tentativas" limpa os PINs errados |
+| Tema | **A** abre os 5 temas de uma vez, cada um com o cartão Escuro e o Claro nas cores dele. Cima/baixo escolhe a cor, esquerda/direita o claro ou escuro, **A** usa, **B** volta. A capa do ScreenBridge no Ports segue o tema |
 | Atualização | mostra se há versão nova no GitHub; **A** baixa (SHA-256 conferido), instala mantendo a configuração e reabre o menu. Também `python3 -m screenbridge.ctl update [check]` |
 | QR code e endereço | QR em tela cheia para o iPad |
 | Diagnóstico | encoder, uinput, servidor/captura, sistema, endereço |
 | Sair | fecha o menu; **a transmissão continua** |
 
-Controles: D‑pad ou analógico esquerdo, **A**/**B** ou Enter = selecionar, **SELECT**/Esc = sair. Toda mudança é gravada no `screenbridge.conf`. Perfil e tema valem na hora. Opções de entrada reiniciam o servidor (≈2 s).
+Controles: D‑pad ou analógico esquerdo, **A** ou Enter = confirmar, **B** = voltar, **SELECT** = sair do port. Toda mudança é gravada no `screenbridge.conf`. Perfil e tema valem na hora. Opções de entrada reiniciam o servidor (≈2 s).
 
 Abrir o menu já liga a transmissão (`--start`). Se o servidor estiver ocupado transmitindo e demorar a responder, o menu continua mostrando LIGADO (ele também confere se a porta está aberta e se o serviço está ativo) e **Ligar** não abre um segundo servidor.
 
@@ -38,7 +38,7 @@ Quantos jogadores, nesta ordem:
 3. **base libretro**: o número de jogadores da [libretro-database](https://github.com/libretro/libretro-database) (`metadat/maxusers`, licença CC BY-SA 4.0), que vai junto em `server/screenbridge/data/players.tsv.gz`, pelo nome do arquivo (região e marcações entre parênteses não contam). Cobre NES, SNES, N64, Mega Drive, Master System, Game Boy/Color/Advance, PC Engine, Atari e outros. Para gerar de novo: `python3 tools/build_players_db.py <pasta da libretro-database>`;
 4. **lista do ScreenBridge**: `server/screenbridge/data/multiplayer_extra.json`, para o que a base não cobre (Ports, PlayStation, arcade).
 
-Os filtros (Esq/Dir) separam 2 jogadores, 3 ou mais e **2 consoles (link)**: Game Boy, GBA, Game Gear, Neo Geo Pocket, Lynx, WonderSwan, DS e PSP, em que o segundo jogador é outro console (cabo link ou wireless) e não um segundo controle.
+Os filtros (Esq/Dir) separam 2 jogadores, 3 ou mais e **Outro console**: Game Boy, GBA, Game Gear, Neo Geo Pocket, Lynx, WonderSwan, DS e PSP, em que o segundo jogador é outro console (cabo ou wireless) e não um segundo controle. O selo do jogo diz, por exemplo, `2P · outro console`.
 
 **Jogar agora** abre o jogo do mesmo jeito que o launcher do ArchR: `runemu.sh <rom> -P<sistema> --controllers=…` com os controles na ordem do SDL, então os jogadores escolhidos na página (⚙ › Controles › Jogadores) entram como P2 a P4. Escolha os jogadores **antes** de abrir o jogo. O núcleo é o padrão do sistema (o que foi trocado só para um jogo no launcher não vale aqui). Ao sair do jogo, o menu volta para a lista.
 
@@ -99,7 +99,7 @@ O ajuste é salvo neste aparelho, **um para a tela em pé e outro para deitada**
 
 ### Configurações (⚙)
 
-O painel tem quatro abas, para não virar uma rolagem longa: **Tela** (Aparência e Imagem), **Controles** (Toque, Botões do console e Jogadores), **Console** (escolher o console no app do PC e No console) e **Desempenho**. A última aba aberta fica salva no navegador; uma aba sem nada para mostrar some (por exemplo, Console numa página que não tem menu do console).
+O painel tem quatro abas, para não virar uma rolagem longa: **Tela** (Aparência e Imagem), **Controles** (Botões do console e Jogadores), **Console** (escolher o console no app do PC e No console) e **Desempenho**. A última aba aberta fica salva no navegador; uma aba sem nada para mostrar some (por exemplo, Console numa página que não tem menu do console).
 
 | Seção | Opção | Efeito |
 |---|---|---|
@@ -113,7 +113,6 @@ O painel tem quatro abas, para não virar uma rolagem longa: **Tela** (Aparênci
 | | Ampliação: Nítida (padrão: amplia por pixels inteiros e realça um pouco as cores), Suave, Pixels quadrados, Pixel art (xBR), 3D (FSR) ou IA para desenho (Anime4K, experimental). Os três últimos rodam na placa de vídeo deste aparelho (WebGL2); com eles aparece *Limpar a compressão* | só neste aparelho |
 | | Cor: Normal (4:2:0) ou Cheia (4:4:4, quadros ~40% maiores) · Enviar só o que mudou na tela | do **servidor** |
 | | Imagens por WebRTC (desligado de início): ligado, as imagens vão por WebRTC quando o aparelho consegue e o painel mostra o canal em uso; desligado, tudo vai pelo WebSocket | só neste aparelho |
-| Toque | Tocar no console pela imagem (liga/desliga; também o botão da mão na barra e a tecla T) | ver abaixo |
 | Botões do console | botões na tela, teclado, controle, modo controle | ver *Botões do console* |
 | Jogadores | jogador de cada fonte, teste de atraso | ver *Multiplayer local* |
 | No console | Perfil, Conexão, Tema do console, Autostart, Reiniciar, Configuração avançada | grava no `screenbridge.conf` do console |
@@ -200,7 +199,7 @@ e joga como o próximo jogador livre (P2, depois P3 e P4). Cabem até 3 convidad
 (`[room] max_guests`); você e seus próprios aparelhos não contam.
 
 - **Conectar o Tailscale**: se o console não tiver Tailscale, estiver com ele parado ou sem
-  login, a aba Sala (e o menu do console, em QR code › Sala online, botão A) resolve na
+  login, o menu Sala (e o menu do console, em QR code › Sala online, botão A) resolve na
   ordem: instala (baixa de pkgs.tailscale.com, conferido pelo sha256, em
   `~/.local/share/screenbridge/tailscale`), liga o serviço `tailscaled` do sistema (ou um
   próprio do ScreenBridge, que volta a cada início) e mostra o link/QR de login. Depois do

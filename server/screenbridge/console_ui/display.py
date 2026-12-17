@@ -19,7 +19,7 @@ SDL_TEXTUREACCESS_STREAMING = 1
 SDL_QUIT, SDL_KEYDOWN = 0x100, 0x300
 
 KEYS = {0x40000052: "up", 0x40000051: "down", 0x40000050: "left", 0x4000004F: "right",
-        13: "ok", 32: "ok", 27: "back", 8: "back", ord("q"): "quit",
+        13: "ok", 32: "ok", 27: "quit", 8: "back", ord("q"): "quit",
         0x4000004B: "tab_prev", 0x4000004E: "tab_next"}
 
 
