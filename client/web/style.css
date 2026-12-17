@@ -212,9 +212,9 @@ body.idle #bar { display: none; }
   padding: 14px 16px 10px; border-bottom: 1px solid var(--line); }
 .panel-body { flex: 1; overflow-y: auto; padding: 0 14px 18px; overscroll-behavior: contain; }
 /* Settings tabs: one block at a time instead of one long scroll */
-.tabs { display: flex; gap: 4px; flex: none; padding: 8px 12px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.tabs { display: flex; gap: 2px; flex: none; padding: 8px 10px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
 .tabs::-webkit-scrollbar { display: none; }
-.tab { flex: 1 0 auto; height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid transparent; background: transparent;
+.tab { flex: 1 1 auto; height: 32px; padding: 0 8px; border-radius: 999px; border: 1px solid transparent; background: transparent;
   color: var(--muted); font-family: inherit; font-size: 13px; font-weight: 600; line-height: 1; cursor: pointer; white-space: nowrap; }
 .tab:hover { color: var(--text); background: var(--field); }
 .tab.on { color: var(--on-accent); background: var(--accent); }
