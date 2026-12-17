@@ -79,6 +79,9 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
   <button id="btn-settings" class="btn icon" title="Configurações (S)" aria-label="Configurações"><svg><use href="#i-gear"/></svg></button>
   <button id="btn-adjust" class="btn icon" title="Ajustar imagem: tamanho, posição e rotação" aria-label="Ajustar imagem"><svg><use href="#i-adjust"/></svg></button>
   <button id="btn-full" class="btn icon" title="Tela cheia (F)" aria-label="Tela cheia"><svg><use href="#i-expand"/></svg></button>
+  <!-- new chat message: takes the bar's place for a few seconds; the menu shrinks to the corner -->
+  <button id="bar-msg" class="bar-msg" type="button" aria-label="Abrir o chat"></button>
+  <button id="bar-menu" class="btn icon bar-menu" type="button" title="Mostrar o menu" aria-label="Mostrar o menu"><svg><use href="#i-gear"/></svg></button>
 </header>
 
 <main id="stage">

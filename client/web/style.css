@@ -537,3 +537,18 @@ button.avatar { cursor: pointer; }
 .bubble-text { display: grid; min-width: 0; font-size: 13px; }
 .bubble-text b { font-size: 12px; color: var(--accent); }
 .bubble-text span { overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+
+/* new chat message in the top bar: the menu shrinks to one button in the corner */
+.bar-msg, .bar-menu { display: none; }
+body.bar-msg-on #bar > :not(.brand):not(#bar-msg):not(#bar-menu) { display: none; }
+body.bar-msg-on #bar .brand .title { display: none; }
+body.bar-msg-on .bar-msg { display: flex; flex: 1; min-width: 0; gap: 10px; align-items: center; text-align: left; border: 0;
+  background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--text); font: inherit; border-radius: 12px;
+  padding: 4px 12px 4px 4px; height: 38px; cursor: pointer; animation: barmsgin .25s ease; }
+body.bar-msg-on .bar-menu { display: inline-flex; flex: none; animation: barmsgin .25s ease; }
+body.bar-msg-out .bar-msg, body.bar-msg-out .bar-menu { opacity: 0; transition: opacity .2s; }
+@keyframes barmsgin { from { opacity: 0; transform: scale(.96); } }
+.bar-msg .avatar.sm { width: 30px; height: 30px; }
+.bar-msg-text { display: flex; gap: 8px; align-items: baseline; min-width: 0; font-size: 14px; }
+.bar-msg-text b { color: var(--accent); white-space: nowrap; font-size: 13px; }
+.bar-msg-text span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

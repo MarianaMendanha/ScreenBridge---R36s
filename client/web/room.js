@@ -316,6 +316,7 @@
   function openChat(on) {
     $("chat-panel").classList.toggle("hidden", !on);
     if (on) {
+      barMenu();
       $("panel").classList.add("hidden"); $("saves-panel").classList.add("hidden");
       setUnread(0);
       const l = $("chat-list"); l.scrollTop = l.scrollHeight;
@@ -351,7 +352,35 @@
     if (atEnd || it.from === me) l.scrollTop = l.scrollHeight;
     if (live && it.from !== me && !chatOpen()) { setUnread(unread + 1); bubble(it); }
   }
+  // In the top bar (never over the picture): the message takes the bar's place, the menu
+  // shrinks to a button in the corner; after a few seconds (or a tap on it) the menu comes back.
+  let barTimer = 0;
+  function barMessage(it) {
+    const m = $("bar-msg");
+    m.textContent = "";
+    const av = document.createElement("span"); av.className = "avatar sm";
+    paintAvatar(av, avatars[it.from] || it.avatar, it.nick);
+    const t = document.createElement("span"); t.className = "bar-msg-text";
+    const n = document.createElement("b"); n.textContent = it.nick;
+    const x = document.createElement("span"); x.textContent = it.text;
+    t.append(n, x);
+    m.append(av, t);
+    document.body.classList.remove("bar-msg-out");
+    document.body.classList.add("bar-msg-on");
+    clearTimeout(barTimer);
+    barTimer = setTimeout(barMenu, 6000);
+  }
+  function barMenu() {
+    clearTimeout(barTimer);
+    if (!document.body.classList.contains("bar-msg-on")) return;
+    document.body.classList.add("bar-msg-out");
+    setTimeout(() => document.body.classList.remove("bar-msg-on", "bar-msg-out"), 220);
+  }
+  $("bar-msg").addEventListener("click", () => { barMenu(); openChat(true); });
+  $("bar-menu").addEventListener("click", barMenu);
   function bubble(it) {
+    // the bar is hidden in full screen: there a small bubble over the corner of the picture
+    if (!document.body.classList.contains("immersive")) { barMessage(it); return; }
     const box = $("chat-bubbles");
     const b = document.createElement("button");
     b.type = "button"; b.className = "bubble glass";
