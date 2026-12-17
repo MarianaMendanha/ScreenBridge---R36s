@@ -1,0 +1,12 @@
+name = "screenbridge-friends"
+main = "src/worker.js"
+compatibility_date = "2025-04-01"
+
+[[durable_objects.bindings]]
+name = "HUB"
+class_name = "FriendsHub"
+
+# SQLite-backed Durable Objects are the ones the free plan allows
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["FriendsHub"]

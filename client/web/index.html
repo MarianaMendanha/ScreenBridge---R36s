@@ -6,6 +6,9 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<script>/* ?sb=default: a solid status bar (the page starts below it) instead of the see-through one.
+   iOS reads this when the shortcut is added to the Home Screen; the shortcut keeps the address. */
+if (/[?&]sb=default/.test(location.search)) document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').content = "default";</script>
 <meta name="apple-mobile-web-app-title" content="ScreenBridge">
 <meta name="theme-color" content="#0b0a12">
 <title>ScreenBridge</title>
@@ -224,6 +227,9 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
     <div class="group" id="room-host-main">
       <label class="check"><span>Sala aberta na internet</span><input id="room-open" type="checkbox" class="switch"></label>
       <p class="hint" id="room-net">Ligada, quem tiver o link e o PIN entra de qualquer lugar, sem instalar nada.</p>
+      <label class="field"><span>Desligar sozinha ao sair do jogo</span>
+        <select id="room-auto-off"><option value="0">Nunca</option><option value="1">Depois de 1 min</option><option value="5">Depois de 5 min</option><option value="15">Depois de 15 min</option></select></label>
+      <p class="hint hidden" id="room-closing"></p>
       <div class="room-pin"><span class="muted small">PIN da sala</span><b id="room-pin">····</b><button id="room-pin-new" class="link" type="button">Trocar PIN</button></div>
       <label class="check"><span>Mandar o PIN junto com o link</span><input id="room-with-pin" type="checkbox" class="switch"></label>
       <div class="row"><button id="room-invite" class="btn primary wide"><svg><use href="#i-people"/></svg><span>Copiar convite</span></button></div>

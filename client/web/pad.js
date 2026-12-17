@@ -278,15 +278,40 @@
     root.addEventListener("pointerdown", (e) => { if (e.target === root) e.preventDefault(); });
 
     // ---- where it goes ----------------------------------------------------------------
-    function shown() { return supported && (prefs.show === "on" || (prefs.show === "auto" && coarse)); }
+    // a phone always shows the on-screen pad (no button to hide it; a saved "off" is ignored)
+    const phone = ((coarse || navigator.maxTouchPoints > 0) && Math.min(screen.width, screen.height) < 600) ||
+      /iPhone|iPod|Android.+Mobile/.test(navigator.userAgent);
+    function shown() { return supported && (phone || prefs.show === "on" || (prefs.show === "auto" && coarse)); }
     // Space the picture gives up for the pad (px of the stage), {left, right, bottom}.
     function insets(st) {
       if (!shown() || o.adjusting()) return { left: 0, right: 0, bottom: 0 };
       if (st.width >= st.height) {
         const side = Math.round(Math.max(118, Math.min(230, st.width * 0.2, st.height * 0.48)));
-        return { left: side, right: side, bottom: 0 };
+        return { left: side, right: side + menuReserve(st), bottom: 0 };
       }
       return { left: 0, right: 0, bottom: Math.round(Math.max(210, Math.min(380, st.height * 0.42, st.width * 0.95))) };
+    }
+    // Sideways phone: the menu is a column at the right edge (style.css "phone-land");
+    // the pad's right side moves in so the menu never covers R1, A or the right stick.
+    function menuReserve(st) {
+      if (!document.body.classList.contains("phone-land")) return 0;
+      const bar = document.getElementById("bar");
+      if (!bar || st.right == null) return 0;
+      const r = bar.getBoundingClientRect();
+      return r.width ? Math.max(0, Math.round(st.right - r.left + 6)) : 0;
+    }
+    let safeProbe = null;
+    function safeOverlap() {
+      if (!safeProbe) {
+        safeProbe = document.createElement("div");
+        safeProbe.style.cssText = "position:fixed;left:0;bottom:0;width:1px;height:env(safe-area-inset-bottom,0px);visibility:hidden;pointer-events:none";
+        document.body.appendChild(safeProbe);
+      }
+      const safe = safeProbe.offsetHeight || 0;
+      const host = root.parentElement;
+      if (!safe || !host) return 0;
+      const bottom = host.getBoundingClientRect().bottom;
+      return Math.max(0, Math.round(bottom - ((window.SBAppHeight || window.innerHeight) - safe)));
     }
     function put(el, cx, cy, w, h) {
       el.style.width = Math.round(w) + "px"; el.style.height = Math.round(h) + "px";
@@ -300,7 +325,10 @@
       root.classList.toggle("disabled", !o.allowed());
       for (const el of [stickL, stickR]) el.style.display = prefs.stick ? "" : "none";
       const ins = insets(st);
-      const W = st.width, H = st.height;
+      const W = st.width;
+      // never under the iPhone's home bar: the stage may reach into the bottom safe area
+      // (home-screen app); keep every button above it
+      const H = st.height - safeOverlap();
       img = img || { x: ins.left, y: 0, w: W - ins.left - ins.right, h: H - ins.bottom };
       const B = (n) => $q(`[data-b="${n}"]`);
       const face = $q(".pad-face");
@@ -327,7 +355,8 @@
           const lift = Math.max(0, Math.min(16, shY - shH / 2 - top));
           shY -= lift; dY -= lift; sY -= lift;
         }
-        const lx = S * 0.5, rx = W - S * 0.5;
+        // the right-hand buttons end before the folded menu's column (sideways phone)
+        const lx = S * 0.5, rx = W - (ins.right - S) - S * 0.5;
         // as on the console: L1 L2 · R2 R1 (L1 and R1 on the outside)
         put(B("l1"), lx - shW * 0.55, shY, shW, shH); put(B("l2"), lx + shW * 0.55, shY, shW, shH);
         put(B("r2"), rx - shW * 0.55, shY, shW, shH); put(B("r1"), rx + shW * 0.55, shY, shW, shH);
@@ -348,9 +377,14 @@
         let u = Math.min(W * 0.34, room / (prefs.stick ? 1.72 : 1.05));
         u = Math.max(80, u);
         const su = Math.min(u * 0.66, W * 0.24);
-        const shY = T + shH / 2;
+        // Home Screen app held upright: the whole block (shoulders to Select / Start) sits in
+        // the middle of the space under the picture instead of right under it
+        const pwaUp = document.body.classList.contains("pwa") && document.body.classList.contains("phone");
+        const usedAll = shH + 12 + u + (prefs.stick ? 10 + su : 0) + 14 + pillH;
+        const shift = pwaUp ? Math.max(0, Math.round((Bh - usedAll - 8) / 2) - 18) : 0;
+        const shY = T + shift + shH / 2;
         const used = shH + 12 + u + (prefs.stick ? 10 + su : 0) + 14 + pillH;
-        const extra = Math.max(0, Math.min((Bh - used) / 2, 80));   // centre the rest in the free space
+        const extra = Math.max(0, Math.min((Bh - used - shift) / 2, 18));   // little gap under the shoulders
         const dY = shY + shH / 2 + 12 + extra + u / 2;
         let sY = dY + u / 2 + 10 + su / 2;
         const pY = Math.min(H - pillH / 2 - 8, (prefs.stick ? sY + su / 2 : dY + u / 2) + 14 + pillH / 2);
@@ -469,13 +503,22 @@
       const ctl = document.getElementById("ctl-gp-status");
       if (ctl) ctl.textContent = text;
     }
-    window.addEventListener("gamepadconnected", () => {
+    // who a just-connected controller plays as (for the page's "controle conectado" notice)
+    function gpInfo(g) {
+      const x = connectedPads().find((p) => p.g.index === g.index);
+      if (!x) return null;
+      const p = playerOf("gp:" + x.key);
+      return { name: x.name, player: p, label: p ? "P" + p : "desligado" };
+    }
+    window.addEventListener("gamepadconnected", (e) => {
+      if (o.onGamepad && prefs.gp) o.onGamepad(true, gpInfo(e.gamepad) || { name: gpName(e.gamepad), label: "" });
       gpStatus(); renderPlayers(); announce();
       if (!gpRaf) gpRaf = requestAnimationFrame(pollGamepads);
     });
     window.addEventListener("gamepaddisconnected", (e) => {
       const src = gpByIndex[e.gamepad.index];
       if (src) { releaseSource(src); delete gpPrev[src]; delete gpByIndex[e.gamepad.index]; }
+      if (o.onGamepad && prefs.gp) o.onGamepad(false, { name: gpName(e.gamepad), label: "" });
       gpStatus(); renderPlayers(); announce();
     });
     document.addEventListener("visibilitychange", () => { if (!document.hidden && !gpRaf) gpRaf = requestAnimationFrame(pollGamepads); });

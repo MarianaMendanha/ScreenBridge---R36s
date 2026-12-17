@@ -516,8 +516,16 @@ class MenuApp:
         self.f_rm = ("", 0.0)      # Y twice removes a friend
         self.padmode = None        # FriendPad while this console is a friend's player 2
         self.f_link = None         # (game, friend index) while choosing who to call for a cable link
+        self.f_mine = {}           # friend id -> this console's game matched to their cable-link call
+        self.f_info = None         # a cable-link call whose game is not the same copy here (screen "flinkinfo")
+        self.f_info_page = 0       # 0: what differs, 1: playing on the friend's picture
         self.f_match = {}          # call id -> "same" / "different" / "missing" (the friend's ROM here)
         self.f_server = None
+        self.f_cloud = None        # cloud.Cloud when a friends hub is configured
+        self.f_cloud_code = ""     # this console's code at the hub
+        self.f_cloud_next = 0.0
+        self.f_cloud_busy = False
+        self.q_code = ""           # quick-match code this console is showing (host)
 
     def friends_store(self):
         if self.fr is None:
@@ -566,8 +574,161 @@ class MenuApp:
             rows = rows[:room - 1] + [("f_more", f"+{len(rows) - room + 1} amigos", "")]
         if not rows:
             rows.append(("f_empty", "Nenhum amigo ainda", ""))
+        if self.cloud():
+            return rows + [("f_add", "Adicionar amigo", ""),
+                           ("q", "Partida rápida (código)", self.q_code or ""),
+                           ("f_me", me.get("nick", ""), self.f_cloud_code or "…")]
         return rows + [("f_add", "Adicionar amigo", ""), ("f_nick", "Meu apelido", me.get("nick", "")),
                        ("f_code", "Meu código", me.get("code", ""))]
+
+    # -- friends through the hub (cloud.py): when [friends] hub_url is set ----------------------
+    def cloud(self):
+        if self.demo:
+            return None
+        if self.f_cloud is None:
+            from .. import config as config_mod
+            from ..cloud import Cloud
+            fr = self.friends_store()
+            url = config_mod.load().get("friends", "hub_url")
+            self.f_cloud = Cloud(url, config_mod.PROJECT_ROOT / "config" / "cloud.json",
+                                 nick=(fr.me.get("nick") if fr else "") or "Console") if url else False
+        return self.f_cloud or None
+
+    def cloud_sync(self) -> None:
+        """Every 15 s (5 s on the Amigos tab): presence, friends, requests and calls from the hub,
+        kept in friends.json next to the Tailscale ones (marked "cloud")."""
+        cl = self.cloud()
+        now = time.monotonic()
+        if not cl or self.f_cloud_busy or now < self.f_cloud_next:
+            return
+        self.f_cloud_busy, self.f_cloud_next = True, now + (5.0 if self.on_friends_tab() else 15.0)
+
+        def work():
+            try:
+                st = cl.heartbeat("")
+                self.f_cloud_code = (st.get("me") or {}).get("code", "")
+                fr = self.friends_store()
+                with fr.edit() as d:
+                    ids = {f["id"] for f in st.get("friends", [])}
+                    for fid in [k for k, v in d["friends"].items() if v.get("cloud") and k not in ids]:
+                        del d["friends"][fid]
+                    for f in st.get("friends", []):
+                        old = d["friends"].get(f["id"]) or {"host": "", "since": int(time.time())}
+                        d["friends"][f["id"]] = dict(old, nick=f["nick"], cloud=True)
+                        self.f_pres[f["id"]] = "online" if f.get("online") else "away"
+                    d["incoming"] = {k: v for k, v in d["incoming"].items() if not v.get("cloud")}
+                    for r in st.get("incoming", []):
+                        d["incoming"][r["id"]] = {"nick": r["nick"], "host": "", "t": time.time(), "cloud": True}
+                    d["calls"] = {k: v for k, v in d["calls"].items() if not v.get("cloud")}
+                    for c in st.get("calls", []):
+                        d["calls"][c["from"]] = {"nick": c["nick"], "t": c.get("t") or time.time(), "cloud": True,
+                                                 "invite": c["invite"], "link": bool(c.get("link")),
+                                                 "game": c.get("game") or {}, "key": "", "port": 0}
+                self.f_sig = None
+                self.f_next_poll = 0.0
+            except Exception as e:  # noqa: BLE001 - offline: try again later
+                print(f"friends hub: {e}", file=sys.stderr)
+            finally:
+                self.f_cloud_busy = False
+        threading.Thread(target=work, daemon=True).start()
+
+    def _cloud_call(self, fid: str, f: dict):
+        """A on a hub friend: invite, and when they accept, their buttons come through the hub
+        into this console's own server as player 2."""
+        cl = self.cloud()
+        fr = self.friends_store()
+        if not self.st.get("running"):
+            ok, msg = self.ctl.start()
+            if not ok:
+                return False, msg
+        inv = cl.invite(fid)["invite"]
+        key = fr.make_key(fid)
+        def check():
+            st = cl.invite_status(inv)
+            ans = st.get("answer")
+            return st.get("session") or ("no" if ans and ans != "yes" else None)
+        threading.Thread(target=self._host_session, args=(check, key, f.get("nick", "Amigo"), 120.0),
+                         daemon=True).start()
+        return True, f"Chamando {f.get('nick', 'Amigo')}… quando entrar, abra o jogo neste console"
+
+    def _host_session(self, check, key: str, nick: str, limit: float) -> None:
+        """Wait for the other console, then relay its buttons to 127.0.0.1 (its play key)."""
+        from ..cloud import WSConn, relay_to_local
+        cl = self.cloud()
+        try:
+            session = cl.wait(check, every=2.0, limit=limit)
+            if not session or session == "no":
+                self.notify(f"{nick} não entrou" if session == "no" else f"{nick} não respondeu a tempo", MUTED)
+                return
+            hub_ws = cl.socket(session)
+            local = WSConn(f"ws://127.0.0.1:{self.st.get('port') or 8090}/ws?play={key}")
+            relay_to_local(hub_ws, local)
+        except Exception as e:  # noqa: BLE001
+            self.notify(f"A conexão com {nick} falhou: {e}", BAD)
+        finally:
+            if self.q_code:
+                self.q_code = ""
+                self.dirty = True
+
+    def _quick_host(self):
+        cl = self.cloud()
+        fr = self.friends_store()
+        if not self.st.get("running"):
+            ok, msg = self.ctl.start()
+            if not ok:
+                return False, msg
+        m = cl.match_new()
+        code = self.q_code = m["code"]
+        holder = {}
+
+        def check():
+            st = cl.match_status(code)
+            if st.get("joined"):
+                holder["nick"] = st.get("nick") or "Convidado"
+                return st["session"]
+            if st.get("expired") or self.q_code != code:
+                return "no"
+            return None
+
+        def run():
+            key_box = {}
+
+            def check_and_key():
+                r = check()
+                if r and r != "no":
+                    key_box["key"] = fr.make_key("match:" + code, guest_nick=holder["nick"])
+                    self.notify(f"{holder['nick']} entrou pela partida rápida como P2. Abra o jogo.", OK)
+                return r
+            from ..cloud import WSConn, relay_to_local
+            try:
+                session = cl.wait(check_and_key, every=2.0, limit=600.0)
+                if not session or session == "no":
+                    return
+                hub_ws = cl.socket(session)
+                local = WSConn(f"ws://127.0.0.1:{self.st.get('port') or 8090}/ws?play={key_box['key']}")
+                relay_to_local(hub_ws, local)
+            except Exception as e:  # noqa: BLE001
+                self.notify(f"Partida rápida: {e}", BAD)
+            finally:
+                if self.q_code == code:
+                    self.q_code = ""
+                self.dirty = True
+        threading.Thread(target=run, daemon=True).start()
+        return True, f"Código da partida: {code}. Quem digitar entra como P2 (vale 10 min, uma vez)"
+
+    def _pad_through_hub(self, nick: str, session: str) -> None:
+        from .friend_pad import FriendPad
+        cl = self.cloud()
+        self.padmode = FriendPad(nick, "", 0, "", connect=lambda h, p, path: cl.socket(session))
+        self.padmode.start()
+        self.pad_state = None
+        self.screen = "padmode"
+        self.dirty = True
+
+    def _quick_join(self, code: str):
+        j = self.cloud().match_join(code)
+        self._pad_through_hub(j.get("nick") or "Console", j["session"])
+        return True, f"Entrando no jogo de {j.get('nick') or 'Console'}…"
 
     def on_friends_tab(self) -> bool:
         return self.screen == "main" and TABS[self.tab % len(TABS)][0] == "Amigos"
@@ -579,6 +740,60 @@ class MenuApp:
                 self.notify("Demonstração: sem outro console", MUTED)
             return
         me = fr.me
+        cl = self.cloud()
+        cloud_friend = key.split(":", 1)[-1] in fr.data["friends"] and \
+            fr.data["friends"][key.split(":", 1)[-1]].get("cloud")
+        if key == "f_me" and action == "ok":
+            self._open_fedit("nick", me.get("nick", ""))
+            return
+        if key == "f_me" and action == "y":
+            self.run_bg(lambda: (True, f"Código novo: {self._cloud_new_code()}. O anterior não vale mais."))
+            return
+        if key == "q" and action == "ok":
+            self.run_bg(self._quick_host)
+            return
+        if key == "q" and action == "y":
+            self._open_fedit("match", "")
+            return
+        if cl and key.startswith("inc:") and (fr.data["incoming"].get(key[4:]) or {}).get("cloud"):
+            fid, yes = key[4:], action == "ok"
+
+            def answer():
+                cl.answer(fid, yes)
+                req = fr.accept_incoming(fid) if yes else fr.refuse_incoming(fid)
+                if yes and req:
+                    with fr.edit() as d:
+                        if fid in d["friends"]:
+                            d["friends"][fid]["cloud"] = True
+                self.f_cloud_next = 0.0
+                return True, (f"{(req or {}).get('nick', 'Amigo')} agora é seu amigo" if yes else "Pedido recusado")
+            if action in ("ok", "y"):
+                self.run_bg(answer)
+            return
+        if cl and key.startswith("call:") and (fr.data["calls"].get(key[5:]) or {}).get("cloud"):
+            fid = key[5:]
+            c = fr.data["calls"][fid]
+            if action == "ok" and not c.get("link"):
+                fr.drop_call(fid)
+
+                def join():
+                    session = cl.invite_answer(c["invite"], True)["session"]
+                    self._pad_through_hub(c.get("nick", "Amigo"), session)
+                    return True, f"Entrando no jogo de {c.get('nick', 'Amigo')}…"
+                self.run_bg(join)
+                return
+            if action == "y":
+                fr.drop_call(fid)
+                threading.Thread(target=lambda: cl.invite_answer(c["invite"], False), daemon=True).start()
+                self.notify("Convite recusado", MUTED)
+                return
+        if cl and key.startswith("friend:") and cloud_friend:
+            fid = key[7:]
+            if action == "ok":
+                self.run_bg(lambda: self._cloud_call(fid, fr.data["friends"][fid]))
+                return
+            if action == "y" and self.f_rm[0] == fid and time.monotonic() - self.f_rm[1] < 3:
+                threading.Thread(target=lambda: cl.remove(fid), daemon=True).start()
         if key == "f_nick" and action == "ok":
             self._open_fedit("nick", me.get("nick", ""))
         elif key == "f_add" and action == "ok":
@@ -596,10 +811,13 @@ class MenuApp:
             fr.drop_call(fid)
             if m == "same":
                 self.notify(f"Mesmo jogo: abra {game} aqui. O cabo pela internet ainda não existe.", OK)
-            elif m == "different":
-                self.notify(f"Seu {game} é outra versão (outra ROM): o cabo link não funcionaria", BAD)
             else:
-                self.notify(f"Você não tem {game} neste console", BAD)
+                # not the same copy: say exactly which file the friend has, and offer the picture
+                self.f_info = {"nick": cl.get("nick", "Amigo"), "game": cl.get("game") or {},
+                               "match": m or "missing", "mine": self.f_mine.get(fid)}
+                self.f_info_page = 0
+                self.f_info_back = self.screen
+                self.screen = "flinkinfo"
         elif key.startswith("call:") and action == "ok":
             self.join_call(key[5:])
         elif key.startswith("call:") and action == "y":
@@ -632,9 +850,28 @@ class MenuApp:
         friends_post(req["host"], "/friends/answer", {"id": fr.me["id"], "ok": yes, "nick": fr.me["nick"]})
         return True, (f"{req['nick']} agora é seu amigo" if yes else "Pedido recusado")
 
+    def _cloud_new_code(self) -> str:
+        self.f_cloud_code = self.cloud().new_code()
+        self.dirty = True
+        return self.f_cloud_code
+
     def _send_request(self, code: str):
         from ..friends import find_by_code
         fr = self.friends_store()
+        cl = self.cloud()
+        if cl:
+            from ..cloud import CloudError
+            try:
+                r = cl.request(code)
+            except CloudError as e:
+                return False, str(e)[:1].upper() + str(e)[1:]
+            self.f_cloud_next = 0.0
+            nick = (r.get("friend") or {}).get("nick", "o amigo")
+            if r.get("already"):
+                return True, f"{nick} já era seu amigo"
+            if r.get("friends"):
+                return True, f"{nick} agora é seu amigo"
+            return True, f"Pedido enviado. Confirme no console de {nick} (Amigos > A)"
         if code == fr.me.get("code"):
             return False, "Esse é o código deste console"
         peers = tailnet_peers()
@@ -704,7 +941,7 @@ class MenuApp:
     def _act_fedit(self, action: str) -> None:
         from ..friends import ALPHABET, CODE_LEN
         n = len(ED_CHARS)
-        code = self.f_mode == "code"
+        code = self.f_mode in ("code", "match")
         if action == "left":
             self.f_edit = (self.f_edit - 1) % n
         elif action == "right":
@@ -732,8 +969,19 @@ class MenuApp:
         fr = self.friends_store()
         if self.f_mode == "nick":
             if self.f_text.strip():
-                self.notify("Apelido: " + fr.set_nick(self.f_text.strip()), OK)
+                nick = fr.set_nick(self.f_text.strip())
+                self.notify("Apelido: " + nick, OK)
+                if self.cloud():
+                    threading.Thread(target=lambda: self.cloud().set_nick(nick), daemon=True).start()
             self.screen = "main"
+            return
+        if self.f_mode == "match":
+            if len(self.f_text) != CODE_LEN:
+                self.notify(f"O código tem {CODE_LEN} letras", BAD)
+                return
+            code = self.f_text
+            self.screen = "main"
+            self.run_bg(lambda: self._quick_join(code))
             return
         if len(self.f_text) != CODE_LEN:
             self.notify(f"O código tem {CODE_LEN} letras", BAD)
@@ -741,6 +989,64 @@ class MenuApp:
         code = self.f_text
         self.screen = "main"
         self.run_bg(lambda: self._send_request(code))
+
+    def room_store(self):
+        from .. import config as config_mod
+        from ..room import Room
+        if getattr(self, "_room", None) is None:
+            self._room = Room(config_mod.PROJECT_ROOT / "config" / "room.json")
+        return self._room
+
+    def room_auto_off(self) -> int:
+        if self.demo:
+            return getattr(self, "_demo_auto_off", 5)
+        try:
+            return self.room_store().auto_off
+        except Exception:  # noqa: BLE001
+            return 0
+
+    def cycle_room_auto_off(self) -> None:
+        """Y on the room's page: never -> 1 -> 5 -> 15 min after leaving the game."""
+        from ..room import AUTO_OFF_CHOICES
+        cur = self.room_auto_off()
+        nxt = AUTO_OFF_CHOICES[(AUTO_OFF_CHOICES.index(cur) + 1) % len(AUTO_OFF_CHOICES)] \
+            if cur in AUTO_OFF_CHOICES else 5
+        if self.demo:
+            self._demo_auto_off = nxt
+        else:
+            try:
+                self.room_store().set_auto_off(nxt)
+            except OSError as e:
+                self.notify(f"Não deu para salvar: {e.strerror or e}", BAD)
+                return
+        self.notify("A sala não desliga sozinha" if not nxt else
+                    f"A sala desliga {nxt} min depois que você sair do jogo (e o PIN muda)", OK)
+        self.dirty = True
+
+    def poll_room_close(self) -> None:
+        """Every second: the countdown the server writes, and a toast when the room closed alone."""
+        now = time.monotonic()
+        if self.demo or now < getattr(self, "_rc_next", 0.0):
+            return
+        self._rc_next = now + 1.0
+        from ..room import AUTO_OFF_FILE
+        try:
+            with open(AUTO_OFF_FILE) as f:
+                rc = json.load(f)
+        except (OSError, ValueError):
+            rc = {}
+        old = getattr(self, "room_close", {}) or {}
+        self.room_close = rc
+        closed = rc.get("closed_at") or 0
+        if closed and old and closed != old.get("closed_at"):
+            self.funnel_st = dict(self.funnel_st or {}, on=False)
+            self.notify(f"A sala fechou sozinha: você saiu do jogo. PIN novo: {rc.get('pin', '')}", OK)
+        if rc.get("close_at") or old.get("close_at"):
+            self.dirty = True
+
+    def room_closing_in(self):
+        at = (getattr(self, "room_close", {}) or {}).get("close_at")
+        return None if not at else max(0, int(at - time.time() + 0.999))
 
     def poll_friends(self) -> None:
         """Every 2 s: requests and calls that arrived (a toast on any tab), friends that joined
@@ -787,7 +1093,9 @@ class MenuApp:
         from ..friends import same_rom
         try:
             games = self.games if self.games is not None else library.refresh()[0]
-            self.f_match[fid] = same_rom(game, games)[0]
+            m, mine = same_rom(game, games)
+            self.f_match[fid] = m
+            self.f_mine[fid] = mine
         except Exception:  # noqa: BLE001
             self.f_match[fid] = "missing"
         self.f_sig = None
@@ -818,11 +1126,67 @@ class MenuApp:
         info = link_game(g)   # name, system and the ROM's sha256 (a few seconds for a big ROM)
         if not info["sha256"]:
             return False, "Não deu para ler a ROM deste jogo"
+        if f.get("cloud") and not f.get("host") and self.cloud():
+            self.cloud().invite(fid, game=info, link=True)
+            return True, f"Chamei {f['nick']} para cabo link em {info['name']}"
         st, r = friends_post(f["host"], "/friends/call", {"id": fr.me["id"], "key": "", "port": 8090,
                                                           "link": True, "game": info})
         if st == 200 and r.get("ok"):
             return True, f"Chamei {f['nick']} para cabo link em {info['name']}"
         return False, f"{f['nick']} não respondeu: o ScreenBridge dele está desligado ou fora do Tailscale"
+
+    FLINK_PICTURE = ("A imagem vem do console do seu amigo pela internet: pode ter mais atraso "
+                     "(normalmente uma fração de segundo), a qualidade cai se a internet de vocês "
+                     "oscilar, e o console do seu amigo trabalha mais. Com a mesma cópia do jogo, "
+                     "vocês jogam pelo netplay, sem esses efeitos.")
+    FLINK_PICTURE_NOW = ("Nesta versão a imagem abre no celular: peça a {nick} o link da Sala online "
+                         "e abra no navegador do celular. Você joga como P2. No console, isso vem "
+                         "numa próxima versão.")
+
+    def _act_flinkinfo(self, action: str) -> None:
+        if action == "ok" and not self.f_info_page:
+            self.f_info_page = 1
+        elif action == "back" and self.f_info_page:
+            self.f_info_page = 0
+        elif action in ("ok", "back"):
+            self.screen, self.f_info = getattr(self, "f_info_back", "games") or "games", None
+
+    def _draw_flinkinfo(self, c: Canvas) -> None:
+        info = self.f_info or {}
+        g, nick = info.get("game") or {}, info.get("nick", "Amigo")
+        y = 70
+
+        def para(text, color, rows=2):
+            nonlocal y
+            for t in wrap(text, 16, W - 48, rows):
+                c.text(24, y, t, 16, color, BG)
+                y += 22
+        if not self.f_info_page:
+            c.text(24, y, "Vocês precisam ter a mesma cópia do jogo", 20, TEXT, BG)
+            y += 36
+            para(f"{nick} usa:", MUTED)
+            para(g.get("file") or g.get("name") or "?", TEXT)
+            if g.get("tags"):
+                para(f"Região / versão: {g['tags']}", TEXT)
+            y += 8
+            mine = info.get("mine") or {}
+            if info.get("match") == "different" and mine.get("path"):
+                from ..friends import rom_tags
+                mf = os.path.basename(str(mine.get("path")))
+                para("Você tem:", MUTED)
+                para(mf, BAD)
+                if rom_tags(mf):
+                    para(f"Região / versão: {rom_tags(mf)}", BAD)
+            else:
+                para("Você não tem esse jogo neste console.", BAD)
+            y += 8
+            para("Ou jogue recebendo a imagem do console do amigo (A).", ACCENT)
+        else:
+            c.text(24, y, "Jogar recebendo a imagem do amigo", 20, TEXT, BG)
+            y += 36
+            para(self.FLINK_PICTURE, MUTED, 6)
+            y += 8
+            para(self.FLINK_PICTURE_NOW.format(nick=nick), TEXT, 5)
 
     def _draw_flink(self, c: Canvas) -> None:
         from ..friends import PRESENCE_TEXT
@@ -849,6 +1213,8 @@ class MenuApp:
         fr = self.friends_store()
         peers = tailnet_peers() or []
         for fid, f in list(fr.data.get("friends", {}).items()):
+            if f.get("cloud") and not f.get("host"):
+                continue
             self.f_pres[fid] = presence(f, fr.me["id"], peers, send=friends_post)
         self.f_next_poll = 0.0  # show it now
 
@@ -859,10 +1225,18 @@ class MenuApp:
             self.f_server = serve(fr)
 
     def _draw_fedit(self, c: Canvas) -> None:
-        code = self.f_mode == "code"
-        c.text(24, 70, "Adicionar amigo" if code else "Meu apelido", 20, TEXT, BG)
-        sub = ("Digite o código do console do amigo (ele vê em Amigos > Meu código). Os dois consoles "
-               "precisam estar no mesmo Tailscale." if code else "Como seus amigos veem este console.")
+        code = self.f_mode in ("code", "match")
+        c.text(24, 70, {"code": "Adicionar amigo", "match": "Partida rápida"}.get(self.f_mode, "Meu apelido"),
+               20, TEXT, BG)
+        if self.f_mode == "match":
+            sub = "Digite o código que aparece no console de quem vai jogar com você. Você entra como P2."
+        elif code and self.cloud():
+            sub = "Digite o código do console do amigo (ele vê em Amigos, ao lado do apelido)."
+        elif code:
+            sub = ("Digite o código do console do amigo (ele vê em Amigos > Meu código). Os dois consoles "
+                   "precisam estar no mesmo Tailscale.")
+        else:
+            sub = "Como seus amigos veem este console."
         for i, t in enumerate(wrap(sub, 16, W - 48, 2)):
             c.text(24, 102 + i * 22, t, 16, MUTED, BG)
         c.round_rect(16, 160, W - 32, 70, PANEL, 14)
@@ -1135,6 +1509,10 @@ class MenuApp:
             self._act_flink(action)
             self.dirty = True
             return True
+        if self.screen == "flinkinfo":
+            self._act_flinkinfo(action)
+            self.dirty = True
+            return True
         if self.screen == "games":
             return self.act_games(action)
         if self.screen == "update":
@@ -1190,6 +1568,10 @@ class MenuApp:
         if self.screen == "qr" and action == "ok" and len(self.qr_pages()) > 1 \
                 and self.qr_pages()[self.qr_page % len(self.qr_pages())][0] == ROOM_PAGE:
             self.toggle_funnel()
+            return True
+        if self.screen == "qr" and action == "y" and len(self.qr_pages()) > 1 \
+                and self.qr_pages()[self.qr_page % len(self.qr_pages())][0] == ROOM_PAGE:
+            self.cycle_room_auto_off()
             return True
         if self.screen == "qr" and action in ("left", "right", "up", "down") and len(self.qr_pages()) > 1:
             self.qr_page = (self.qr_page + (1 if action in ("right", "down") else -1)) % len(self.qr_pages())
@@ -1786,6 +2168,8 @@ class MenuApp:
             self._draw_fedit(c)
         elif self.screen == "flink":
             self._draw_flink(c)
+        elif self.screen == "flinkinfo":
+            self._draw_flinkinfo(c)
         elif self.screen == "padmode":
             self._draw_padmode(c)
         else:
@@ -1812,16 +2196,23 @@ class MenuApp:
                 hint = "Cima/Baixo escolher   A aceitar   Y recusar   L1/R1 abas"
             elif key == "f_code":
                 hint = "Cima/Baixo escolher   A gerar outro código   L1/R1 abas"
+            elif key == "q":
+                hint = "Cima/Baixo escolher   A criar código   Y entrar com código   L1/R1 abas"
+            elif key == "f_me":
+                hint = "Cima/Baixo escolher   A apelido   Y código novo   L1/R1 abas"
         if self.screen == "fedit":
             hint = "Esq/Dir letra   A pôr   Y apagar   B cancelar"
         if self.screen == "flink":
             hint = "Cima/Baixo amigo   A chamar   B voltar"
+        if self.screen == "flinkinfo":
+            hint = "A jogar recebendo a imagem   B voltar" if not self.f_info_page else "A entendi   B voltar"
         if self.screen == "padmode":
             hint = "SELECT segure para sair"
         if self.screen == "qr" and len(self.qr_pages()) > 1:
             on_room = self.qr_pages()[self.qr_page % len(self.qr_pages())][0] == ROOM_PAGE
             ready = (self.funnel_st or {}).get("state", "ready") == "ready"
-            hint = ("Cima/Baixo escolher   A " + ("ligar/desligar" if ready else "conectar") + "   B voltar"
+            hint = ("Cima/Baixo escolher   A " + ("ligar/desligar   Y desligar sozinha" if ready else "conectar")
+                    + "   B voltar"
                     if on_room else "Cima/Baixo escolher   B voltar")
         if self.screen == "devices":
             kind = self._dev_kind()
@@ -2412,6 +2803,14 @@ class MenuApp:
         if fs.get("error"):
             for i, t in enumerate(wrap(fs["error"].splitlines()[0], 16, qw - 32, 2)):
                 c.text(cx, top + h - 92 + i * 22, t, 16, BAD, PANEL, align="center")
+        else:
+            left, mins = self.room_closing_in(), self.room_auto_off()
+            if left is not None and on:
+                auto, col = f"Nenhum jogo aberto: desliga em {left // 60}:{left % 60:02d}", ACCENT
+            else:
+                auto, col = (f"Desliga sozinha {mins} min depois do jogo" if mins
+                             else "Não desliga sozinha"), MUTED
+            c.text(cx, top + h - 70, auto, 16, col, PANEL, max_w=qw - 24, align="center")
         self._button_line(c, cx, top + h - 30, ("desligar" if on else "ligar") + "   ·   convite na página, menu Sala",
                           qw - 24)
 
@@ -2985,6 +3384,8 @@ def main(argv=None, disp=None, prepared=None) -> int:
                 actions = disp.poll() + pads.poll(0.0 if hot else 0.03)
             app.poll_conn()
             app.poll_friends()
+            app.cloud_sync()
+            app.poll_room_close()
             for a in actions:
                 if not app.act(a):
                     running = False

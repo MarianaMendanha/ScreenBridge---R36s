@@ -130,6 +130,11 @@ DEFAULTS: dict[str, dict[str, str]] = {
         # path of the tailscale command; empty = look for it
         "tailscale": "",
     },
+    "friends": {
+        # Address of the friends hub (cloud/friends-worker, e.g. https://screenbridge-friends.<you>.workers.dev).
+        # Empty = friends only through Tailscale.
+        "hub_url": "",
+    },
     "ui": {
         # Theme of the console menu and default theme of the PC/iPad page.
         # theme: grafite | rubi | ametista | safira | esmeralda   appearance: dark | light

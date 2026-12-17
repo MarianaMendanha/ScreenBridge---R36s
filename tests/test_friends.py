@@ -162,6 +162,17 @@ class TestFriends(unittest.TestCase):
         self.assertEqual(fr.same_rom(info, [{"name": "Zelda", "system": "gba", "path": other}])[0], "missing")
         self.assertEqual(fr.LINK_TEXT["different"], "versão diferente")
 
+    def test_cable_link_names_the_file_and_its_region_never_the_folder(self):
+        d = tempfile.mkdtemp()
+        rom = os.path.join(d, "Pokemon - Crystal Version (USA, Europe) (Rev 1) [!].gbc")
+        with open(rom, "wb") as fh:
+            fh.write(b"x" * 10)
+        info = fr.link_game({"name": "Pokemon Crystal", "system": "gbc", "path": rom})
+        self.assertEqual(info["file"], "Pokemon - Crystal Version (USA, Europe) (Rev 1) [!].gbc")
+        self.assertEqual(info["tags"], "USA, Europe · Rev 1 · [!]")
+        self.assertNotIn(d, repr(info))
+        self.assertEqual(fr.rom_tags("Zelda.gba"), "")
+
 
 if __name__ == "__main__":
     unittest.main()

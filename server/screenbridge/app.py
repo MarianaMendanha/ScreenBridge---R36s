@@ -479,6 +479,10 @@ class App:
         self.funnel_state: dict = {}
         self.in_game: bool | None = None  # None = cannot tell (not Linux)
         self.game_probe = room_mod.game_running
+        self.auto_off = room_mod.AutoOff()   # closes the room once the host left the game
+        self.funnel_next = 0.0               # next look at the Funnel (the menu may switch it too)
+        self.funnel_busy = False
+        self.room_closed_at = 0.0
         self.chat_log = collections.deque(maxlen=CHAT_KEEP)
         self.chat_seq = 0
         self.lobby_slot: dict[str, int] = {}  # guest key -> player the owner left them on (kept across a reconnect)
@@ -875,10 +879,18 @@ class App:
         self.broadcast_room()
         self.chat_history(c)
 
+    def free_players(self, c: Client | None = None) -> list:
+        """P2..P4 that no guest has and no page of the owner's says it plays (a friend's console
+        never takes a controller someone is holding)."""
+        taken = {o.player for o in self.guests(c)} | set(self.input.claimed())
+        return [p for p in range(2, self.input.max_players + 1) if p not in taken]
+
     def assign_player(self, c: Client):
         """The slot the owner left this guest on, or the first player nobody else has."""
         top = self.input.max_players
         taken = {o.player for o in self.guests(c)}
+        if c.friend:   # a console only sends buttons: never share a player with a page
+            taken |= set(self.input.claimed())
         want = self.lobby_slot.get(c.gkey, 0)
         if not (2 <= want <= top and want not in taken):
             free = [p for p in range(2, top + 1) if p not in taken]
@@ -985,6 +997,7 @@ class App:
     def broadcast_room(self):
         people = self.room_people()
         base = {"t": "room", "people": people, "max_guests": self.cfg.getint("room", "max_guests"),
+                "auto_off": self.room.auto_off, "closing_in": self.auto_off.left(),
                 "max_players": self.input.max_players,
                 "in_game": self.in_game, "guest_input": self.cfg.get("room", "guest_input"),
                 "guests_here": sum(1 for p in people if p["role"] == "guest")}
@@ -1083,12 +1096,18 @@ class App:
         elif t == "room_pin_new":
             self.room.change_pin()
             self.room_net(c)
+        elif t == "room_auto_off":
+            self.room.set_auto_off(msg.get("minutes"))
+            self.room_auto_off()
+            self.write_close_file()
+            self.broadcast_room()
 
     def room_net(self, c: Client, on: bool | None = None, fn=None):
         fn = fn or (self.funnel.status if on is None else (lambda: self.funnel.set(on)))
 
         def done(st):
             self.funnel_state = st
+            self.funnel_next = time.monotonic() + 20.0
             if st.get("login"):
                 st = dict(st, login_qr=qr_rows(st["login"]))
             c.ws.send_text(json.dumps({"t": "room_net", **st, "pin": self.room.pin,
@@ -1128,7 +1147,8 @@ class App:
     async def watch_game(self):
         """While guests are here: is a game running? (their buttons count only then)."""
         was = self.in_game
-        if self.guests():
+        self.poll_funnel()
+        if self.guests() or (self.funnel_state.get("on") and self.room.auto_off):
             try:
                 self.in_game = await self.loop.run_in_executor(None, self.game_probe)
             except Exception:  # noqa: BLE001
@@ -1138,6 +1158,73 @@ class App:
                 for o in self.guests():
                     self.input.release_held(o.id)
             self.broadcast_room()
+        self.room_auto_off()
+
+    # -- the room closes by itself when the host left the game ----------------------------
+    def poll_funnel(self, every: float = 20.0):
+        """Is the room open? The page and the console's menu both switch it, so look now and then
+        (two short tailscale calls), only while it can close by itself."""
+        now = time.monotonic()
+        if self.funnel_busy or now < self.funnel_next or not self.room.auto_off:
+            return
+        self.funnel_busy, self.funnel_next = True, now + every
+
+        def done(st):
+            self.funnel_busy = False
+            self.funnel_state = {**self.funnel_state, **st}
+        try:
+            self.in_executor(self.funnel.status, done)
+        except Exception:  # noqa: BLE001
+            self.funnel_busy = False
+
+    def room_auto_off(self):
+        act = self.auto_off.update(self.room.auto_off, bool(self.funnel_state.get("on")), self.in_game)
+        if act in ("start", "cancel"):
+            log.info("room: %s", f"no game: closes in {self.room.auto_off} min" if act == "start"
+                     else "closing cancelled")
+            self.write_close_file()
+            self.broadcast_room()
+        elif act == "close":
+            self.close_room("O anfitrião saiu do jogo. A sala foi fechada.")
+
+    def close_room(self, why: str):
+        """Funnel off, a new PIN (old links stop working), guests told and sent away."""
+        log.info("room: closed by itself (%s)", why)
+        self.room.change_pin()
+        self.room_closed_at = time.time()
+        self.funnel_state = {**self.funnel_state, "on": False}
+        self.write_close_file()
+        for o in self.guests():
+            try:
+                o.ws.send_text(json.dumps({"t": "room_closed", "text": why}))
+            except Exception:  # noqa: BLE001
+                pass
+            if self.loop is not None:
+                self.loop.call_later(1.0, self.drop, o, "sala fechada")
+            else:
+                self.drop(o, "sala fechada")
+
+        def done(st):
+            self.funnel_state = st
+            for c in list(self.clients.values()):
+                if c.authed and not c.guest and not c.local:
+                    try:
+                        c.ws.send_text(json.dumps({"t": "room_net", **st, "pin": self.room.pin, "closed": why,
+                                                   "max_guests": self.cfg.getint("room", "max_guests")}))
+                    except Exception:  # noqa: BLE001
+                        pass
+            self.broadcast_room()
+        self.in_executor(lambda: self.funnel.set(False), done)
+
+    def write_close_file(self):
+        """For the console's menu: when the room closes (unix time) and when it last closed alone."""
+        left = self.auto_off.left()
+        try:
+            with open(room_mod.AUTO_OFF_FILE, "w") as f:
+                json.dump({"close_at": time.time() + left if left is not None else None,
+                           "closed_at": self.room_closed_at, "pin": self.room.pin}, f)
+        except OSError:
+            pass
 
     def pair(self, c: Client, msg: dict):
         name = str(msg.get("device", "") or c.device or c.kind)
@@ -1146,10 +1233,10 @@ class App:
             c.authed, c.key, c.device = True, val, name
             log.info("client %s paired with the PIN", c.id)
             c.ws.send_text(json.dumps({"t": "paired", "key": val}))
-            c.ws.send_text(json.dumps({**self.info(), "link": c.link}))
+            c.ws.send_text(json.dumps(self.hello_for(c)))
         elif result == "off":
             c.authed = True
-            c.ws.send_text(json.dumps({**self.info(), "link": c.link}))
+            c.ws.send_text(json.dumps(self.hello_for(c)))
         elif result == "wait":
             log.info("client %s: wrong PIN, pairing paused %ss", c.id, val)
             c.ws.send_text(json.dumps(self.pin_info(error="wait", wait=val)))
@@ -1734,11 +1821,16 @@ class App:
                 c.ip = fwd[:45]  # Funnel tells who is on the other end
             self.clients[c.id] = c
             log.info("guest %s connected (%s)", c.id, c.ip)
-            if play:  # a friend's console: straight in, as player 2 (no room PIN, no guest limit)
+            if play:  # a friend's console: straight in, on the next free player (no room PIN)
                 c.friend = play["id"]
                 c.device = play["nick"] or "Amigo"
                 c.link = {"kind": "friend", "label": "Amigo"}
-                self.lobby_slot["friend:" + play["id"]] = 2
+                if not self.free_players(c):
+                    log.info("friend %s: no free player", play["nick"])
+                    ws.send_text(json.dumps({"t": "room_full", "error": "Sala cheia: P2, P3 e P4 já têm dono."}))
+                    await asyncio.sleep(0.3)   # let the message leave before the link is cut
+                    self.drop(c, "sala cheia")
+                    return
                 self.admit_guest(c, "friend:" + play["id"], {"nick": play["nick"]})
             elif gkey and self.room.guest_ok(gkey) and len(self.guests(c)) < max(1, self.cfg.getint("room", "max_guests")):
                 self.admit_guest(c, gkey)
@@ -1858,6 +1950,14 @@ class App:
         if guest_srv is not None:
             guest_srv.close()
         log.info("shutting down")
+        if self.guest_port and self.room.auto_off and self.funnel_state.get("on"):
+            # ScreenBridge stopping closes the room too (nobody would answer the link)
+            try:
+                self.room.change_pin()
+                self.funnel.set(False)
+                log.info("room: closed with ScreenBridge")
+            except Exception as e:  # noqa: BLE001
+                log.warning("room: could not close: %s", e)
         self.pump.stop_flag = True
         self.demand.set()
         self.pump.join(timeout=2)

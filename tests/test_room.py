@@ -45,6 +45,96 @@ class Clock:
         return self.t
 
 
+class TestAutoOff(unittest.TestCase):
+    """The room closes by itself a while after the host left the game."""
+
+    def test_counts_only_while_open_and_no_game(self):
+        clock = Clock()
+        a = room_mod.AutoOff(clock=clock)
+        self.assertEqual(a.update(5, True, True), "")        # playing: nothing
+        self.assertEqual(a.update(5, True, False), "start")  # left the game
+        self.assertEqual(a.left(), 300)
+        clock.t += 120
+        self.assertEqual(a.update(5, True, False), "")
+        self.assertEqual(a.update(5, True, True), "cancel")  # another game opened in time
+        self.assertIsNone(a.left())
+        self.assertEqual(a.update(5, True, False), "start")
+        clock.t += 300
+        self.assertEqual(a.update(5, True, False), "close")
+        self.assertIsNone(a.left())
+
+    def test_never_closes_when_off_unknown_or_already_closed(self):
+        a = room_mod.AutoOff(clock=Clock())
+        self.assertEqual(a.update(0, True, False), "")      # "Nunca"
+        self.assertEqual(a.update(5, True, None), "")       # cannot tell if a game runs
+        self.assertEqual(a.update(5, False, False), "")     # room already closed
+        self.assertEqual(a.update(5, True, False), "start")
+        self.assertEqual(a.update(5, False, False), "cancel")  # closed by hand
+
+    def test_new_time_counts_again(self):
+        clock = Clock()
+        a = room_mod.AutoOff(clock=clock)
+        a.update(15, True, False)
+        clock.t += 100
+        self.assertEqual(a.update(1, True, False), "start")
+        self.assertEqual(a.left(), 60)
+
+    def test_choice_is_kept_in_the_room_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = Room(os.path.join(d, "room.json"))
+            self.assertEqual(r.auto_off, 5)
+            self.assertEqual(r.set_auto_off(15), 15)
+            self.assertEqual(Room(os.path.join(d, "room.json")).auto_off, 15)
+            self.assertEqual(r.set_auto_off(7), 5)   # only 0/1/5/15
+
+
+class TestAutoOffServer(unittest.TestCase):
+    def test_closing_turns_funnel_off_changes_pin_and_tells_guests(self):
+        from screenbridge.app import App
+        with tempfile.TemporaryDirectory() as d:
+            room_file = os.path.join(d, "close.json")
+            sent, dropped, calls = [], [], []
+            guest = types.SimpleNamespace(ws=types.SimpleNamespace(send_text=sent.append), guest=True)
+            clock = Clock()
+            fake = types.SimpleNamespace(
+                room=Room(os.path.join(d, "room.json")), auto_off=room_mod.AutoOff(clock=clock),
+                funnel_state={"on": True}, in_game=False, room_closed_at=0.0, loop=None, clients={},
+                cfg=types.SimpleNamespace(getint=lambda *a: 3),
+                funnel=types.SimpleNamespace(set=lambda on: calls.append(on) or {"on": on}),
+                guests=lambda: [guest], drop=lambda o, why: dropped.append(why),
+                broadcast_room=lambda: None, in_executor=lambda fn, done: done(fn()))
+            for name in ("room_auto_off", "close_room", "write_close_file"):
+                setattr(fake, name, getattr(App, name).__get__(fake))
+            pin = fake.room.pin
+            old = room_mod.AUTO_OFF_FILE
+            room_mod.AUTO_OFF_FILE = room_file
+            try:
+                fake.room_auto_off()                         # starts counting (5 min)
+                with open(room_file) as f:
+                    self.assertIsNotNone(json.load(f)["close_at"])
+                clock.t += 301
+                fake.room_auto_off()
+            finally:
+                room_mod.AUTO_OFF_FILE = old
+            self.assertEqual(calls, [False])                 # Funnel off
+            self.assertNotEqual(fake.room.pin, pin)          # new PIN: old links stop working
+            self.assertEqual(json.loads(sent[0])["t"], "room_closed")
+            self.assertEqual(dropped, ["sala fechada"])
+
+
+class TestFriendSlots(unittest.TestCase):
+    def test_friends_take_the_next_free_player_and_never_a_held_one(self):
+        from screenbridge.app import App
+        g2 = types.SimpleNamespace(player=2)
+        fake = types.SimpleNamespace(input=types.SimpleNamespace(max_players=4, claimed=lambda: {3: {"page"}}),
+                                     guests=lambda but=None: [g2])
+        free = App.free_players.__get__(fake)
+        self.assertEqual(free(), [4])            # P2 a guest, P3 held by a page
+        g4 = types.SimpleNamespace(player=4)
+        fake.guests = lambda but=None: [g2, g4]
+        self.assertEqual(free(), [])             # "sala cheia"
+
+
 class TestRoom(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()

@@ -33,6 +33,98 @@
   const standalone = matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches || navigator.standalone === true;
   // Home-screen install (not the PC's fullscreen): the black bars belong only here.
   if (matchMedia("(display-mode: standalone)").matches || navigator.standalone === true) document.body.classList.add("pwa");
+  // iPhone home-screen app: iOS gives 100dvh/100vh the screen minus the status bar, so a
+  // dark band the status bar's height is left at the bottom. The app owns the whole screen
+  // there, so its height is the screen's (for the way the phone is held).
+  if (document.body.classList.contains("pwa") && (navigator.standalone === true || /iPhone|iPad/.test(navigator.userAgent))) {
+    const fitApp = () => {
+      // the window's real height: iOS 27.2 (WebKit bug 301994) may keep the app below the
+      // status bar, so the window is shorter than the screen and anything past it is off-screen
+      const vv = window.visualViewport;
+      const px = Math.round(Math.max(innerHeight, vv ? vv.height : 0));
+      document.documentElement.style.setProperty("--app-h", px + "px");
+      window.SBAppHeight = px;
+    };
+    fitApp();
+    addEventListener("resize", fitApp);
+    addEventListener("orientationchange", () => setTimeout(fitApp, 300));
+  }
+  // Screen diagnosis (?diag=1, or tap the logo 5 times): the sizes iOS reports, to find
+  // where a band at the edge comes from. Tap the box to close it.
+  function showDiag() {
+    const probe = (css) => {
+      const d = document.createElement("div");
+      d.style.cssText = "position:fixed;left:0;top:0;width:1px;visibility:hidden;pointer-events:none;" + css;
+      document.body.appendChild(d);
+      const h = d.getBoundingClientRect().height; d.remove(); return Math.round(h * 10) / 10;
+    };
+    // Safari 26+ freezes the "OS 18_7" in its user agent; Version/ has the real one
+    const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) && ((ua.match(/Version\/(\d+[.\d]*)/) || [])[1] || (ua.match(/OS (\d+[_\d]*)/) || [])[1]);
+    const cs = (el) => getComputedStyle(el).backgroundColor;
+    const vv = window.visualViewport;
+    const rows = [
+      ["Detectado como", window.SBDevice ? SBDevice.kind + " (" + SBDevice.why + ")" : "?"],
+      ["botão dos controles", document.getElementById("btn-pad").classList.contains("hidden") ? "escondido" : "visível"],
+      ["iOS", ios ? ios.replace(/_/g, ".") : "não é iOS"],
+      ["app da Tela de Início", String(navigator.standalone === true || matchMedia("(display-mode: standalone)").matches)],
+      ["janela (inner)", innerWidth + " × " + innerHeight],
+      ["visualViewport", vv ? Math.round(vv.width) + " × " + Math.round(vv.height) + " (topo " + Math.round(vv.offsetTop) + ")" : "—"],
+      ["tela (screen)", screen.width + " × " + screen.height + " @" + devicePixelRatio + "x"],
+      ["altura usada (--app-h)", getComputedStyle(document.documentElement).getPropertyValue("--app-h") || "—"],
+      ["safe-area topo/dir/baixo/esq", ["top", "right", "bottom", "left"].map((k) => probe("height:env(safe-area-inset-" + k + ",0px)")).join(" / ")],
+      ["100vh / dvh / lvh / svh", ["vh", "dvh", "lvh", "svh"].map((u) => probe("height:100" + u)).join(" / ")],
+      ["html / body (altura)", Math.round(document.documentElement.getBoundingClientRect().height) + " / " + Math.round(document.body.getBoundingClientRect().height)],
+      ["cor html / body", cs(document.documentElement) + " / " + cs(document.body)],
+      ["status bar meta", (document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]') || {}).content || "—"],
+    ];
+    let box = document.getElementById("diag-box");
+    if (!box) {
+      box = document.createElement("div"); box.id = "diag-box";
+      box.style.cssText = "position:fixed;left:8px;right:8px;top:calc(8px + env(safe-area-inset-top));z-index:9999;background:rgba(0,0,0,.88);color:#fff;font:12px/1.45 ui-monospace,Menlo,monospace;padding:10px 12px;border-radius:12px;white-space:pre-wrap;user-select:text;-webkit-user-select:text";
+      box.addEventListener("click", () => box.remove());
+      document.body.appendChild(box);
+    }
+    box.textContent = "Diagnóstico da tela (toque para fechar)\n" + rows.map(([k, v]) => k + ": " + v).join("\n") + "\n" + ua;
+  }
+  if (/[?&]diag=1/.test(location.search)) setTimeout(showDiag, 600);
+  {
+    let taps = 0, last = 0;
+    document.addEventListener("click", (e) => {
+      if (!(e.target.closest && e.target.closest(".logo, .brand, #idle svg"))) return;
+      const now = Date.now(); taps = now - last < 600 ? taps + 1 : 1; last = now;
+      if (taps >= 5) { taps = 0; showDiag(); }
+    }, true);
+  }
+  // A phone (touch, small screen in both directions): never the immersive "fullscreen" mode,
+  // not even from the home screen. The normal bar fits (no fullscreen button there).
+  // a phone: a touch screen whose short side is under 600 px (screen, not the window: an
+  // iPhone held sideways has a wide window), or anything that says it is an iPhone / Android phone
+  const touch = matchMedia("(pointer: coarse)").matches || navigator.maxTouchPoints > 0;
+  const shortSide = Math.min(screen.width, screen.height);
+  const phoneUA = /iPhone|iPod|Android.+Mobile/.test(navigator.userAgent);
+  const phone = (touch && shortSide < 600) || phoneUA;
+  window.SBDevice = { kind: phone ? "celular" : touch ? "tablet" : "PC",
+    why: "toque: " + (touch ? "sim" : "não") + ", lado menor da tela: " + shortSide + " px" + (phoneUA ? ", diz ser celular" : "") };
+  if (phone) document.body.classList.add("phone");
+  // sideways phone: the bar folds into a corner button (style.css "phone-land")
+  if (phone) {
+    const land = matchMedia("(orientation: landscape)");
+    const setLand = () => {
+      document.body.classList.toggle("phone-land", land.matches);
+      if (!land.matches) document.body.classList.remove("bar-open");
+      setTimeout(() => window.dispatchEvent(new Event("resize")), 30);
+    };
+    land.addEventListener ? land.addEventListener("change", setLand) : land.addListener(setLand);
+    setLand();
+  }
+  {
+    document.addEventListener("click", (e) => {
+      if (!document.body.classList.contains("phone-land")) return;
+      const bar = document.getElementById("bar");
+      if (e.target.closest && e.target.closest("#bar .brand")) { document.body.classList.toggle("bar-open"); return; }
+      if (!bar.contains(e.target)) document.body.classList.remove("bar-open");
+    }, true);
+  }
 
   // ---- state ---------------------------------------------------------------
   let launcher = false;
@@ -171,11 +263,17 @@
     send: (m) => send({ t: "input", ...m }),
     control: (m) => send(m),
     latencyTest,
+    // a Bluetooth / USB controller on this phone or PC: say so, and which player it is
+    onGamepad: (on, g) => {
+      document.body.classList.toggle("gp-on", !!(navigator.getGamepads && [...navigator.getGamepads()].some(Boolean)));
+      if (on) toast("🎮 Controle conectado: " + g.name + (g.label ? " · joga como " + g.label : ""));
+      else toast("Controle desconectado: " + g.name);
+    },
   }) : null;
   function syncPad() {
     const ok = !!(pad && pad.supported);
     for (const id of ["btn-pad", "mini-pad"]) {
-      $(id).classList.toggle("hidden", !ok);
+      $(id).classList.toggle("hidden", !ok || phone);   // a phone always shows the pad
       $(id).classList.toggle("off", !(ok && pad.shown));
       $(id).title = ok && pad.shown ? "Botões na tela: ligados (clique para esconder)" : "Botões na tela: desligados (clique para mostrar)";
     }
@@ -409,7 +507,7 @@
       if (window.SBroom) window.SBroom.onMessage(m);
       return;
     }
-    if (m.t === "room" || m.t === "room_net" || m.t === "room_invite" || m.t === "chat" || m.t === "chat_history" || m.t === "chat_wait") { if (window.SBroom) window.SBroom.onMessage(m); return; }
+    if (m.t === "room" || m.t === "room_net" || m.t === "room_closed" || m.t === "room_invite" || m.t === "chat" || m.t === "chat_history" || m.t === "chat_wait") { if (window.SBroom) window.SBroom.onMessage(m); return; }
     if (m.t === "paired") { store.set("pinkey:" + host, m.key); return; }
     if (m.t === "hello") {
       if (askingPin) { hidePin(); setStatus("ok", "Conectado"); if (wantPlay) start(); else overlay("Conectado", "Toque em Iniciar para ver a tela do console."); }
@@ -978,7 +1076,7 @@
       } catch { setImmersive(!document.body.classList.contains("immersive")); }
     } else setImmersive(!document.body.classList.contains("immersive"));
   }
-  function onFsChange() { setImmersive(isFullscreen() || standalone); }
+  function onFsChange() { setImmersive(isFullscreen() || (standalone && !phone)); }
   document.addEventListener("fullscreenchange", onFsChange);
   document.addEventListener("webkitfullscreenchange", onFsChange);
   let miniTimer = null;
@@ -1077,7 +1175,7 @@
   canvas.addEventListener("wheel", (e) => e.preventDefault(), { passive: false });
   // Block page gestures everywhere outside the settings list: no scrolling,
   // rubber-band, pinch-zoom or double-tap zoom while playing on the iPad.
-  const scrollable = (t) => t.closest && t.closest(".panel-body, input[type=range], select");
+  const scrollable = (t) => t.closest && t.closest(".panel-body, input[type=range], select, body.phone-land #bar");
   document.addEventListener("gesturestart", (e) => e.preventDefault());
   document.addEventListener("touchmove", (e) => { if (!scrollable(e.target) || e.touches.length > 1) e.preventDefault(); }, { passive: false });
   document.addEventListener("dblclick", (e) => e.preventDefault());
@@ -1417,7 +1515,7 @@
   // ---- boot ------------------------------------------------------------------------------------
   async function boot() {
     buildThemePickers();
-    if (standalone) setImmersive(true);
+    if (standalone && !phone) setImmersive(true);
     if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
     try {
       const r = await fetch("/api/launcher", { cache: "no-store" });
