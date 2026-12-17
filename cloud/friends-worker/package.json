@@ -4,7 +4,7 @@
   "type": "module",
   "description": "ScreenBridge friends hub (Cloudflare Worker + Durable Object)",
   "scripts": {
-    "test": "node --experimental-sqlite --test test/hub.test.mjs",
+    "test": "node --experimental-sqlite --test test/hub.test.mjs test/admin.test.mjs",
     "local": "node --experimental-sqlite dev/local.mjs",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy"

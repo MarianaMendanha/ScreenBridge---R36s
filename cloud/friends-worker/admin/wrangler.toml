@@ -10,9 +10,6 @@ name = "HUB"
 class_name = "FriendsHub"
 script_name = "screenbridge-friends"
 
-# Filled in after Access is turned on for this Worker (see README.md). Until then every
-# request gets 503: the page never opens without Access.
-[vars]
-ACCESS_TEAM = ""      # e.g. "mariana" for mariana.cloudflareaccess.com
-ACCESS_AUD = ""       # the Access application's AUD tag
-ADMIN_EMAIL = ""      # the only login allowed
+# ACCESS_TEAM, ACCESS_AUD and ADMIN_EMAIL are Worker secrets (wrangler secret put ...), kept
+# out of this public repository. Until all three exist every request gets 503: the page
+# never opens without Access. See README.md.
