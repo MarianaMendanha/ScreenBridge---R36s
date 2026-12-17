@@ -1432,8 +1432,9 @@ class MenuApp:
                 "ended": p.error or "Fim"}.get(p.state, "")
         c.text(W // 2, 150, line, 20, OK if p.state == "playing" else MUTED, BG, max_w=W - 48, align="center")
         if p.state == "playing":
-            for i, t in enumerate(wrap("A tela do jogo fica no console dele. Para conversar e ver a imagem, "
-                                       "use o celular ou o PC.", 16, W - 80, 2)):
+            msg = ("A imagem do jogo dele aparece aqui em instantes." if p.view is not None else
+                   "A tela do jogo fica no console dele. Para ver a imagem, use o celular ou o PC.")
+            for i, t in enumerate(wrap(msg, 16, W - 80, 2)):
                 c.text(W // 2, 196 + i * 22, t, 16, MUTED, BG, align="center")
         from .button_data import ICONS
         iw = ICONS["SELECT"][0]
@@ -4298,7 +4299,10 @@ def main(argv=None, disp=None, prepared=None) -> int:
             if app.padmode is not None:   # this console is a friend's player 2
                 disp.poll()
                 pads.poll(0.0)            # drained: these presses go to the friend's game
-                app.padmode.pump(0.03)
+                pm = app.padmode
+                pm.pump(0.01 if pm.showing else 0.03)
+                if pm.showing and pm.view.fresh:   # the friend's game on this screen
+                    pm.view.show(disp)
                 app.check_padmode()
                 actions = []
             else:
@@ -4329,7 +4333,9 @@ def main(argv=None, disp=None, prepared=None) -> int:
                 if app.lobby_go and app.close_lobby(True):  # the owner's page pressed "start"
                     running = False
                     break
-            if app.dirty or app.moving() or (app.toast[0] and time.monotonic() < app.toast[1] + 0.1):
+            if app.padmode is not None and app.padmode.showing:
+                app.dirty = False             # the picture is the screen now
+            elif app.dirty or app.moving() or (app.toast[0] and time.monotonic() < app.toast[1] + 0.1):
                 app.dirty = False
                 app.draw(canvas)
                 disp.show(canvas)

@@ -99,6 +99,22 @@ class SDLDisplay:
         s.SDL_RenderCopyEx(self.ren, self.tex, None, self.dst, float(self.rotate), None, 0)
         s.SDL_RenderPresent(self.ren)
 
+    def show_frame(self, buf, w: int, h: int) -> None:
+        """A BGRA picture of any size (the friend's game), stretched to the screen."""
+        s = self.sdl
+        if getattr(self, "ftex_size", None) != (w, h):
+            if getattr(self, "ftex", None):
+                s.SDL_DestroyTexture(self.ftex)
+            self.ftex = s.SDL_CreateTexture(self.ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w, h)
+            self.ftex_size = (w, h)
+        if not self.ftex:
+            return
+        arr = (ctypes.c_char * len(buf)).from_buffer(buf)
+        s.SDL_UpdateTexture(self.ftex, None, arr, w * 4)
+        s.SDL_RenderClear(self.ren)
+        s.SDL_RenderCopyEx(self.ren, self.ftex, None, self.dst, float(self.rotate), None, 0)
+        s.SDL_RenderPresent(self.ren)
+
     def poll(self) -> list[str]:
         out = []
         while self.sdl.SDL_PollEvent(self.event):
@@ -138,6 +154,8 @@ class SDLDisplay:
 
     def close(self) -> None:
         s = self.sdl
+        if getattr(self, "ftex", None):
+            s.SDL_DestroyTexture(self.ftex)
         s.SDL_DestroyTexture(self.tex)
         s.SDL_DestroyRenderer(self.ren)
         s.SDL_DestroyWindow(self.win)

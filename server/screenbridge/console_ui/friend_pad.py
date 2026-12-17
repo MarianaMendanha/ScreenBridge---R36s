@@ -60,6 +60,7 @@ class WSClient:
         self.sock.settimeout(None)
         self.lock = threading.Lock()
         self.closed = False
+        self.on_binary = None   # called with each whole binary message (the friend's picture)
 
     def send_text(self, text: str) -> None:
         data = text.encode()
@@ -94,7 +95,9 @@ class WSClient:
         return out
 
     def drain_forever(self) -> None:
-        """Read (and drop) what the friend's console sends; answer pings; stop on close."""
+        """Read what the friend's console sends: binary messages go to on_binary
+        (dropped without one); answer pings; stop on close."""
+        frag, frag_op = [], 0
         try:
             while True:
                 b0, b1 = self._recv_exact(2)
@@ -107,6 +110,15 @@ class WSClient:
                 op = b0 & 0x0F
                 if op == 0x8:
                     break
+                if op in (0x0, 0x1, 0x2) and self.on_binary is not None:
+                    if op != 0x0:
+                        frag, frag_op = [], op
+                    if frag_op == 0x2:
+                        frag.append(payload)
+                        if b0 & 0x80:
+                            msg, frag, frag_op = b"".join(frag), [], 0
+                            self.on_binary(msg)
+                        continue
                 if op == 0x1 and b'"room_full"' in payload[:200]:
                     try:
                         self.error = json.loads(payload).get("error") or "Sala cheia"
@@ -133,9 +145,18 @@ class WSClient:
 class FriendPad:
     """The session: `done` turns True when SELECT was held or the link fell."""
 
-    def __init__(self, nick: str, host: str, port: int, key: str, connect=WSClient):
+    def __init__(self, nick: str, host: str, port: int, key: str, connect=WSClient, video=None):
         self.nick, self.host, self.port, self.key = nick, host, port, key
         self.connect = connect
+        # The picture only straight from the friend's console (Tailscale/LAN), never
+        # through the friends server: that relay is for buttons, not video.
+        if video is None:
+            video = connect is WSClient
+        self.view = None
+        if video:
+            from . import friend_view
+            if friend_view.available():
+                self.view = friend_view.FrameView()
         self.state = "connecting"     # connecting / playing / ended
         self.error = ""
         self.done = False
@@ -159,11 +180,29 @@ class FriendPad:
             return
         self.state = "playing"
         self._open_devices()
+        if self.view is not None and hasattr(self.ws, "on_binary"):
+            self.ws.on_binary = self._picture
+            self.send({"t": "hello", "client": "console"})
+            self.send({"t": "start"})
         self.ws.drain_forever()
         full = getattr(self.ws, "error", "")
         if not self.done:
             self.error = full or self.error or "a conexão com o outro console caiu"
             self.state, self.done = "ended", True
+
+    def _picture(self, msg: bytes) -> None:
+        res = self.view.feed(msg)
+        if res is None:
+            return
+        what, seq, tc = res
+        if what == "refresh":
+            self.send({"t": "refresh"})
+        self.send({"t": "ack", "seq": seq, "tc": tc, "ok": what == "ack"})
+
+    @property
+    def showing(self) -> bool:
+        """True once the friend's picture is on this screen (the menu stops drawing)."""
+        return self.view is not None and self.view.frames > 0 and self.state == "playing"
 
     def send(self, msg: dict) -> None:
         if self.ws and not self.ws.closed:
