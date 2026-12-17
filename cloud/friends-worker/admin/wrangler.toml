@@ -1,0 +1,15 @@
+# The admin page of the friends hub: a Worker of its own, so Cloudflare Access can guard all of
+# it (Access in front of a whole Worker) while the consoles keep using screenbridge-friends.
+name = "screenbridge-admin"
+main = "worker.js"
+compatibility_date = "2025-04-01"
+
+# the hub's Durable Object, owned by the screenbridge-friends Worker
+[[durable_objects.bindings]]
+name = "HUB"
+class_name = "FriendsHub"
+script_name = "screenbridge-friends"
+
+# ACCESS_TEAM, ACCESS_AUD and ADMIN_EMAIL are Worker secrets (wrangler secret put ...), kept
+# out of this public repository. Until all three exist every request gets 503: the page
+# never opens without Access. See README.md.

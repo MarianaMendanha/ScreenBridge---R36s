@@ -107,6 +107,23 @@ export class Hub {
     this.now = now;
     this.tg = tg;
     for (const q of SCHEMA.split(";").map((x) => x.trim()).filter(Boolean)) this.sql(q);
+    // added after the first release: a console the admin blocked
+    if (!this.sql("PRAGMA table_info(devices)").some((c) => c.name === "blocked"))
+      this.sql("ALTER TABLE devices ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0");
+  }
+
+  meta(key, value) {
+    if (value === undefined) return (this.one("SELECT value FROM meta WHERE key = ?", key) || {}).value ?? null;
+    if (value === null) this.sql("DELETE FROM meta WHERE key = ?", key);
+    else this.sql("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", key, String(value));
+    return value;
+  }
+
+  /** LIMITS, with what the admin changed (kept in meta, no redeploy) */
+  limits() {
+    let over = {};
+    try { over = JSON.parse(this.meta("limits") || "{}"); } catch {}
+    return { ...LIMITS, ...over };
   }
 
   one(q, ...p) {
@@ -115,7 +132,7 @@ export class Hub {
 
   // -- limits ----------------------------------------------------------------------------
   limit(name, who) {
-    const [max, win] = LIMITS[name];
+    const [max, win] = this.limits()[name];
     const key = `${name}:${who}`;
     const now = this.now();
     const row = this.one("SELECT start, count FROM limits WHERE key = ?", key);
@@ -133,6 +150,7 @@ export class Hub {
     if (!m) throw new HttpError(401, "sem token");
     const dev = this.one("SELECT * FROM devices WHERE token_hash = ?", await sha256(m[1]));
     if (!dev) throw new HttpError(401, "token desconhecido");
+    if (dev.blocked) throw new HttpError(403, "console bloqueado");
     return dev;
   }
 
@@ -174,6 +192,7 @@ export class Hub {
     try {
       body = body && typeof body === "object" ? body : {};
       if (method === "GET" && path === "/v1/health") return { status: 200, body: { ok: true, service: "screenbridge-friends" } };
+      if (this.meta("paused") === "1") throw new HttpError(503, "servidor em pausa, tente mais tarde");
       if (method === "POST" && path === "/v1/register") return { status: 200, body: await this.register(body, ip) };
       const dev = await this.device(auth);
       const route = `${method} ${path}`;
@@ -199,6 +218,69 @@ export class Hub {
       return { status: 200, body: await fn() };
     } catch (e) {
       if (e instanceof HttpError) return { status: e.status, body: { ok: false, error: e.message, ...e.extra } };
+      throw e;
+    }
+  }
+
+  // -- admin (only through the admin Worker, behind Cloudflare Access; see admin/) ------------
+  adminState() {
+    const now = this.now();
+    const n = (q, ...p) => (this.one(q, ...p) || {}).n || 0;
+    const tg = new Set(this.sql("SELECT dev FROM tg_chats").map((r) => r.dev));
+    const devices = this.sql(
+      "SELECT id, nick, code, created, last_seen, blocked FROM devices ORDER BY last_seen DESC LIMIT 300")
+      .map((d) => ({ ...d, blocked: !!d.blocked, online: now - d.last_seen <= ONLINE_S, telegram: tg.has(d.id) }));
+    return {
+      ok: true, now, paused: this.meta("paused") === "1", limits: this.limits(), defaults: LIMITS,
+      counts: {
+        consoles: n("SELECT COUNT(*) AS n FROM devices"),
+        online: n("SELECT COUNT(*) AS n FROM devices WHERE last_seen >= ?", now - ONLINE_S),
+        blocked: n("SELECT COUNT(*) AS n FROM devices WHERE blocked = 1"),
+        friendships: n("SELECT COUNT(*) AS n FROM friendships") / 2,
+        invites: n("SELECT COUNT(*) AS n FROM invites WHERE expires >= ?", now),
+        sessions: n("SELECT COUNT(*) AS n FROM sessions WHERE expires >= ?", now),
+        telegram: tg.size,
+      },
+      devices,
+    };
+  }
+
+  adminAction(body) {
+    const op = String(body.op || "");
+    if (op === "block" || op === "unblock") {
+      const code = cleanCode(body.code);
+      const d = code ? this.one("SELECT id FROM devices WHERE code = ?", code)
+        : this.one("SELECT id FROM devices WHERE id = ?", String(body.id || ""));
+      if (!d) throw new HttpError(404, "console não encontrado");
+      this.sql("UPDATE devices SET blocked = ? WHERE id = ?", op === "block" ? 1 : 0, d.id);
+      if (op === "block") {   // its open invites and sessions end now
+        this.sql("DELETE FROM invites WHERE from_id = ? OR to_id = ?", d.id, d.id);
+        this.sql("DELETE FROM sessions WHERE a = ? OR b = ?", d.id, d.id);
+        this.sql("DELETE FROM matches WHERE host = ?", d.id);
+      }
+      return { ok: true, id: d.id, blocked: op === "block" };
+    }
+    if (op === "pause") return { ok: true, paused: this.meta("paused", body.on ? "1" : null) !== null };
+    if (op === "limits") {
+      const out = {};
+      for (const [k, v] of Object.entries(body.limits || {})) {
+        if (!(k in LIMITS) || !Array.isArray(v)) continue;
+        const max = Math.floor(Number(v[0])), win = Math.floor(Number(v[1]));
+        if (max >= 1 && max <= 10000 && win >= 10 && win <= 86400) out[k] = [max, win];
+      }
+      this.meta("limits", Object.keys(out).length ? JSON.stringify(out) : null);
+      return { ok: true, limits: this.limits() };
+    }
+    throw new HttpError(400, "operação desconhecida");
+  }
+
+  async adminHandle(method, path, body) {
+    try {
+      if (method === "GET" && path === "/admin/state") return { status: 200, body: this.adminState() };
+      if (method === "POST" && path === "/admin/action") return { status: 200, body: this.adminAction(body || {}) };
+      throw new HttpError(404, "rota desconhecida");
+    } catch (e) {
+      if (e instanceof HttpError) return { status: e.status, body: { ok: false, error: e.message } };
       throw e;
     }
   }

@@ -67,6 +67,14 @@ export class FriendsHub extends DurableObject {
       return new Response("ok");
     }
     if (url.pathname === "/v1/ws") return this.openSocket(request, url, auth);
+    if (url.pathname.startsWith("/admin/")) {
+      // reached only from the admin Worker's binding: this Worker's own fetch() above never
+      // forwards /admin (it sends only /v1/ and /tg/hook here)
+      let body = {};
+      if (request.method === "POST") { try { body = await request.json(); } catch {} }
+      const r = await this.hub.adminHandle(request.method, url.pathname, body);
+      return new Response(JSON.stringify(r.body), { status: r.status, headers: JSON_HEADERS });
+    }
     let body = {};
     if (request.method === "POST") {
       const text = await request.text();
