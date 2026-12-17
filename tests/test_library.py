@@ -477,7 +477,7 @@ class TestJogarJunto(unittest.TestCase):
         self.assertEqual(a.screen, "games")
         self.assertEqual([i["nick"] for i in a.g_wait.invited], [rows[0][1]])
         self.assertEqual(a.g_wait.invite_seats(), {2: a.g_wait.invited[0]})
-        self.assertTrue(any(c.kwargs.get("target") == a._invite_friend for c in th.call_args_list))
+        self.assertTrue(any(c[1].get("target") == a._invite_friend for c in th.call_args_list))
         c = Canvas(menu.W, menu.H)
         a.g_wait.draw(c, menu.draw_hint, menu.draw_button, menu.text_mid)
         # the friend answers no: the seat is free again
