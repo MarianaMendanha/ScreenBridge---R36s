@@ -32,7 +32,7 @@ CARDS = (
 )
 TITLE_Y = 62
 CARD_Y, CARD_H, CARD_GAP = 94, 96, 6
-TILE = 60
+TILE = 68
 ASK_Y = 418          # "Recebeu um código de alguém?"
 
 _TILES: dict = {}
@@ -75,9 +75,10 @@ def icon_tile(kind: str, rgb, bg) -> list:
     t.round_rect(0, 0, TILE, TILE, mix(bg, rgb, 0.55), 14)
     t.round_rect(1, 1, TILE - 2, TILE - 2, mix(bg, rgb, 0.16), 13)
     tint = mix(bg, rgb, 0.16)
+    k = 60.0 / TILE  # the shapes are drawn for a 60 px tile
     for y in range(8, TILE - 8):
         for x in range(8, TILE - 8):
-            a = 1.6 - _shape_dist(kind, x + 0.5, y + 0.5)
+            a = 1.6 - _shape_dist(kind, (x + 0.5) * k, (y + 0.5) * k) / k
             if a <= 0:
                 continue
             a = min(1.0, a)
@@ -124,14 +125,13 @@ def draw(c: Canvas, sel: int, pal: dict, draw_button) -> None:
         bg = P["PANEL"]
         c.blit(x + 14, y + (h - TILE) // 2, icon_tile(card["icon"], card["rgb"], bg))
         tx = x + 14 + TILE + 16
-        tw = c.text(tx, y + 6, card["title"], 20, P["TEXT"], bg)
         f14 = font(14)
         cw = f14.width(card["chip"]) + 18
-        cx = tx + tw + 10
-        if cx + cw < x + w - 12:
-            chip_bg = mix(bg, card["rgb"], 0.22)
-            c.round_rect(cx, y + 11, cw, 22, chip_bg, 11)
-            c.text(cx + 9, y + 12, card["chip"], 14, mix(card["rgb"], (255, 255, 255), 0.35), chip_bg)
+        cx = x + w - 14 - cw  # the chip sits in the card's top right corner
+        c.text(tx, y + 6, card["title"], 20, P["TEXT"], bg, max_w=cx - tx - 10)
+        chip_bg = mix(bg, card["rgb"], 0.22)
+        c.round_rect(cx, y + 11, cw, 22, chip_bg, 11)
+        c.text(cx + 9, y + 12, card["chip"], 14, mix(card["rgb"], (255, 255, 255), 0.35), chip_bg)
         for j, line in enumerate(wrap(card["text"], 14, x + w - 14 - tx, 2)):
             c.text(tx, y + 36 + j * 18, line, 14, P["MUTED"], bg)
         sx = tx

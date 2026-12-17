@@ -114,3 +114,85 @@ test("relay limits size and rate", () => {
   assert.equal(relayAllowed(att, 50, 2100), true);
   assert.equal(cleanGame({ sha256: "nothex" }).sha256, "");
 });
+
+// -- Telegram ----------------------------------------------------------------------------------
+function fakeTelegram() {
+  const sent = [];
+  return {
+    sent,
+    invites: true,
+    async linkUrl(code) { return `https://t.me/sb_bot?start=${code}`; },
+    async send(chat, text, buttons) { sent.push({ chat, text, buttons }); },
+    async answerButton() {},
+    async dropButtons() {},
+  };
+}
+
+test("telegram: link by consent, invite with buttons, refuse tells the host, /parar", async () => {
+  const clock = { t: 1_000_000 };
+  const tg = fakeTelegram();
+  const hub = new Hub(sqliteAdapter(), () => clock.t, tg);
+  const call = async (m, p, b = {}, t = "") => hub.handle(m, p, b, t ? `Bearer ${t}` : "", "1.1.1.1");
+  const a = (await call("POST", "/v1/register", { nick: "Mari" })).body;
+  const b = (await call("POST", "/v1/register", { nick: "Lia" })).body;
+  await call("POST", "/v1/friends/request", { code: b.code }, a.token);
+  await call("POST", "/v1/friends/request", { code: a.code }, b.token);
+  // Lia links her Telegram: /start <code> asks first, the button binds
+  const link = (await call("POST", "/v1/tg/link", {}, b.token)).body;
+  const code = link.url.split("start=")[1];
+  await hub.telegram({ message: { chat: { id: 77 }, text: `/start ${code}` } });
+  assert.equal((await call("GET", "/v1/state", {}, b.token)).body.tg, false);  // not before she agrees
+  assert.deepEqual(tg.sent.at(-1).buttons[0].map((x) => x.data), [`link:${code}`, "link:no"]);
+  await hub.telegram({ callback_query: { id: "c1", data: `link:${code}`, message: { chat: { id: 77 }, message_id: 1 } } });
+  assert.equal((await call("GET", "/v1/state", {}, b.token)).body.tg, true);
+  // the code works once
+  await hub.telegram({ callback_query: { id: "c2", data: `link:${code}`, message: { chat: { id: 99 }, message_id: 2 } } });
+  assert.equal(hub.sql("SELECT COUNT(*) AS n FROM tg_chats")[0].n, 1);
+  // Mari invites: Lia's Telegram gets the buttons, a 10 min invite at most
+  const inv = (await call("POST", "/v1/invite", { to: b.id, game: { name: "Contra" }, ttl: 9999 }, a.token)).body;
+  assert.equal(inv.telegram, true);
+  assert.equal(inv.expires - clock.t, 600);
+  const msg = tg.sent.at(-1);
+  assert.equal(msg.chat, "77");
+  assert.match(msg.text, /Mari quer jogar Contra/);
+  // another chat cannot answer for her
+  await hub.telegram({ callback_query: { id: "c3", data: `inv:n:${inv.invite}`, message: { chat: { id: 99 }, message_id: 3 } } });
+  assert.equal((await call("POST", "/v1/invite/status", { invite: inv.invite }, a.token)).body.answer, "");
+  // she says no: the host sees it at once
+  await hub.telegram({ callback_query: { id: "c4", data: `inv:n:${inv.invite}`, message: { chat: { id: 77 }, message_id: 4 } } });
+  const st = (await call("POST", "/v1/invite/status", { invite: inv.invite }, a.token)).body;
+  assert.deepEqual([st.answer, st.telegram], ["no", "no"]);
+  // yes keeps the invite open for her console, and tells the host
+  const inv2 = (await call("POST", "/v1/invite", { to: b.id, game: { name: "Contra" } }, a.token)).body;
+  await hub.telegram({ callback_query: { id: "c5", data: `inv:y:${inv2.invite}`, message: { chat: { id: 77 }, message_id: 5 } } });
+  const st2 = (await call("POST", "/v1/invite/status", { invite: inv2.invite }, a.token)).body;
+  assert.deepEqual([st2.answer, st2.telegram], ["", "yes"]);
+  assert.equal((await call("POST", "/v1/invite/answer", { invite: inv2.invite, accept: true }, b.token)).status, 200);
+  // /parar
+  await hub.telegram({ message: { chat: { id: 77 }, text: "/parar" } });
+  assert.equal((await call("GET", "/v1/state", {}, b.token)).body.tg, false);
+  assert.equal((await call("POST", "/v1/invite", { to: b.id }, a.token)).body.telegram, false);
+});
+
+test("telegram: invitations stay off until enabled", async () => {
+  const tg = fakeTelegram();
+  tg.invites = false;
+  const hub = new Hub(sqliteAdapter(), () => 1_000_000, tg);
+  const call = async (m, p, b = {}, t = "") => hub.handle(m, p, b, t ? `Bearer ${t}` : "", "1.1.1.1");
+  const a = (await call("POST", "/v1/register", { nick: "Mari" })).body;
+  const b = (await call("POST", "/v1/register", { nick: "Lia" })).body;
+  await call("POST", "/v1/friends/request", { code: b.code }, a.token);
+  await call("POST", "/v1/friends/request", { code: a.code }, b.token);
+  hub.sql("INSERT INTO tg_chats (dev, chat, created) VALUES (?, '77', 1)", b.id);
+  assert.equal((await call("POST", "/v1/invite", { to: b.id }, a.token)).body.telegram, false);
+  assert.equal(tg.sent.length, 0);
+  await hub.telegram({ message: { chat: { id: 77 }, text: "/ajuda" } });
+  assert.match(tg.sent.at(-1).text, /Amigos/);
+});
+
+test("telegram: no bot configured", async () => {
+  const { call } = setup();
+  const a = (await call("POST", "/v1/register", { nick: "Mari" })).body;
+  assert.equal((await call("POST", "/v1/tg/link", {}, a.token)).status, 503);
+  assert.equal((await call("GET", "/v1/state", {}, a.token)).body.tg_bot, false);
+});
