@@ -130,6 +130,7 @@
   function onHello(h) {
     const on = !!(h.room && h.room.guests);
     $("btn-room").classList.toggle("hidden", !on);
+    $("btn-chat").classList.toggle("hidden", !on);
     for (const id of ["sec-room-me", "sec-room-people"]) $(id).classList.toggle("hidden", !on);
     $("sec-room-host").classList.toggle("hidden", !on || h.role === "guest");
     $("room-leave-row").classList.toggle("hidden", h.role !== "guest");
@@ -247,6 +248,9 @@
   let people = [];
   function renderPeople(st) {
     people = st.people || [];
+    me = st.me;
+    for (const p of people) avatars[p.id] = p.avatar;
+    $("btn-chat").classList.remove("hidden");
     const box = $("room-people");
     box.textContent = "";
     const guests = people.filter((p) => p.role === "guest").length;
@@ -300,7 +304,87 @@
     SB.leave(); SB.send({ t: "room_leave" }); store.set("gkey:" + SB.host(), "");
   });
 
+  // ---- chat: nickname + picture on each message; side panel; short bubbles while it is closed ----
+  const avatars = {};     // person id -> avatar (photos come with the room list, not with every message)
+  let me = null, unread = 0, lastN = 0;
+  const chatOpen = () => !$("chat-panel").classList.contains("hidden");
+  function setUnread(n) {
+    unread = n;
+    $("chat-count").textContent = n > 9 ? "9+" : String(n);
+    $("chat-count").classList.toggle("hidden", !n);
+  }
+  function openChat(on) {
+    $("chat-panel").classList.toggle("hidden", !on);
+    if (on) {
+      $("panel").classList.add("hidden"); $("saves-panel").classList.add("hidden");
+      setUnread(0);
+      const l = $("chat-list"); l.scrollTop = l.scrollHeight;
+      if (!matchMedia("(pointer: coarse)").matches) $("chat-in").focus();
+    }
+  }
+  function timeOf(ts) { return new Date(ts).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }); }
+  function chatRow(it) {
+    const mine = it.from === me;
+    const row = document.createElement("div");
+    row.className = "msg" + (mine ? " mine" : "");
+    const av = document.createElement("span"); av.className = "avatar sm";
+    paintAvatar(av, avatars[it.from] || it.avatar, it.nick);
+    const body = document.createElement("div"); body.className = "msg-body";
+    const head = document.createElement("div"); head.className = "msg-head";
+    const name = document.createElement("b"); name.textContent = it.nick;
+    const tag = document.createElement("small");
+    tag.textContent = (it.role === "host" ? "quem convidou" : it.player ? "P" + it.player : "assistindo") + " · " + timeOf(it.ts);
+    head.append(name, tag);
+    const text = document.createElement("p"); text.textContent = it.text;
+    body.append(head, text);
+    row.append(av, body);
+    return row;
+  }
+  function addChat(it, live) {
+    if (it.n <= lastN) return;
+    lastN = it.n;
+    $("chat-empty").classList.add("hidden");
+    const l = $("chat-list");
+    const atEnd = l.scrollHeight - l.scrollTop - l.clientHeight < 40;
+    l.appendChild(chatRow(it));
+    while (l.querySelectorAll(".msg").length > 100) l.querySelector(".msg").remove();
+    if (atEnd || it.from === me) l.scrollTop = l.scrollHeight;
+    if (live && it.from !== me && !chatOpen()) { setUnread(unread + 1); bubble(it); }
+  }
+  function bubble(it) {
+    const box = $("chat-bubbles");
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "bubble glass";
+    const av = document.createElement("span"); av.className = "avatar sm";
+    paintAvatar(av, avatars[it.from] || it.avatar, it.nick);
+    const t = document.createElement("span"); t.className = "bubble-text";
+    const n = document.createElement("b"); n.textContent = it.nick;
+    const x = document.createElement("span"); x.textContent = it.text.length > 90 ? it.text.slice(0, 88) + "…" : it.text;
+    t.append(n, x);
+    b.append(av, t);
+    b.addEventListener("click", () => { openChat(true); box.textContent = ""; });
+    box.appendChild(b);
+    while (box.children.length > 3) box.firstChild.remove();
+    setTimeout(() => { b.classList.add("out"); setTimeout(() => b.remove(), 400); }, 5000);
+  }
+  $("btn-chat").addEventListener("click", () => openChat(!chatOpen()));
+  $("chat-close").addEventListener("click", () => openChat(false));
+  $("chat-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const text = $("chat-in").value.trim();
+    if (!text) return;
+    SB.send({ t: "chat", text });
+    $("chat-in").value = "";
+  });
+
   function onMessage(msg) {
+    if (msg.t === "chat") { if (msg.avatar && (msg.avatar.emoji || msg.avatar.img)) avatars[msg.from] = avatars[msg.from] || msg.avatar; addChat(msg, true); return; }
+    if (msg.t === "chat_history") {
+      Object.assign(avatars, msg.avatars || {});
+      for (const it of msg.items || []) addChat(it, false);
+      return;
+    }
+    if (msg.t === "chat_wait") { SB.toast(`Calma! Espere ${Math.ceil(msg.wait)} s para mandar outra mensagem.`); return; }
     if (msg.t === "room") renderPeople(msg);
     else if (msg.t === "room_net") renderNet(msg);
     else if (msg.t === "room_invite") onInvite(msg);

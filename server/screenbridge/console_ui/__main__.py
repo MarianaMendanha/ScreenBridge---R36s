@@ -858,25 +858,7 @@ class MenuApp:
         if self.pairing.enabled:
             line, col = f"PIN {self.pairing.pin}   ·   " + line, col
         if len(pages) > 1:
-            # side menu: which address (up/down or left/right), the QR on the right
-            x0, wmenu, y0, rowh = 16, 176, 70, 36
-            for i, (name, _urls) in enumerate(pages):
-                on = i == page
-                if on:
-                    c.round_rect(x0, y0 + i * rowh, wmenu, rowh - 2, ACCENT, 8)
-                c.text(x0 + 14, y0 + i * rowh + 4, name, 20, DARK if on else TEXT, ACCENT if on else BG, max_w=wmenu - 20)
-            notes = (["De qualquer lugar,", "nos seus aparelhos", "com o app Tailscale.", "", "Amigos: convite", "na aba Sala."]
-                     if label == "Tailscale" else ["No mesmo Wi-Fi", "(ou cabo) do console."])
-            for i, t in enumerate(notes):
-                c.text(x0 + 4, y0 + 2 * rowh + 16 + i * 22, t, 16, MUTED, BG, max_w=wmenu)
-            cx, size, top = 212 + (W - 212 - 16) // 2, 272, 62
-            if not urls:
-                c.text(cx, 200, "Sem rede — conecte o Wi-Fi", 20, BAD, BG, align="center")
-                return
-            c.qr(cx - size // 2, top, size, QrCode(urls[0]).modules)
-            c.text(cx, top + size + 10, urls[0], 20, ACCENT, BG, max_w=W - 212 - 24, align="center")
-            if label != "Tailscale":
-                c.text(cx, top + size + 40, line, 16, col, BG, max_w=W - 212 - 24, align="center")
+            self._draw_qr_split(c, pages, page, line, col)
             return
         if not urls:
             c.text(W // 2, 200, "Sem rede — conecte o Wi-Fi", 20, BAD, BG, align="center")
@@ -887,6 +869,52 @@ class MenuApp:
         shown = url + (f"   ou   http://{url.split('//', 1)[1].split(':', 1)[0]}/" if alt == 80 else "")
         c.text(W // 2, 374, shown, 20, ACCENT, BG, max_w=W - 24, align="center")
         c.text(W // 2, 404, line, 16, col, BG, max_w=W - 32, align="center")
+
+    def _draw_qr_split(self, c: Canvas, pages: list, page: int, line: str, col):
+        """Two addresses: a side menu card (which one) and a QR card, same top and bottom."""
+        top, bottom = 68, 432
+        h = bottom - top
+        # -- side menu -------------------------------------------------------------------
+        lx, lw = 16, 208
+        c.round_rect(lx, top, lw, h, PANEL, 14)
+        c.text(lx + 16, top + 12, "ENDEREÇO", 16, MUTED, PANEL)
+        notes = {"Rede de casa": "No mesmo Wi-Fi ou cabo do console. Funciona em qualquer aparelho.",
+                 "Tailscale": "De qualquer lugar, nos seus aparelhos com o app Tailscale. Amigos entram pelo "
+                              "convite da aba Sala."}
+        ry = top + 40
+        for i, (name, urls) in enumerate(pages):
+            on = i == page
+            if on:
+                c.round_rect(lx + 8, ry, lw - 16, 38, ACCENT, 10)
+            bg = ACCENT if on else PANEL
+            c.round_rect(lx + 19, ry + 14, 10, 10, (DARK if on else OK) if urls else MUTED, 5)  # has an address?
+            c.text(lx + 38, ry + 7, name, 20, DARK if on else TEXT, bg, max_w=lw - 50)
+            ry += 44
+        c.rect(lx + 16, ry + 6, lw - 32, 1, LINE)
+        for i, t in enumerate(wrap(notes.get(pages[page][0], ""), 16, lw - 32, 5)):
+            c.text(lx + 16, ry + 20 + i * 22, t, 16, MUTED, PANEL)
+        hy = bottom - 30
+        arrow(c, lx + 22, hy + 3, MUTED, True, 6)
+        arrow(c, lx + 22, hy + 12, MUTED, False, 6)
+        c.text(lx + 36, hy, "trocar", 16, MUTED, PANEL)
+        # -- QR card ---------------------------------------------------------------------
+        qx, qw = lx + lw + 12, W - 16 - (lx + lw + 12)
+        c.round_rect(qx, top, qw, h, PANEL, 14)
+        cx = qx + qw // 2
+        name, urls = pages[page]
+        if not urls:
+            c.text(cx, top + h // 2 - 12, "Sem endereço agora", 20, BAD, PANEL, align="center")
+            sub = "Ligue o Tailscale no console" if name == "Tailscale" else "Conecte o Wi-Fi"
+            c.text(cx, top + h // 2 + 16, sub, 16, MUTED, PANEL, align="center")
+            return
+        size = 236
+        qy = top + 16
+        c.round_rect(cx - size // 2 - 6, qy - 6, size + 12, size + 12, (255, 255, 255), 14)
+        c.qr(cx - size // 2, qy, size, QrCode(urls[0]).modules)
+        c.text(cx, qy + size + 20, urls[0].replace("http://", ""), 20, ACCENT, PANEL, max_w=qw - 24, align="center")
+        if name == "Tailscale":
+            line, col = "Aponte a câmera de um aparelho seu", MUTED
+        c.text(cx, qy + size + 52, line, 16, col, PANEL, max_w=qw - 28, align="center")
 
     # -- "Aparelhos": who is connected, who paired, wrong PINs -------------------------------
     def devices_value(self) -> str:

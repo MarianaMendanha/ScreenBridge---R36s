@@ -79,7 +79,12 @@ def qr_rows(text: str) -> list:
 
 
 # Online room (room.py): what the owner's own pages may ask, and what a guest may send at all.
-ROOM_OWNER_MESSAGES = frozenset(("room_status", "room_open", "room_invite", "room_kick", "room_pin_new", "profile"))
+ROOM_OWNER_MESSAGES = frozenset(("room_status", "room_open", "room_invite", "room_kick", "room_pin_new", "profile",
+                                 "chat"))
+CHAT_MAX = 300          # characters in one message
+CHAT_KEEP = 50          # messages a page gets when it joins
+CHAT_BURST = 5          # messages in CHAT_WINDOW_S before the sender has to wait
+CHAT_WINDOW_S = 5.0
 GUEST_MESSAGES = frozenset(("ack", "ping", "start", "stop", "audio", "refresh", "hello"))
 PING_AFTER_S = 5.0          # quiet viewer: send a protocol ping (browsers answer it themselves)
 AUDIO_BACKLOG = 256 * 1024  # sound queued for a viewer that is not reading: stop adding
@@ -220,6 +225,7 @@ class Client:
         self.nick = ""
         self.avatar: dict = {}
         self.joined = 0.0
+        self.chat_times = collections.deque()  # when this page sent its last chat messages
 
     def heard(self) -> float:
         """When the viewer was last heard from (any message, protocol pongs too)."""
@@ -470,6 +476,8 @@ class App:
         self.funnel_state: dict = {}
         self.in_game: bool | None = None  # None = cannot tell (not Linux)
         self.game_probe = room_mod.game_running
+        self.chat_log = collections.deque(maxlen=CHAT_KEEP)
+        self.chat_seq = 0
         self.priority = {}
         self.stop_event: asyncio.Event | None = None
         self.restart_requested = False
@@ -751,6 +759,8 @@ class App:
                     if o is not c and o.sid == c.sid:
                         self.drop(o, "a mesma página reconectou")
             c.ws.send_text(json.dumps(self.hello_for(c)))
+            if c.authed and (c.sid or not c.local):
+                self.chat_history(c)
 
     def hello_for(self, c: Client) -> dict:
         if c.guest:
@@ -779,6 +789,9 @@ class App:
             return False
         if t == "profile":
             self.set_profile(c, msg)
+            return False
+        if t == "chat":
+            self.chat(c, msg)
             return False
         if t == "room_leave":
             c.authed = False
@@ -835,6 +848,7 @@ class App:
         self.assign_player(c)
         c.ws.send_text(json.dumps(self.guest_info(c)))
         self.broadcast_room()
+        self.chat_history(c)
 
     def assign_player(self, c: Client):
         """The first player no other guest plays, one nobody uses if there is such."""
@@ -905,11 +919,53 @@ class App:
             except Exception:  # noqa: BLE001
                 pass
 
+    # -- chat: everyone in the room (owner's pages and guests); never on the console's screen ----
+    def chat(self, c: Client, msg: dict):
+        if c.local and not c.sid:
+            return
+        text = "".join(ch for ch in str(msg.get("text") or "") if ch.isprintable() or ch == "\n").strip()[:CHAT_MAX]
+        if not text:
+            return
+        now = time.monotonic()
+        while c.chat_times and now - c.chat_times[0] > CHAT_WINDOW_S:
+            c.chat_times.popleft()
+        if len(c.chat_times) >= CHAT_BURST:
+            c.ws.send_text(json.dumps({"t": "chat_wait", "wait": round(CHAT_WINDOW_S - (now - c.chat_times[0]), 1)}))
+            return
+        c.chat_times.append(now)
+        self.chat_seq += 1
+        item = {"n": self.chat_seq, "from": c.id, "nick": c.nick or ("Convidado" if c.guest else c.device or "Navegador"),
+                "role": "guest" if c.guest else "host", "player": c.player if c.guest else 0,
+                "text": text, "ts": int(time.time() * 1000), "avatar": c.avatar}
+        self.chat_log.append(item)
+        # a photo is up to ~20 KB: pages take it from the room list (sender is here), not from every message
+        out = json.dumps({"t": "chat", **item, "avatar": {} if c.avatar.get("img") else c.avatar})
+        for o in list(self.clients.values()):
+            if o.authed and not o.dropped and (o.sid or not o.local):
+                try:
+                    o.ws.send_text(out)
+                except Exception:  # noqa: BLE001
+                    pass
+
+    def chat_history(self, c: Client):
+        """The last messages for a page that just arrived (each picture once)."""
+        avatars, items = {}, []
+        for it in self.chat_log:
+            avatars[it["from"]] = it["avatar"]
+            items.append({k: v for k, v in it.items() if k != "avatar"})
+        try:
+            c.ws.send_text(json.dumps({"t": "chat_history", "items": items, "avatars": avatars}))
+        except Exception:  # noqa: BLE001
+            pass
+
     def room_owner_message(self, c: Client, msg: dict):
         """Room actions from the owner's own pages (home network / Tailscale, PIN rules apply)."""
         t = msg.get("t")
         if t == "profile":
             self.set_profile(c, msg)
+            return
+        if t == "chat":
+            self.chat(c, msg)
             return
         if not self.guest_port:
             c.ws.send_text(json.dumps({"t": "room_net", "error": "Sala desligada na configuração (guest_port = 0)."}))

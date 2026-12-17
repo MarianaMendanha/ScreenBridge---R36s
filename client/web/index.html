@@ -54,6 +54,8 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
   <symbol id="i-touch" viewBox="0 0 24 24"><path d="M9.5 12.5V5.8a1.6 1.6 0 0 1 3.2 0v5.4m0-1.4a1.6 1.6 0 0 1 3.2 0v1.6m0-.6a1.6 1.6 0 0 1 3.1.4v3.6a5.6 5.6 0 0 1-5.6 5.6h-.7a5 5 0 0 1-3.9-1.9l-3-3.8a1.6 1.6 0 0 1 2.4-2.1l1.3 1.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-pad" viewBox="0 0 24 24"><path d="M7.2 7.5h9.6a4.6 4.6 0 0 1 4.5 3.7l.9 4.6a2.6 2.6 0 0 1-4.5 2.2l-2-2.3H8.3l-2 2.3a2.6 2.6 0 0 1-4.5-2.2l.9-4.6a4.6 4.6 0 0 1 4.5-3.7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M7.5 10.2v3M6 11.7h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="15.6" cy="10.9" r="1.1" fill="currentColor"/><circle cx="17.6" cy="12.9" r="1.1" fill="currentColor"/></symbol>
   <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3 19.2c.6-3.3 3-5.2 6-5.2s5.4 1.9 6 5.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M15.6 5.6a3 3 0 0 1 0 5.8M17.6 14.3c1.8.6 3 2.2 3.4 4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M5.5 5h13A2.5 2.5 0 0 1 21 7.5v7a2.5 2.5 0 0 1-2.5 2.5H11l-4.2 3.2c-.5.4-1.3 0-1.3-.6V17A2.5 2.5 0 0 1 3 14.5v-7A2.5 2.5 0 0 1 5.5 5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="8.5" cy="11" r="1.1" fill="currentColor"/><circle cx="12" cy="11" r="1.1" fill="currentColor"/><circle cx="15.5" cy="11" r="1.1" fill="currentColor"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M4.5 12 19.5 5l-5 14.5-2.6-6-7.4-1.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
   <symbol id="i-touch-off" viewBox="0 0 24 24"><path d="M9.5 12.5V5.8a1.6 1.6 0 0 1 3.2 0v5.4m0-1.4a1.6 1.6 0 0 1 3.2 0v1.6m0-.6a1.6 1.6 0 0 1 3.1.4v3.6a5.6 5.6 0 0 1-5.6 5.6h-.7a5 5 0 0 1-3.9-1.9l-3-3.8a1.6 1.6 0 0 1 2.4-2.1l1.3 1.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" opacity=".55"/><path d="M4 4l16 16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
 </svg>
 
@@ -72,6 +74,7 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
   <button id="btn-pad" class="btn icon hidden" title="Botões na tela" aria-label="Mostrar ou esconder os botões do console na tela"><svg><use href="#i-pad"/></svg></button>
   <button id="btn-play" class="btn primary" title="Iniciar/parar transmissão"><svg><use href="#i-play"/></svg><span>Iniciar</span></button>
   <button id="btn-room" class="btn icon hidden" title="Sala online: convidar e ver quem está aqui" aria-label="Sala online"><svg><use href="#i-people"/></svg><b id="room-count" class="count hidden">0</b></button>
+  <button id="btn-chat" class="btn icon hidden" title="Chat da sala" aria-label="Chat da sala"><svg><use href="#i-chat"/></svg><b id="chat-count" class="count hidden">0</b></button>
   <button id="btn-saves" class="btn icon hidden" title="Saves dos jogos: copiar para cá e mandar para o console" aria-label="Saves dos jogos"><svg><use href="#i-save"/></svg></button>
   <button id="btn-settings" class="btn icon" title="Configurações (S)" aria-label="Configurações"><svg><use href="#i-gear"/></svg></button>
   <button id="btn-adjust" class="btn icon" title="Ajustar imagem: tamanho, posição e rotação" aria-label="Ajustar imagem"><svg><use href="#i-adjust"/></svg></button>
@@ -86,6 +89,7 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
   </div></div>
   <div id="hud" class="hud hidden"></div>
   <div id="toast" class="toast glass hidden" role="status"></div>
+  <div id="chat-bubbles" class="chat-bubbles" aria-live="polite"></div>
   <div id="mini" class="mini glass" aria-label="Controles em tela cheia">
     <button id="mini-play" class="btn icon ghost" title="Iniciar/parar"><svg><use href="#i-stop"/></svg></button>
     <button id="mini-pad" class="btn icon ghost hidden" title="Botões na tela"><svg><use href="#i-pad"/></svg></button>
@@ -179,6 +183,15 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
       </div>
     </div>
   </div>
+</aside>
+
+<aside id="chat-panel" class="panel glass hidden" aria-label="Chat da sala">
+  <div class="panel-head"><h2>Chat da sala</h2><button id="chat-close" class="btn icon ghost" aria-label="Fechar"><svg><use href="#i-close"/></svg></button></div>
+  <div id="chat-list" class="chat-list" role="log" aria-live="polite"><p class="hint center" id="chat-empty">Ninguém falou nada ainda. Diga oi!</p></div>
+  <form id="chat-form" class="chat-form" autocomplete="off">
+    <input id="chat-in" type="text" maxlength="300" placeholder="Mensagem" enterkeyhint="send" aria-label="Mensagem">
+    <button class="btn primary icon" type="submit" aria-label="Enviar"><svg><use href="#i-send"/></svg></button>
+  </form>
 </aside>
 
 <aside id="panel" class="panel glass hidden" aria-label="Configurações">

@@ -299,7 +299,8 @@ class TestRoomServer(unittest.TestCase):
             self.assertNotIn("a", b.pad_down)
             self.assertFalse(app.pointer.down)
             self.assertNotEqual(app.settings.fps, 5)
-            self.assertNotIn(3, b.players())
+            gid = [o.id for o in app.clients.values() if o.guest and o.player == 2][0]
+            self.assertEqual(app.input.claims[gid]["use"], {2})  # its "players" message was ignored
 
             # back in the console's menu: its button is let go and new presses are ignored
             app.game_probe = lambda: False
@@ -337,6 +338,33 @@ class TestRoomServer(unittest.TestCase):
             self.assertEqual((await recv_json(again, "room_join"))["t"], "room_join")
             for w in (again, ws2, ows):
                 await w.close()
+        self.run_async(run())
+
+    def test_chat(self):
+        async def run():
+            app = self.srv.app
+            ows = await self.owner()
+            ows.send_text(json.dumps({"t": "profile", "nick": "Dona", "avatar": {"emoji": "🐱", "color": "rubi"}}))
+            token, pin = await self.invite(ows)
+            ws, _hello, _key = await self.guest(token, pin, "Bia")
+            ows.send_text(json.dumps({"t": "chat", "text": "  oi <b>Bia</b>  "}))
+            m = await recv_json(ws, "chat")
+            self.assertEqual((m["nick"], m["text"], m["role"], m["avatar"]["emoji"]), ("Dona", "oi <b>Bia</b>", "host", "🐱"))
+            ws.send_text(json.dumps({"t": "chat", "text": "x" * 1000}))
+            m = await recv_json(ows, "chat", where=lambda m: m["nick"] == "Bia")
+            self.assertEqual((len(m["text"]), m["player"]), (300, 2))
+            for i in range(6):  # a burst: the 6th waits
+                ws.send_text(json.dumps({"t": "chat", "text": str(i)}))
+            self.assertGreater((await recv_json(ws, "chat_wait"))["wait"], 0)
+            # a page that arrives later gets the last messages
+            ws2, _h, _k = await self.guest(token, pin, "Lu")
+            hist = await recv_json(ws2, "chat_history", where=lambda m: len(m["items"]) >= 2)
+            self.assertIn("oi <b>Bia</b>", [i["text"] for i in hist["items"]])
+            self.assertTrue(all("avatar" not in i for i in hist["items"]))
+            for w in (ws, ws2, ows):
+                await w.close()
+            await asyncio.sleep(0.3)
+            app.chat_log.clear()
         self.run_async(run())
 
     def test_owner_room_messages_need_the_owner(self):

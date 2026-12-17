@@ -412,7 +412,7 @@
       if (window.SBroom) window.SBroom.onMessage(m);
       return;
     }
-    if (m.t === "room" || m.t === "room_net" || m.t === "room_invite") { if (window.SBroom) window.SBroom.onMessage(m); return; }
+    if (m.t === "room" || m.t === "room_net" || m.t === "room_invite" || m.t === "chat" || m.t === "chat_history" || m.t === "chat_wait") { if (window.SBroom) window.SBroom.onMessage(m); return; }
     if (m.t === "paired") { store.set("pinkey:" + host, m.key); return; }
     if (m.t === "hello") {
       if (askingPin) { hidePin(); setStatus("ok", "Conectado"); if (wantPlay) start(); else overlay("Conectado", "Toque em Iniciar para ver a tela do console."); }
@@ -909,7 +909,7 @@
   $("ctl-only-exit").addEventListener("click", () => setCtlOnly(false));
   $("mini-settings").addEventListener("click", () => $("panel").classList.toggle("hidden"));
   $("mini-exit").addEventListener("click", () => { if (isFullscreen()) toggleFullscreen(); else setImmersive(false); });
-  $("btn-settings").addEventListener("click", () => { $("panel").classList.toggle("hidden"); $("saves-panel").classList.add("hidden"); });
+  $("btn-settings").addEventListener("click", () => { $("panel").classList.toggle("hidden"); $("saves-panel").classList.add("hidden"); $("chat-panel").classList.add("hidden"); });
   $("idle-settings").addEventListener("click", () => $("panel").classList.toggle("hidden"));
   $("idle-main").addEventListener("click", () => {
     if (!(ws && ws.readyState === 1)) { if (launcher) { setTab("console"); $("panel").classList.remove("hidden"); scan(); } else connect(); }
@@ -1172,7 +1172,7 @@
     return j;
   }
   window.SB = { send, store, host: () => host, isGuest: () => guest, leave() { leftRoom = true; },
-    openPanel(name) { setTab(name); $("panel").classList.remove("hidden"); $("saves-panel").classList.add("hidden"); },
+    openPanel(name) { setTab(name); $("panel").classList.remove("hidden"); $("saves-panel").classList.add("hidden"); $("chat-panel").classList.add("hidden"); },
     toast: (t) => toast(t), name: () => (info && info.name) || "R36S" };
   window.SBapi = { url: apiUrl, headers: () => ({ "X-ScreenBridge-Token": token || "", "X-ScreenBridge-Key": pinKey() }),
     launcher: () => launcher };
