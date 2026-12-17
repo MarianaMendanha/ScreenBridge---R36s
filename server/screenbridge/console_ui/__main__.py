@@ -105,6 +105,9 @@ CONN_DEMO = {"mode": "wifi", "message": "", "peers": [], "options": [
      "detail": "Experimental: o sistema permite, mas depende da placa e de um cabo de dados."}]}
 
 
+ROOM_PAGE = "Sala online"
+
+
 def arrow(c: Canvas, x: int, y: int, rgb, up: bool, size: int = 6) -> None:
     """A small solid triangle (the menu font has no arrow glyphs)."""
     for i in range(size):
@@ -159,7 +162,8 @@ class MenuApp:
             from .. import config as config_mod
             self.pairing = Pairing(config_mod.PROJECT_ROOT / "config" / "pairing.json")
         self.pin_sel = 0
-        self.qr_page = 0  # "QR code e endereço": 0 = home network, 1 = Tailscale (from anywhere)
+        self.qr_page = 0  # "QR code e endereço": 0 = home network, 1 = Tailscale (from anywhere), room
+        self.funnel_st = {"available": True, "on": False, "url": "https://r36s.tail1a2b3.ts.net/"} if demo else None
         self.dev_top = 0  # first line shown on the "Aparelhos" screen
         # "Jogos multiplayer": the cards' games (library.py), the list's cursor and its options
         self.games = list(GAMES_DEMO) if demo else (library.load_cache()[1] or None)
@@ -436,6 +440,10 @@ class MenuApp:
                 self.screen = "main"
             self.dirty = True
             return True
+        if self.screen == "qr" and action == "ok" and len(self.qr_pages()) > 1 \
+                and self.qr_pages()[self.qr_page % len(self.qr_pages())][0] == ROOM_PAGE:
+            self.toggle_funnel()
+            return True
         if self.screen == "qr" and action in ("left", "right", "up", "down") and len(self.qr_pages()) > 1:
             self.qr_page = (self.qr_page + (1 if action in ("right", "down") else -1)) % len(self.qr_pages())
             self.dirty = True
@@ -498,6 +506,7 @@ class MenuApp:
                 self.dev_top = 0
             elif key == "qr" and action == "ok":
                 self.screen = "qr"
+                self.check_funnel()
             elif key == "diag" and action == "ok":
                 self.screen = "diag"
                 self.diag_lines = ["Verificando…"]
@@ -772,6 +781,10 @@ class MenuApp:
         hint = "↑↓ escolher   ←→ mudar   A selecionar   SELECT sair" if self.screen == "main" else "A ou SELECT: voltar"
         if self.screen in ("conn", "pin"):
             hint = "Cima/Baixo escolher   A usar   SELECT voltar"
+        if self.screen == "qr" and len(self.qr_pages()) > 1:
+            on_room = self.qr_pages()[self.qr_page % len(self.qr_pages())][0] == ROOM_PAGE
+            hint = ("Cima/Baixo escolher   A ligar/desligar   SELECT voltar" if on_room
+                    else "Cima/Baixo escolher   SELECT voltar")
         if self.screen == "devices":
             hint = ("Cima/Baixo rolar   A apagar tentativas   SELECT voltar" if self.pairing.failures
                     else "Cima/Baixo rolar   SELECT voltar")
@@ -836,11 +849,51 @@ class MenuApp:
                        align="center")
 
     def qr_pages(self) -> list:
-        """[(label, urls)]: the home network, and Tailscale when the console has it."""
+        """[(label, urls)]: the home network, Tailscale when the console has it, and the
+        online room's public address (Tailscale Funnel) with its on/off switch."""
         pages = [("Rede de casa", self.st.get("urls") or [])]
         if self.st.get("tailscale_urls"):
             pages.append(("Tailscale", self.st["tailscale_urls"]))
+        fs = self.funnel_st
+        if fs and fs.get("available"):
+            pages.append((ROOM_PAGE, [fs["url"]] if fs.get("on") and fs.get("url") else []))
         return pages
+
+    def funnel(self):
+        from .. import config as config_mod
+        from ..room import Funnel
+        cfg = config_mod.load()
+        port = cfg.getint("room", "guest_port") if cfg.get("room", "guest_port") else 0
+        return Funnel(port, cfg.get("room", "tailscale"), cfg.get("room", "public_url")) if port else None
+
+    def check_funnel(self):
+        """Is the room open to the internet? (a few tailscale commands: off the UI loop)"""
+        if self.demo:
+            return
+
+        def work():
+            f = self.funnel()
+            self.funnel_st = f.status() if f else None
+            self.dirty = True
+        threading.Thread(target=work, daemon=True).start()
+
+    def toggle_funnel(self):
+        fs = self.funnel_st or {}
+        on = not fs.get("on")
+
+        def work():
+            if self.demo:
+                self.funnel_st = dict(fs, on=on)
+                return True, "Sala aberta na internet" if on else "Sala fechada"
+            f = self.funnel()
+            st = f.set(on) if f else {"error": "Sala desligada na configuração"}
+            self.funnel_st = st
+            if st.get("on") == on:
+                return True, "Sala aberta na internet" if on else "Sala fechada: ninguém de fora entra"
+            if st.get("approve"):
+                return False, "Libere o Funnel na sua conta Tailscale (link na página, aba Sala)"
+            return False, (st.get("error") or "O Tailscale não aceitou").splitlines()[0][:80]
+        self.run_bg(work)
 
     def _draw_qr_screen(self, c: Canvas):
         st = self.st
@@ -870,6 +923,31 @@ class MenuApp:
         c.text(W // 2, 374, shown, 20, ACCENT, BG, max_w=W - 24, align="center")
         c.text(W // 2, 404, line, 16, col, BG, max_w=W - 32, align="center")
 
+    def _draw_room_card(self, c: Canvas, qx: int, qw: int, top: int, h: int):
+        """The online room's switch: big on/off pill, the public address, what A does."""
+        fs = self.funnel_st or {}
+        on = bool(fs.get("on"))
+        cx = qx + qw // 2
+        c.text(cx, top + 34, "Sala na internet", 20, TEXT, PANEL, align="center")
+        pw, ph = 200, 54
+        px0, py0 = cx - pw // 2, top + 76
+        c.round_rect(px0, py0, pw, ph, PILL_ON if on else PILL_OFF, ph // 2)
+        knob = px0 + pw - ph + 5 if on else px0 + 5
+        c.round_rect(knob, py0 + 5, ph - 10, ph - 10, OK if on else MUTED, (ph - 10) // 2)
+        label_x = px0 + (pw - ph) // 2 + (0 if on else ph)
+        c.text(label_x + 6, py0 + 14, "LIGADA" if on else "DESLIGADA", 20, OK if on else MUTED,
+               PILL_ON if on else PILL_OFF, align="center")
+        lines = (["Aberta em", (fs.get("url") or "").replace("https://", "").rstrip("/")] if on
+                 else ["Fechada: ninguém de fora", "consegue entrar."])
+        for i, t in enumerate(lines):
+            c.text(cx, py0 + ph + 30 + i * 26, t, 20 if (on and i == 1) else 16, ACCENT if (on and i == 1) else MUTED,
+                   PANEL, max_w=qw - 24, align="center")
+        if fs.get("error"):
+            for i, t in enumerate(wrap(fs["error"].splitlines()[0], 16, qw - 32, 2)):
+                c.text(cx, top + h - 92 + i * 22, t, 16, BAD, PANEL, align="center")
+        c.text(cx, top + h - 40, "A: " + ("desligar" if on else "ligar") + "   ·   convite na página, aba Sala", 16,
+               MUTED, PANEL, max_w=qw - 24, align="center")
+
     def _draw_qr_split(self, c: Canvas, pages: list, page: int, line: str, col):
         """Two addresses: a side menu card (which one) and a QR card, same top and bottom."""
         top, bottom = 68, 432
@@ -878,7 +956,8 @@ class MenuApp:
         lx, lw = 16, 208
         c.round_rect(lx, top, lw, h, PANEL, 14)
         c.text(lx + 16, top + 12, "ENDEREÇO", 16, MUTED, PANEL)
-        notes = {"Rede de casa": "No mesmo Wi-Fi ou cabo do console. Funciona em qualquer aparelho.",
+        notes = {ROOM_PAGE: "Amigos entram pelo convite, com o PIN da sala. Desligada, ninguém de fora entra.",
+                 "Rede de casa": "No mesmo Wi-Fi ou cabo do console. Funciona em qualquer aparelho.",
                  "Tailscale": "De qualquer lugar, nos seus aparelhos com o app Tailscale. Amigos entram pelo "
                               "convite da aba Sala."}
         ry = top + 40
@@ -887,7 +966,7 @@ class MenuApp:
             if on:
                 c.round_rect(lx + 8, ry, lw - 16, 38, ACCENT, 10)
             bg = ACCENT if on else PANEL
-            c.round_rect(lx + 19, ry + 14, 10, 10, (DARK if on else OK) if urls else MUTED, 5)  # has an address?
+            c.round_rect(lx + 19, ry + 14, 10, 10, (DARK if on else OK) if urls else MUTED, 5)  # has an address / is open?
             c.text(lx + 38, ry + 7, name, 20, DARK if on else TEXT, bg, max_w=lw - 50)
             ry += 44
         c.rect(lx + 16, ry + 6, lw - 32, 1, LINE)
@@ -902,6 +981,9 @@ class MenuApp:
         c.round_rect(qx, top, qw, h, PANEL, 14)
         cx = qx + qw // 2
         name, urls = pages[page]
+        if name == ROOM_PAGE:
+            self._draw_room_card(c, qx, qw, top, h)
+            return
         if not urls:
             c.text(cx, top + h // 2 - 12, "Sem endereço agora", 20, BAD, PANEL, align="center")
             sub = "Ligue o Tailscale no console" if name == "Tailscale" else "Conecte o Wi-Fi"

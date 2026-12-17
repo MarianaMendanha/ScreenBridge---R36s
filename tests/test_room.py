@@ -414,3 +414,25 @@ class TestTailscaleAddress(unittest.TestCase):
         rows = qr_rows("https://archr-f846.tail1a2b3.ts.net/#sala=nA0PkR-m_AMlhNfPVj4zCw")
         self.assertTrue(rows and all(len(r) == len(rows) for r in rows))
         self.assertEqual(rows[0][:7], "1111111")  # finder pattern
+
+
+class TestConsoleRoomSwitch(unittest.TestCase):
+    def test_switch_on_the_qr_screen(self):
+        from screenbridge.console_ui.__main__ import ROOM_PAGE, Canvas, Controller, H, MenuApp, W
+        app = MenuApp(Controller(), demo=True)
+        app.screen = "qr"
+        names = [p[0] for p in app.qr_pages()]
+        self.assertEqual(names[-1], ROOM_PAGE)
+        app.qr_page = len(names) - 1
+        app.draw(Canvas(W, H))
+        app.act("ok")  # A turns it on, and stays on this screen
+        for _ in range(50):
+            if not app.busy:
+                break
+            time.sleep(0.02)
+        self.assertTrue(app.funnel_st["on"])
+        self.assertEqual(app.screen, "qr")
+        self.assertEqual(app.qr_pages()[-1][1], ["https://r36s.tail1a2b3.ts.net/"])
+        app.draw(Canvas(W, H))
+        app.funnel_st = None  # no Tailscale: no switch
+        self.assertNotIn(ROOM_PAGE, [p[0] for p in app.qr_pages()])
