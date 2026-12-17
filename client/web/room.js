@@ -144,7 +144,7 @@
       if (!greeted) { greeted = true; SB.toast(myPlayer ? `Você entrou na sala como P${myPlayer}. Bom jogo!` : "Você entrou na sala para assistir."); }
     } else if (on) {
       sendProfile();
-      if (!$("panel").classList.contains("hidden") && $("sec-room-host").offsetParent) SB.send({ t: "room_status" });
+      if (!$("room-panel").classList.contains("hidden")) SB.send({ t: "room_status" });
     }
   }
   let myPlayer = 0, greeted = false;
@@ -333,11 +333,16 @@
   let lastGuests = null;
 
   $("btn-room").addEventListener("click", () => {
-    if (!$("panel").classList.contains("hidden") && $("panel").querySelector('.tab.on[data-tab="sala"]')) { $("panel").classList.add("hidden"); return; }
-    SB.openPanel("sala");
+    const p = $("room-panel");
+    const opening = p.classList.contains("hidden");
+    p.classList.toggle("hidden");
+    if (!opening) return;
+    $("panel").classList.add("hidden");
+    $("saves-panel").classList.add("hidden");
+    $("chat-panel").classList.add("hidden");
     if (!SB.isGuest()) SB.send({ t: "room_status" });
   });
-  document.querySelector('#panel-tabs [data-tab="sala"]').addEventListener("click", () => { if (!SB.isGuest()) SB.send({ t: "room_status" }); });
+  $("room-close").addEventListener("click", () => $("room-panel").classList.add("hidden"));
   $("room-leave").addEventListener("click", () => {
     if (!confirmTwice($("room-leave"), "Confirmar: sair da sala")) return;
     SB.leave(); SB.send({ t: "room_leave" }); store.set("gkey:" + SB.host(), "");
@@ -389,7 +394,7 @@
     kbdHint();
     if (on) {
       barMenu();
-      $("panel").classList.add("hidden"); $("saves-panel").classList.add("hidden");
+      $("panel").classList.add("hidden"); $("saves-panel").classList.add("hidden"); $("room-panel").classList.add("hidden");
       setUnread(0);
       const l = $("chat-list"); l.scrollTop = l.scrollHeight;
       if (!matchMedia("(pointer: coarse)").matches) $("chat-in").focus();

@@ -204,7 +204,7 @@ class TestTailscaleConnect(unittest.TestCase):
         st = f.connect()
         self.assertEqual(st["state"], "login")
         self.assertEqual(st["login"], "https://login.tailscale.com/a/abc123")
-        self.assertIn(["systemctl", "enable", "--now", "tailscaled.service"], ts.calls)
+        self.assertIn(["systemctl", "start", "tailscaled.service"], ts.calls)
         self.assertTrue(any("--hostname=screenbridge" in c for c in ts.calls))
         ts.logged = True   # she signs in on the phone
         st = f.status()
@@ -226,14 +226,29 @@ class TestTailscaleConnect(unittest.TestCase):
         f = Funnel(8091, tailscale=cli, runner=ts, own_dir=self.own, spawner=spawn)
         st = f.connect()
         self.assertEqual(st["state"], "login")
-        self.assertEqual(spawned[0][0], os.path.join(d, "tailscaled"))
-        self.assertTrue(f.uses_own())
-        # its CLI calls now go to its own daemon's socket
-        self.assertIn("--socket=" + f.own_socket, ts.calls[-1])
-        # after a restart of ScreenBridge the daemon comes back
+        # the console's own tailscaled, on the default socket (the one Portverse uses)
+        self.assertEqual(spawned[0], [os.path.join(d, "tailscaled")])
+        self.assertFalse(f.uses_own())
+        self.assertNotIn("--socket=" + f.own_socket, ts.calls[-1])
         ts.daemon = False
         f.autostart()
         self.assertEqual(len(spawned), 2)
+
+    def test_stale_private_socket_uses_the_system_daemon(self):
+        """Portverse starts tailscaled on the default socket. A leftover private
+        socket must not keep ScreenBridge talking to a daemon that is not running."""
+        def run(cmd, timeout=20.0):
+            if any(str(a).startswith("--socket=") for a in cmd):
+                return 1, "failed to connect to local tailscaled; it doesn't appear to be running"
+            if "status" in cmd:
+                return 0, json.dumps({"BackendState": "Running", "Self": {"DNSName": "console.ts.net."}})
+            return 0, "{}"
+        f = Funnel(8091, tailscale=sys.executable, runner=run, own_dir=self.own)
+        (room_mod.Path(self.own) / "use-own-daemon").write_text("/usr/bin/tailscaled\n")
+        st = f.status()
+        self.assertEqual(st["state"], "ready")
+        self.assertFalse(f.uses_own())
+        self.assertEqual(st["url"], "https://console.ts.net/")
 
     def test_install_checks_sha256(self):
         import hashlib

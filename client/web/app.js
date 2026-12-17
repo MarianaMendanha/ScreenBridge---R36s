@@ -31,6 +31,8 @@
   };
   // Opened from the iPad home screen / installed as a PC app: no browser UI.
   const standalone = matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches || navigator.standalone === true;
+  // Home-screen install (not the PC's fullscreen): the black bars belong only here.
+  if (matchMedia("(display-mode: standalone)").matches || navigator.standalone === true) document.body.classList.add("pwa");
 
   // ---- state ---------------------------------------------------------------
   let launcher = false;
@@ -909,7 +911,7 @@
   $("ctl-only-exit").addEventListener("click", () => setCtlOnly(false));
   $("mini-settings").addEventListener("click", () => $("panel").classList.toggle("hidden"));
   $("mini-exit").addEventListener("click", () => { if (isFullscreen()) toggleFullscreen(); else setImmersive(false); });
-  $("btn-settings").addEventListener("click", () => { $("panel").classList.toggle("hidden"); $("saves-panel").classList.add("hidden"); $("chat-panel").classList.add("hidden"); });
+  $("btn-settings").addEventListener("click", () => { $("panel").classList.toggle("hidden"); $("saves-panel").classList.add("hidden"); $("chat-panel").classList.add("hidden"); $("room-panel").classList.add("hidden"); });
   $("idle-settings").addEventListener("click", () => $("panel").classList.toggle("hidden"));
   $("idle-main").addEventListener("click", () => {
     if (!(ws && ws.readyState === 1)) { if (launcher) { setTab("console"); $("panel").classList.remove("hidden"); scan(); } else connect(); }
@@ -950,6 +952,7 @@
   function setImmersive(on) {
     document.body.classList.toggle("immersive", on);
     $("panel").classList.add("hidden");
+    $("room-panel").classList.add("hidden");
     if (on) pokeMini();
     setTimeout(layout, 60);
   }
@@ -1174,7 +1177,7 @@
     return j;
   }
   window.SB = { send, store, host: () => host, isGuest: () => guest, leave() { leftRoom = true; },
-    openPanel(name) { setTab(name); $("panel").classList.remove("hidden"); $("saves-panel").classList.add("hidden"); $("chat-panel").classList.add("hidden"); },
+    openPanel(name) { setTab(name); $("panel").classList.remove("hidden"); $("saves-panel").classList.add("hidden"); $("chat-panel").classList.add("hidden"); $("room-panel").classList.add("hidden"); },
     toast: (t) => toast(t), name: () => (info && info.name) || "R36S",
     chatKey: () => (pad && pad.keyboard && pad.chatKey ? window.SBPad.keyName(pad.chatKey) : ""),
     releaseKeys: () => { if (pad) pad.releaseAll(); } };

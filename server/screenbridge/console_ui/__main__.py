@@ -884,10 +884,13 @@ class MenuApp:
 
     # -- drawing ---------------------------------------------------------------------
     def draw(self, c: Canvas):
-        c.fill(BG)
+        c.wallpaper(BG, ACCENT)
         st = self.st
+        hi = tuple(min(255, ch + int((255 - ch) * 0.34)) for ch in PANEL)
+        sh = tuple(max(0, int(ch * 0.35)) for ch in BG)
         c.rect(0, 0, W, 56, PANEL)
-        c.rect(0, 56, W, 1, LINE)
+        c.rect(0, 0, W, 2, hi)
+        c.rect(0, 56, W, 3, sh)
         c.blit(16, 12, themes.logo_rows(32, LOGO[0], LOGO[1], PANEL))
         c.text(58, 12, "ScreenBridge", 30, TEXT, PANEL)
         on = st["running"]
@@ -913,7 +916,9 @@ class MenuApp:
         else:
             self._draw_main(c)
         # footer
+        c.rect(0, H - 39, W, 3, sh)
         c.rect(0, H - 36, W, 36, PANEL)
+        c.rect(0, H - 36, W, 2, hi)
         hint = "A ou SELECT voltar"
         if self.screen == "main":
             change = any(k in ("preset", "theme") for k, *_ in self.items())
@@ -1057,7 +1062,7 @@ class MenuApp:
             if st.get("on") == on:
                 return True, "Sala aberta na internet" if on else "Sala fechada: ninguém de fora entra"
             if st.get("approve"):
-                return False, "Libere o Funnel na sua conta Tailscale (link na página, aba Sala)"
+                return False, "Libere o Funnel na sua conta Tailscale (link na página, menu Sala)"
             return False, (st.get("error") or "O Tailscale não aceitou").splitlines()[0][:80]
         self.run_bg(work)
 
@@ -1137,7 +1142,7 @@ class MenuApp:
         if fs.get("error"):
             for i, t in enumerate(wrap(fs["error"].splitlines()[0], 16, qw - 32, 2)):
                 c.text(cx, top + h - 92 + i * 22, t, 16, BAD, PANEL, align="center")
-        c.text(cx, top + h - 40, "A: " + ("desligar" if on else "ligar") + "   ·   convite na página, aba Sala", 16,
+        c.text(cx, top + h - 40, "A: " + ("desligar" if on else "ligar") + "   ·   convite na página, menu Sala", 16,
                MUTED, PANEL, max_w=qw - 24, align="center")
 
     def _draw_ts_card(self, c: Canvas, fs: dict, cx: int, qw: int, top: int, h: int):
@@ -1189,7 +1194,7 @@ class MenuApp:
         notes = {ROOM_PAGE: "Amigos entram pelo convite, com o PIN da sala. Desligada, ninguém de fora entra.",
                  "Rede de casa": "No mesmo Wi-Fi ou cabo do console. Funciona em qualquer aparelho.",
                  "Tailscale": "De qualquer lugar, nos seus aparelhos com o app Tailscale. Amigos entram pelo "
-                              "convite da aba Sala."}
+                              "convite do menu Sala."}
         ry = top + 40
         for i, (name, urls) in enumerate(pages):
             on = i == page

@@ -276,10 +276,10 @@ body.idle #bar { display: none; }
 /* ---------- fullscreen / installed app: only the game ---------- */
 body.immersive #bar { display: none; }
 body.immersive #stage { margin: 0; }
-/* while the game shows: plain black around it, also behind the clock (top) and the
-   home bar (bottom) of the iPhone home-screen app, instead of the blurred wallpaper */
-body.immersive:not(.idle) .wallpaper { opacity: 0; }
-body.immersive:not(.idle), html:has(> body.immersive:not(.idle)) { background: #000; }
+/* iPhone home-screen app only: solid black behind the clock and the home bar.
+   Fullscreen on the PC keeps the themed wallpaper around the picture. */
+body.immersive.pwa:not(.idle) .wallpaper { opacity: 0; }
+body.immersive.pwa:not(.idle), html:has(> body.immersive.pwa:not(.idle)) { background: #000; }
 body.immersive #screen { border-radius: 0; box-shadow: none; }
 body.immersive .panel { top: calc(10px + env(safe-area-inset-top)); }
 .mini { position: absolute; top: calc(10px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right));
@@ -416,25 +416,24 @@ body.adjusting .mini, body.adjusting .hud, body.adjusting .overlay { display: no
   background: transparent; color: inherit; font: inherit; margin-bottom: 8px; }
 .saves-list { display: grid; gap: 8px; margin: 10px 0; }
 .save-game { border: 1px solid var(--glass-border); border-radius: 12px; overflow: hidden; }
-.save-head { display: grid; grid-template-columns: auto 44px 1fr; gap: 10px; align-items: center; padding: 8px 10px; cursor: pointer; }
+.save-head { display: grid; grid-template-columns: auto 44px minmax(0, 1fr) auto 18px; gap: 8px; align-items: center; padding: 8px 10px; cursor: pointer; }
 .save-thumb { width: 44px; height: 44px; border-radius: 8px; background: rgba(127, 127, 127, .18); display: grid; place-items: center;
   font-size: 11px; font-weight: 700; color: var(--muted); overflow: hidden; }
 .save-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .save-title { display: grid; min-width: 0; }
-.save-title b, .save-info > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.save-row { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; padding: 7px 10px 7px 16px;
+.save-title b, .save-info > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.save-title b { white-space: normal; line-height: 1.25; }
+.save-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 7px 10px 7px 16px;
   border-top: 1px solid var(--glass-border); cursor: pointer; }
 .save-row.plan { padding-left: 10px; border: 1px solid var(--glass-border); border-radius: 10px; }
 .save-info { display: grid; min-width: 0; }
 .save-info .small { overflow-wrap: anywhere; }
-.badge { font-size: 11px; font-weight: 600; padding: 3px 7px; border-radius: 999px; white-space: nowrap; background: rgba(127, 127, 127, .18); }
+.badge { font-size: 11px; font-weight: 600; padding: 3px 7px; border-radius: 999px; white-space: normal; text-align: right; line-height: 1.2; max-width: 96px; background: rgba(127, 127, 127, .18); }
 .badge.ok { color: var(--ok, #30a46c); } .badge.warn { color: #d9822b; } .badge.bad { color: var(--bad, #e5484d); } .badge.muted { color: var(--muted); }
 .saves-alert { border-radius: 10px; padding: 10px 12px; margin: 6px 0; background: rgba(217, 130, 43, .15); color: #d9822b; font-size: 13px; }
 #saves-status.bad { color: var(--bad, #e5484d); }
-.save-head.nocheck { grid-template-columns: 44px 1fr; }
+.save-head.nocheck { grid-template-columns: 44px minmax(0, 1fr) auto 18px; }
 /* a game's saves fold under its header: the list stays short, the header says what matters */
-.save-head { grid-template-columns: auto 44px 1fr auto 22px; }
-.save-head.nocheck { grid-template-columns: 44px 1fr auto 22px; }
 .save-chev { width: 18px; height: 18px; color: var(--muted); transition: transform .15s; justify-self: end; }
 .save-game.open .save-chev { transform: rotate(90deg); }
 .save-game:not(.open) > .save-row { display: none; }
@@ -455,7 +454,9 @@ body.adjusting .mini, body.adjusting .hud, body.adjusting .overlay { display: no
 .dir-list { display: grid; max-height: 220px; overflow-y: auto; border-top: 1px solid var(--glass-border); }
 .dir-btn { text-align: left; font: inherit; font-size: 13px; padding: 7px 6px; border: 0; border-bottom: 1px solid var(--glass-border); background: transparent; color: inherit; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dir-btn:hover, .chip-btn:hover { background: rgba(127, 127, 127, .15); }
-.save-row .btn.save-send { font-size: 12px; padding: 5px 10px; }
+.save-row .btn.save-send { font-size: 12px; padding: 5px 10px; white-space: normal; text-align: center; max-width: 112px; }
+#saves-panel .group > .row { align-items: stretch; }
+#saves-panel .group > .row > .btn { flex: 1 1 140px; }
 .ctl-box { display: grid; gap: 12px; text-align: center; max-width: 440px; }
 .ctl-box h2 { margin: 0; font-size: 18px; }
 
@@ -558,7 +559,7 @@ body.bar-msg-out .bar-msg, body.bar-msg-out .bar-menu { opacity: 0; transition: 
 .bar-msg-text b { color: var(--accent); white-space: nowrap; font-size: 13px; }
 .bar-msg-text span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-.room-ts { display: grid; gap: 8px; }
+.room-ts { display: grid; gap: 8px; margin-bottom: 12px; }
 .room-ts .room-qr { display: grid; gap: 8px; justify-items: center; }
 .room-ts .room-qr.hidden { display: none; }
 #room-ts-text.busy { color: var(--accent); }

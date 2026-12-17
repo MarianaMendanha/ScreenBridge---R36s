@@ -198,12 +198,65 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
   <p id="chat-kbd" class="chat-kbd hidden"></p>
 </aside>
 
+<aside id="room-panel" class="panel glass hidden" aria-label="Sala">
+  <div class="panel-head"><h2>Sala</h2><button id="room-close" class="btn icon ghost" aria-label="Fechar"><svg><use href="#i-close"/></svg></button></div>
+  <div class="panel-body">
+  <section id="sec-room-me" class="hidden">
+    <h3>Seu perfil</h3>
+    <div class="group">
+      <div class="me-row">
+        <button id="me-avatar" class="avatar big" type="button" title="Trocar foto ou personagem" aria-label="Trocar foto ou personagem"></button>
+        <label class="field me-nick"><span>Apelido</span><input id="me-nick" type="text" maxlength="20" placeholder="Como te chamam" autocomplete="nickname"></label>
+      </div>
+      <div id="me-picker" class="avatar-picker hidden"></div>
+      <p class="hint">Fica salvo neste aparelho. Aparece para todo mundo na sala.</p>
+    </div>
+  </section>
+  <section id="sec-room-host" class="hidden">
+    <h3>Convidar</h3>
+    <div id="room-ts" class="group room-ts hidden">
+      <b id="room-ts-title">Tailscale</b>
+      <p class="hint" id="room-ts-text"></p>
+      <div class="row"><button id="room-ts-go" class="btn primary wide">Conectar o Tailscale</button></div>
+      <div id="room-ts-login" class="room-qr hidden">
+        <a id="room-ts-link" class="btn primary wide" target="_blank" rel="noopener">Entrar na conta Tailscale</a>
+        <canvas id="room-ts-qr" width="200" height="200" aria-label="QR code do login do Tailscale"></canvas>
+        <p class="hint">Abra o link aqui ou aponte a câmera do celular. Depois do login a sala fica pronta sozinha.</p>
+      </div>
+    </div>
+    <div class="group" id="room-host-main">
+      <label class="check"><span>Sala aberta na internet</span><input id="room-open" type="checkbox" class="switch"></label>
+      <p class="hint" id="room-net">Ligada, quem tiver o link e o PIN entra de qualquer lugar, sem instalar nada.</p>
+      <div class="room-pin"><span class="muted small">PIN da sala</span><b id="room-pin">····</b><button id="room-pin-new" class="link" type="button">Trocar PIN</button></div>
+      <label class="check"><span>Mandar o PIN junto com o link</span><input id="room-with-pin" type="checkbox" class="switch"></label>
+      <div class="row"><button id="room-invite" class="btn primary wide"><svg><use href="#i-people"/></svg><span>Copiar convite</span></button></div>
+      <div id="room-share" class="row share-row hidden">
+        <a id="room-wa" class="btn" target="_blank" rel="noopener">WhatsApp</a>
+        <a id="room-tg" class="btn" target="_blank" rel="noopener">Telegram</a>
+        <button id="room-share-more" class="btn hidden">Outros…</button>
+      </div>
+      <pre id="room-msg" class="room-msg hidden"></pre>
+      <div id="room-qr-box" class="room-qr hidden"><canvas id="room-qr" width="200" height="200" aria-label="QR code do convite"></canvas>
+        <p class="hint">Para quem está do seu lado: aponte a câmera do celular.</p></div>
+      <p class="hint">Quem entra pelo link vira o próximo jogador livre (P2, depois P3 e P4), com até 3 convidados. Convidado só mexe no próprio controle e só com um jogo aberto: no menu do console fica só olhando.</p>
+    </div>
+  </section>
+  <section id="sec-room-people" class="hidden">
+    <h3>Na sala</h3>
+    <div class="group">
+      <div id="room-people" class="people"></div>
+      <p class="hint" id="room-me-note"></p>
+      <div class="row hidden" id="room-leave-row"><button id="room-leave" class="btn wide">Sair da sala</button></div>
+    </div>
+  </section>
+  </div>
+</aside>
+
 <aside id="panel" class="panel glass hidden" aria-label="Configurações">
   <div class="panel-head"><h2>Configurações</h2><button id="btn-close" class="btn icon ghost" aria-label="Fechar"><svg><use href="#i-close"/></svg></button></div>
   <div id="panel-tabs" class="tabs" role="tablist" aria-label="Seções das configurações">
     <button role="tab" data-tab="tela" class="tab">Tela</button>
     <button role="tab" data-tab="controles" class="tab">Controles</button>
-    <button role="tab" data-tab="sala" class="tab">Sala</button>
     <button role="tab" data-tab="console" class="tab">Console</button>
     <button role="tab" data-tab="desempenho" class="tab">Desempenho</button>
   </div>
@@ -349,57 +402,6 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
         <div class="row"><button id="cfg-save" class="btn primary">Salvar e reiniciar</button><span id="cfg-raw-status" class="muted small"></span></div>
       </div>
       <p class="hint" id="cfg-status"></p>
-    </div>
-  </section>
-
-  <section id="sec-room-me" class="hidden" data-tab="sala">
-    <h3>Seu perfil</h3>
-    <div class="group">
-      <div class="me-row">
-        <button id="me-avatar" class="avatar big" type="button" title="Trocar foto ou personagem" aria-label="Trocar foto ou personagem"></button>
-        <label class="field me-nick"><span>Apelido</span><input id="me-nick" type="text" maxlength="20" placeholder="Como te chamam" autocomplete="nickname"></label>
-      </div>
-      <div id="me-picker" class="avatar-picker hidden"></div>
-      <p class="hint">Fica salvo neste aparelho. Aparece para todo mundo na sala.</p>
-    </div>
-  </section>
-
-  <section id="sec-room-host" class="hidden" data-tab="sala">
-    <h3>Convidar</h3>
-    <div id="room-ts" class="group room-ts hidden">
-      <b id="room-ts-title">Tailscale</b>
-      <p class="hint" id="room-ts-text"></p>
-      <div class="row"><button id="room-ts-go" class="btn primary wide">Conectar o Tailscale</button></div>
-      <div id="room-ts-login" class="room-qr hidden">
-        <a id="room-ts-link" class="btn primary wide" target="_blank" rel="noopener">Entrar na conta Tailscale</a>
-        <canvas id="room-ts-qr" width="200" height="200" aria-label="QR code do login do Tailscale"></canvas>
-        <p class="hint">Abra o link aqui ou aponte a câmera do celular. Depois do login a sala fica pronta sozinha.</p>
-      </div>
-    </div>
-    <div class="group" id="room-host-main">
-      <label class="check"><span>Sala aberta na internet</span><input id="room-open" type="checkbox" class="switch"></label>
-      <p class="hint" id="room-net">Ligada, quem tiver o link e o PIN entra de qualquer lugar, sem instalar nada.</p>
-      <div class="room-pin"><span class="muted small">PIN da sala</span><b id="room-pin">····</b><button id="room-pin-new" class="link" type="button">Trocar PIN</button></div>
-      <label class="check"><span>Mandar o PIN junto com o link</span><input id="room-with-pin" type="checkbox" class="switch"></label>
-      <div class="row"><button id="room-invite" class="btn primary wide"><svg><use href="#i-people"/></svg><span>Copiar convite</span></button></div>
-      <div id="room-share" class="row share-row hidden">
-        <a id="room-wa" class="btn" target="_blank" rel="noopener">WhatsApp</a>
-        <a id="room-tg" class="btn" target="_blank" rel="noopener">Telegram</a>
-        <button id="room-share-more" class="btn hidden">Outros…</button>
-      </div>
-      <pre id="room-msg" class="room-msg hidden"></pre>
-      <div id="room-qr-box" class="room-qr hidden"><canvas id="room-qr" width="200" height="200" aria-label="QR code do convite"></canvas>
-        <p class="hint">Para quem está do seu lado: aponte a câmera do celular.</p></div>
-      <p class="hint">Quem entra pelo link vira o próximo jogador livre (P2, depois P3 e P4), com até 3 convidados. Convidado só mexe no próprio controle e só com um jogo aberto: no menu do console fica só olhando.</p>
-    </div>
-  </section>
-
-  <section id="sec-room-people" class="hidden" data-tab="sala">
-    <h3>Na sala</h3>
-    <div class="group">
-      <div id="room-people" class="people"></div>
-      <p class="hint" id="room-me-note"></p>
-      <div class="row hidden" id="room-leave-row"><button id="room-leave" class="btn wide">Sair da sala</button></div>
     </div>
   </section>
 

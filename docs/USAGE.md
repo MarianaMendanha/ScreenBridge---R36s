@@ -200,7 +200,7 @@ e joga como o próximo jogador livre (P2, depois P3 e P4). Cabem até 3 convidad
 (`[room] max_guests`); você e seus próprios aparelhos não contam.
 
 - **Conectar o Tailscale**: se o console não tiver Tailscale, estiver com ele parado ou sem
-  login, a aba Sala (e o menu do console, em QR code › Sala online, botão A) resolve na
+  login, o menu Sala (e o menu do console, em QR code › Sala online, botão A) resolve na
   ordem: instala (baixa de pkgs.tailscale.com, conferido pelo sha256, em
   `~/.local/share/screenbridge/tailscale`), liga o serviço `tailscaled` do sistema (ou um
   próprio do ScreenBridge, que volta a cada início) e mostra o link/QR de login. Depois do
