@@ -314,6 +314,7 @@ TABS = (("Início", ("power", "together", "games", "qr", "quit")),
         ("Amigos", ()))   # rows from friends.json: see friend_items()
 TAB_ICONS = ("home", "link", "image", "sliders", "people")
 FRIEND_ROWS = 6  # what fits in the sheet
+BANNER_S = 12.0   # an invitation's banner stays this long (the call itself lasts longer)
 ANIM = 0.32  # tab slide and selection pill, seconds
 CONN_LABELS = {"wifi": "Wi-Fi", "ethernet": "Cabo de rede", "usb": "Cabo USB", "hotspot": "Rede do console"}
 BADGES = {"active": "EM USO", "chosen": "ESCOLHIDO", "ready": "PRONTO", "possible": "POSSÍVEL", "unavailable": "INDISPONÍVEL"}
@@ -474,6 +475,7 @@ class MenuApp:
         self.launch_extra = []  # runemu.sh arguments for the next game (netplay)
         self.np_wait = None     # guest: {fid, nick, host, game} while waiting for the host to start
         self.np_go = False      # guest: the host's game is up, open ours (taken by the main loop)
+        self.banner = None      # an invitation sliding in at the top of any screen: A entra, B agora não
         self.thumbs = Loader(COVER_W, COVER_H, on_ready=self._redraw)
 
     @staticmethod
@@ -850,9 +852,31 @@ class MenuApp:
         elif key.startswith("inc:") and action in ("ok", "y"):
             fid = key[4:]
             self.run_bg(lambda: self._answer_request(fid, action == "ok"))
-        elif key.startswith("call:") and action == "ok" and (fr.data["calls"].get(key[5:]) or {}).get("link"):
-            fid = key[5:]
-            cl = fr.data["calls"][fid]
+        elif key.startswith("call:") and action == "ok":
+            self.accept_call(key[5:])
+        elif key.startswith("call:") and action == "y":
+            self.decline_call(key[5:])
+        elif key.startswith("friend:") and action == "ok":
+            fid = key[7:]
+            self.run_bg(lambda: self._call_friend(fid))
+        elif key.startswith("friend:") and action == "y":
+            fid = key[7:]
+            nick = (fr.data["friends"].get(fid) or {}).get("nick", "Amigo")
+            if self.f_rm[0] == fid and time.monotonic() - self.f_rm[1] < 3:
+                fr.remove(fid)
+                self.f_rm = ("", 0.0)
+                self.notify(f"{nick} saiu da sua lista", MUTED)
+            else:
+                self.f_rm = (fid, time.monotonic())
+                self.notify(f"Y de novo para tirar {nick} da lista", BAD)
+
+    def accept_call(self, fid: str) -> None:
+        fr = self.friends_store()
+        cl = fr.data["calls"].get(fid)
+        if not cl:
+            self.notify("Esse convite expirou", BAD)
+            return
+        if cl.get("link"):
             game = (cl.get("game") or {}).get("name") or "o jogo"
             m = self.f_match.get(fid)
             fr.drop_call(fid)
@@ -869,29 +893,20 @@ class MenuApp:
                 self.f_info_page = 0
                 self.f_info_back = self.screen
                 self.screen = "flinkinfo"
-        elif key.startswith("call:") and action == "ok":
-            self.join_call(key[5:])
-        elif key.startswith("call:") and action == "y":
-            fid = key[5:]
-            fr.drop_call(fid)
-            host = (fr.data["friends"].get(fid) or {}).get("host")
-            if host:
-                threading.Thread(target=lambda: friends_post(host, "/friends/hangup", {"id": me["id"]}),
-                                 daemon=True).start()
-            self.notify("Convite recusado", MUTED)
-        elif key.startswith("friend:") and action == "ok":
-            fid = key[7:]
-            self.run_bg(lambda: self._call_friend(fid))
-        elif key.startswith("friend:") and action == "y":
-            fid = key[7:]
-            nick = (fr.data["friends"].get(fid) or {}).get("nick", "Amigo")
-            if self.f_rm[0] == fid and time.monotonic() - self.f_rm[1] < 3:
-                fr.remove(fid)
-                self.f_rm = ("", 0.0)
-                self.notify(f"{nick} saiu da sua lista", MUTED)
-            else:
-                self.f_rm = (fid, time.monotonic())
-                self.notify(f"Y de novo para tirar {nick} da lista", BAD)
+        else:
+            self.join_call(fid)
+
+    def decline_call(self, fid: str) -> None:
+        """Agora não: the call goes, and the friend's console hears it at once (its seat frees)."""
+        fr = self.friends_store()
+        me = fr.me
+        fr.drop_call(fid)
+        host = (fr.data["friends"].get(fid) or {}).get("host")
+        if host:
+            # hangup = "no" on the host's side: its lobby frees the seat and says so
+            threading.Thread(target=lambda: friends_post(host, "/friends/hangup", {"id": me["id"]}),
+                             daemon=True).start()
+        self.notify("Convite recusado", MUTED)
 
     def _answer_request(self, fid: str, yes: bool):
         fr = self.friends_store()
@@ -1125,9 +1140,11 @@ class MenuApp:
                 if cl.get("link"):
                     self.f_match.pop(fid, None)
                     threading.Thread(target=self._match_link, args=(fid, cl.get("game") or {}), daemon=True).start()
-                    self.notify(f"{cl.get('nick', 'Amigo')} chamou para cabo link: veja em Amigos", OK)
-                else:
-                    self.notify(f"{cl.get('nick', 'Amigo')} quer jogar: Amigos > A para entrar", OK)
+                game = (cl.get("game") or {}).get("name")
+                self.banner = {"fid": fid, "nick": cl.get("nick", "Amigo"), "t0": time.monotonic(),
+                               "until": time.monotonic() + BANNER_S,
+                               "text": f"chamou para jogar {game}" if game else "quer jogar com você"}
+                self.dirty = True
         for fid, rq in d.get("incoming", {}).items():
             if ("inc", fid, rq.get("t")) not in self.f_known:
                 self.f_known.add(("inc", fid, rq.get("t")))
@@ -1511,8 +1528,22 @@ class MenuApp:
         threading.Thread(target=work, daemon=True).start()
 
     # -- actions ------------------------------------------------------------------
+    def banner_on(self) -> bool:
+        b = self.banner
+        if b and time.monotonic() >= b["until"]:
+            self.banner, self.dirty = None, True
+        return self.banner is not None
+
     def act(self, action: str) -> bool:
         """Handle one input action; return False to quit."""
+        if action in ("ok", "back") and self.banner_on() and self.screen not in ("npwait",):
+            fid, self.banner = self.banner["fid"], None
+            self.dirty = True
+            if action == "ok":
+                self.accept_call(fid)
+            else:
+                self.decline_call(fid)
+            return True
         try:
             snap = self._ui_snap()
         except Exception:
@@ -2606,6 +2637,30 @@ class MenuApp:
 
     # -- drawing ---------------------------------------------------------------------
     def draw(self, c: Canvas):
+        self._draw_screen(c)
+        if self.banner_on():
+            self._draw_banner(c)
+
+    def _draw_banner(self, c: Canvas) -> None:
+        """Slides down from the top; A entra, B agora não (the console's own button pictures)."""
+        b = self.banner
+        e = self._ease(b["t0"], 0.22)
+        h, top = 64, 10
+        y = int(-h + (h + top) * e)
+        x, w = 24, W - 48
+        c.round_rect(x, y, w, h, TOAST, 14)
+        c.rect(x + 14, y + 14, 4, h - 28, ACCENT)
+        c.text(x + 30, y + 10, b["nick"], 20, TEXT, TOAST, max_w=w - 230)
+        c.text(x + 30, y + 36, b["text"], 16, MUTED, TOAST, max_w=w - 230)
+        bx = x + w - 200
+        bw = draw_button(c, bx + 12, y + h // 2, "A", TOAST)
+        c.text(bx + 18 + bw // 2, y + h // 2 - 9, "entrar", 16, TEXT, TOAST)
+        bw = draw_button(c, bx + 108, y + h // 2, "B", TOAST)
+        c.text(bx + 114 + bw // 2, y + h // 2 - 9, "agora não", 16, MUTED, TOAST)
+        if e < 1 or time.monotonic() + 0.5 > b["until"]:
+            self.dirty = True
+
+    def _draw_screen(self, c: Canvas):
         if self.screen == "games" and self.g_wait is not None:
             self.g_wait.draw(c, draw_hint, draw_button, text_mid)
             msg, until, col = self.toast

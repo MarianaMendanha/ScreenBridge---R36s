@@ -108,5 +108,45 @@ class TestNetplayFlow(unittest.TestCase):
         self.assertEqual(post.call_args[0][1], "/friends/hangup")
 
 
+class TestBanner(unittest.TestCase):
+    def setUp(self):
+        self.a = app()
+        fr = self.a.friends_store()
+        with fr.edit() as d:
+            d["friends"]["f1"] = {"nick": "Lia", "host": "100.64.0.2"}
+            d["calls"]["f1"] = {"nick": "Lia", "t": time.time(), "key": "", "port": 8090,
+                                "link": False, "game": {"name": "Contra"}}
+        self.a.f_next_poll = 0
+        self.a.demo = False
+        with mock.patch.object(menu.threading, "Thread"):
+            self.a.poll_friends()
+        self.a.demo = False
+
+    def test_a_new_call_slides_in_over_any_screen(self):
+        self.assertEqual(self.a.banner["nick"], "Lia")
+        self.assertIn("Contra", self.a.banner["text"])
+        for scr in ("main", "games"):
+            self.a.screen = scr
+            self.a.draw(menu.Canvas(menu.W, menu.H))
+
+    def test_b_says_no_to_the_host_and_frees_the_seat(self):
+        with mock.patch.object(menu, "friends_post") as post, \
+                mock.patch.object(menu.threading, "Thread",
+                                  side_effect=lambda target, daemon=None, args=(): mock.Mock(start=lambda: target(*args))):
+            self.a.act("back")
+        self.assertIsNone(self.a.banner)
+        self.assertEqual(post.call_args[0][:2], ("100.64.0.2", "/friends/hangup"))
+        self.assertNotIn("f1", self.a.friends_store().data["calls"])
+
+    def test_a_accepts(self):
+        with mock.patch.object(self.a, "join_call") as join:
+            self.a.act("ok")
+        join.assert_called_once_with("f1")
+
+    def test_it_goes_away_by_itself(self):
+        self.a.banner["until"] = time.monotonic() - 1
+        self.assertFalse(self.a.banner_on())
+
+
 if __name__ == "__main__":
     unittest.main()
