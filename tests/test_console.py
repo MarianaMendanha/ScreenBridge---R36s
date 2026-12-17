@@ -664,6 +664,7 @@ class TestMenu(unittest.TestCase):
         app.cloud = lambda: hub
         with app.friends_store().edit() as d:   # only what the hub says (the demo has others)
             d["friends"], d["incoming"] = {}, {}
+            d["me"]["show_game"] = False          # already answered "Mostrar o que estou jogando?"
         while menu.TABS[app.tab][0] != "Amigos":
             app.act("tab_next")
         app.cloud_sync()

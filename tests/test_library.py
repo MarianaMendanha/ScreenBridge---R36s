@@ -496,18 +496,23 @@ class TestTelegramRow(unittest.TestCase):
         cl.tg_link.return_value = "https://t.me/sb_bot?start=abc"
         a.cloud = lambda: cl
         a.tab = [n for n, _k in menu.TABS].index("Amigos")
-        self.assertNotIn("f_tg", [k for k, *_ in a.items()])  # no bot on the hub: no row
-        a.f_tg = (True, False)
         keys = [k for k, *_ in a.items()]
-        self.assertIn("f_tg", keys)
-        a.sel = keys.index("f_tg")
+        a.sel = keys.index("f_me")                               # Amigos > you: nickname, presence, Telegram
+        a.act("ok")
+        self.assertEqual(a.screen, "fopts")
+        self.assertEqual([r[0] for r in a.fopts_rows()], ["f_nick", "f_show"])  # no bot on the hub: no Telegram row
+        a.f_tg = (True, False)
+        self.assertEqual([r[0] for r in a.fopts_rows()], ["f_nick", "f_show", "f_tg"])
         a.run_bg = lambda fn, done_msg=None: fn()
+        a.act("down")
+        a.act("down")
         a.act("ok")
         self.assertEqual((a.screen, a.tg_url), ("tglink", "https://t.me/sb_bot?start=abc"))
         a.draw(Canvas(menu.W, menu.H))
         a.act("back")
         self.assertEqual(a.screen, "main")
         a.f_tg = (True, True)
+        a.screen, a.o_sel = "fopts", 2
         a.act("ok")
         cl.tg_off.assert_called_once()
         self.assertEqual(a.f_tg, (True, False))

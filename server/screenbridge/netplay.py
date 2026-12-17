@@ -139,3 +139,19 @@ def restore_settings(note: str = NOTE) -> bool:
             os.replace(tmp, path)
     os.remove(note)
     return True
+
+
+# -- a line inside the game ----------------------------------------------------------------
+# RetroArch shows a message sent to its command port (SHOW_MSG, UDP 55355), only when
+# network_cmd_enable is on in retroarch.cfg. ScreenBridge never turns it on by itself: with it
+# on, any device on the network can send RetroArch commands. Off, this does nothing.
+RA_CMD_PORT = 55355
+
+
+def ra_message(text: str, port: int = RA_CMD_PORT) -> bool:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.sendto(b"SHOW_MSG " + text.replace("\n", " ")[:120].encode("utf-8"), ("127.0.0.1", port))
+        return True
+    except OSError:
+        return False

@@ -42,11 +42,11 @@ test("friends by code: request, accept, presence, remove", async () => {
   st = (await call("GET", "/v1/state", {}, a.token)).body;
   assert.deepEqual(st.friends.map((f) => [f.nick, f.online]), [["Lucas", true]]);
   clock.t += 400;
-  await call("POST", "/v1/heartbeat", { game: "Mario Kart" }, a.token);
+  await call("POST", "/v1/heartbeat", { game: { name: "Mario Kart", system: "n64" } }, a.token);
   st = (await call("GET", "/v1/state", {}, a.token)).body;
   assert.equal(st.friends[0].online, false);       // Lucas went quiet
   st = (await call("GET", "/v1/state", {}, b.token)).body;
-  assert.equal(st.friends[0].game, "Mario Kart");
+  assert.equal(st.friends[0].game.name, "Mario Kart");
   await call("POST", "/v1/friends/remove", { id: b.id }, a.token);
   assert.deepEqual((await call("GET", "/v1/state", {}, b.token)).body.friends, []);
 });
@@ -195,4 +195,23 @@ test("telegram: no bot configured", async () => {
   const a = (await call("POST", "/v1/register", { nick: "Mari" })).body;
   assert.equal((await call("POST", "/v1/tg/link", {}, a.token)).status, 503);
   assert.equal((await call("GET", "/v1/state", {}, a.token)).body.tg_bot, false);
+});
+
+test("presence: what a friend plays, only while online, never a path", async () => {
+  const { call, clock } = setup();
+  const a = await reg(call, "Ana", "1.1.1.1"), b = await reg(call, "Bia", "2.2.2.2");
+  await call("POST", "/v1/friends/request", { code: b.code }, a.token);
+  await call("POST", "/v1/friends/answer", { id: a.id, accept: true }, b.token);
+  await call("POST", "/v1/heartbeat", { game: { name: "Contra", system: "nes", players: 2, path: "/roms/x" } }, b.token);
+  let st = (await call("GET", "/v1/state", {}, a.token)).body;
+  assert.deepEqual(st.friends[0].game, { name: "Contra", system: "nes", players: 2 });
+  await call("POST", "/v1/heartbeat", { game: "" }, b.token);
+  st = (await call("GET", "/v1/state", {}, a.token)).body;
+  assert.equal(st.friends[0].game, "");
+  await call("POST", "/v1/heartbeat", { game: { name: "Contra", system: "nes" } }, b.token);
+  clock.t += 1000;
+  await call("POST", "/v1/heartbeat", {}, a.token);
+  st = (await call("GET", "/v1/state", {}, a.token)).body;
+  assert.equal(st.friends[0].online, false);
+  assert.equal(st.friends[0].game, "");
 });

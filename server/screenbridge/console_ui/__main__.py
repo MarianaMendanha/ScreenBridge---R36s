@@ -476,6 +476,7 @@ class MenuApp:
         self.np_wait = None     # guest: {fid, nick, host, game} while waiting for the host to start
         self.np_go = False      # guest: the host's game is up, open ours (taken by the main loop)
         self.banner = None      # an invitation sliding in at the top of any screen: A entra, B agora não
+        self.o_sel = 0          # "Avisos e privacidade": the row chosen
         self.thumbs = Loader(COVER_W, COVER_H, on_ready=self._redraw)
 
     @staticmethod
@@ -595,22 +596,65 @@ class MenuApp:
         for fid, rq in d.get("incoming", {}).items():
             rows.append(("inc:" + fid, f"{rq.get('nick', 'Amigo')} quer ser seu amigo", "A aceitar"))
         for fid, f in sorted(d.get("friends", {}).items(), key=lambda kv: kv[1].get("nick", "").lower()):
-            rows.append(("friend:" + fid, f.get("nick", "Amigo"), PRESENCE_TEXT.get(self.f_pres.get(fid), "…")))
-        tg_row = [("f_tg", "Avisos no Telegram", "Ligados" if self.f_tg[1] else "Desligados")] \
-            if self.cloud() and self.f_tg[0] else []
-        room = FRIEND_ROWS - 3 - len(tg_row)
+            rows.append(("friend:" + fid, f.get("nick", "Amigo"), self._friend_status(fid, f, PRESENCE_TEXT)))
+        room = FRIEND_ROWS - 3
         if len(rows) > room:
             rows = rows[:room - 1] + [("f_more", f"+{len(rows) - room + 1} amigos", "")]
         if not rows:
             rows.append(("f_empty", "Nenhum amigo ainda", ""))
         if self.cloud():
             return rows + [("f_add", "Adicionar amigo", ""),
-                           ("q", "Partida rápida (código)", self.q_code or "")] + tg_row + [
+                           ("q", "Partida rápida (código)", self.q_code or ""),
                            ("f_me", me.get("nick", ""), self.f_cloud_code or "…")]
         return rows + [("f_add", "Adicionar amigo", ""), ("f_nick", "Meu apelido", me.get("nick", "")),
                        ("f_code", "Meu código", me.get("code", ""))]
 
     # -- friends through the hub (cloud.py): when [friends] hub_url is set ----------------------
+    @staticmethod
+    def system_short(system: str) -> str:
+        return {"megadrive": "Mega Drive", "snes": "SNES", "nes": "NES", "n64": "N64", "psx": "PS1", "gba": "GBA",
+                "gb": "GB", "gbc": "GBC", "nds": "DS", "psp": "PSP", "dreamcast": "Dreamcast", "arcade": "Arcade",
+                "mame": "Arcade", "fbneo": "Arcade", "mastersystem": "Master System", "pcengine": "PC Engine",
+                "segacd": "Sega CD", "saturn": "Saturn"}.get(system, system.upper()[:10])
+
+    def _friend_status(self, fid: str, f: dict, texts: dict) -> str:
+        p = f.get("playing")
+        if p and self.f_pres.get(fid) == "online" and p.get("name"):
+            sys_ = self.system_short(p.get("system", ""))
+            name = p["name"] if len(p["name"]) <= 18 else p["name"][:17].rstrip() + "…"  # the system stays visible
+            return f"jogando {name}" + (f" ({sys_})" if sys_ else "")
+        return texts.get(self.f_pres.get(fid), "…")
+
+    def fopts_rows(self) -> list:
+        fr = self.friends_store()
+        rows = [("f_nick", "Meu apelido", fr.me.get("nick", ""), "Como você aparece para os amigos."),
+                ("f_show", "Mostrar o que estou jogando", "Sim" if fr.me.get("show_game") else "Não",
+                 "Seus amigos veem o nome e o console do jogo aberto.")]
+        if self.f_tg[0]:
+            rows.append(("f_tg", "Avisos no Telegram", "Ligados" if self.f_tg[1] else "Desligados",
+                         "Convites com Aceitar ou Agora não no seu Telegram."))
+        return rows
+
+    def _draw_fopts(self, c: Canvas) -> None:
+        c.text(24, 62, "Você e seus avisos", 20, TEXT, BG)
+        y = 110
+        for i, (_k, label, val, note) in enumerate(self.fopts_rows()):
+            sel = i == self.o_sel
+            c.round_rect(16, y, W - 32, 64, PANEL if sel else BG, 10)
+            if sel:
+                c.round_rect(16, y, 5, 64, ACCENT, 2)
+            c.text(34, y + 10, label, 20, TEXT, PANEL if sel else BG, max_w=W - 200)
+            c.text(34, y + 38, note, 14, MUTED, PANEL if sel else BG, max_w=W - 200)
+            c.text(W - 34, y + 20, val, 16, ACCENT, PANEL if sel else BG, align="right")
+            y += 76
+
+    def set_show_game(self, on: bool) -> None:
+        fr = self.friends_store()
+        with fr.edit() as d:
+            d["me"]["show_game"] = bool(on)
+        self.f_sig = None
+        self.dirty = True
+
     def cloud(self):
         if self.demo:
             return None
@@ -648,7 +692,8 @@ class MenuApp:
                         del d["friends"][fid]
                     for f in st.get("friends", []):
                         old = d["friends"].get(f["id"]) or {"host": "", "since": int(time.time())}
-                        d["friends"][f["id"]] = dict(old, nick=f["nick"], cloud=True)
+                        d["friends"][f["id"]] = dict(old, nick=f["nick"], cloud=True,
+                                                     playing=f.get("game") if isinstance(f.get("game"), dict) else None)
                         self.f_pres[f["id"]] = "online" if f.get("online") else "away"
                     d["incoming"] = {k: v for k, v in d["incoming"].items() if not v.get("cloud")}
                     for r in st.get("incoming", []):
@@ -660,6 +705,9 @@ class MenuApp:
                                                  "game": c.get("game") or {}, "key": "", "port": 0}
                 self.f_sig = None
                 self.f_next_poll = 0.0
+                if fr.me.get("show_game") is None and self.screen == "main" and self.on_friends_tab():
+                    self.screen = "showask"  # asked once, the first time friends work through the hub
+                    self.dirty = True
             except Exception as e:  # noqa: BLE001 - offline: try again later
                 print(f"friends hub: {e}", file=sys.stderr)
             finally:
@@ -777,8 +825,8 @@ class MenuApp:
         cl = self.cloud()
         cloud_friend = key.split(":", 1)[-1] in fr.data["friends"] and \
             fr.data["friends"][key.split(":", 1)[-1]].get("cloud")
-        if key == "f_me" and action == "ok":
-            self._open_fedit("nick", me.get("nick", ""))
+        if key == "f_me" and action == "ok":  # you: nickname, what friends see, Telegram
+            self.screen, self.o_sel = "fopts", 0
             return
         if key == "f_me" and action == "y":
             self.run_bg(lambda: (True, f"Código novo: {self._cloud_new_code()}. O anterior não vale mais."))
@@ -1613,6 +1661,28 @@ class MenuApp:
         if self.screen == "flink":
             self._act_flink(action)
             self.dirty = True
+            return True
+        if self.screen == "fopts":
+            rows = self.fopts_rows()
+            if action in ("up", "down"):
+                self.o_sel = (self.o_sel + (-1 if action == "up" else 1)) % len(rows)
+            elif action == "back":
+                self.screen = "main"
+            elif action == "ok":
+                key = rows[self.o_sel][0]
+                if key == "f_show":
+                    self.set_show_game(not self.friends_store().me.get("show_game"))
+                elif key == "f_nick":
+                    self._open_fedit("nick", self.friends_store().me.get("nick", ""))
+                else:
+                    self.screen = "main"
+                    self._act_friends(key, "ok")
+            self.dirty = True
+            return True
+        if self.screen == "showask":
+            if action in ("ok", "back"):
+                self.set_show_game(action == "ok")
+                self.screen = "main"
             return True
         if self.screen == "npwait":
             if action == "back" and self.np_wait:
@@ -2482,6 +2552,13 @@ class MenuApp:
             cache[key] = rows
         return rows
 
+    def _draw_showask(self, c: Canvas) -> None:
+        c.text(W // 2, 160, "Mostrar o que você está jogando?", 20, TEXT, BG, max_w=W - 40, align="center")
+        c.text(W // 2, 210, "Seus amigos veem o nome e o console do jogo aberto,", 16, MUTED, BG,
+               max_w=W - 40, align="center")
+        c.text(W // 2, 234, "por exemplo: jogando Contra (NES).", 16, MUTED, BG, max_w=W - 40, align="center")
+        c.text(W // 2, 272, "Dá para mudar depois em Amigos.", 16, MUTED, BG, max_w=W - 40, align="center")
+
     def _draw_npwait(self, c: Canvas) -> None:
         w = self.np_wait or {}
         game = (w.get("game") or {}).get("name") or "o jogo"
@@ -2502,7 +2579,7 @@ class MenuApp:
             c.qr(W // 2 - 110, 118, 220, QrCode(self.tg_url).modules)
         c.text(W // 2, 348, "Aponte a câmera do celular e toque em \"Ativar avisos\" no Telegram.", 16, TEXT, BG,
                max_w=W - 32, align="center")
-        c.text(W // 2, 374, "O link vale 15 minutos. Para parar: mande /parar ao bot.", 14, MUTED, BG,
+        c.text(W // 2, 374, "O link vale 10 minutos. Para parar: mande /parar ao bot.", 14, MUTED, BG,
                max_w=W - 32, align="center")
         c.text(W // 2, 396, self.tg_url, 14, ACCENT, BG, max_w=W - 32, align="center")
 
@@ -2808,6 +2885,10 @@ class MenuApp:
             self._draw_tglink(c)
         elif self.screen == "npwait":
             self._draw_npwait(c)
+        elif self.screen == "showask":
+            self._draw_showask(c)
+        elif self.screen == "fopts":
+            self._draw_fopts(c)
         elif self.screen == "pick":
             self._draw_pick(c)
         elif self.screen == "fedit":
@@ -2845,7 +2926,7 @@ class MenuApp:
             elif key == "q":
                 hint = "Cima/Baixo escolher   A criar código   Y entrar com código   L1/R1 abas"
             elif key == "f_me":
-                hint = "Cima/Baixo escolher   A apelido   Y código novo   L1/R1 abas"
+                hint = "Cima/Baixo escolher   A você e avisos   Y código novo   L1/R1 abas"
         if self.screen == "fedit":
             hint = "Esq/Dir letra   A pôr   Y apagar   B cancelar"
         if self.screen == "flink":
@@ -2885,6 +2966,10 @@ class MenuApp:
             hint = "B voltar"
         elif self.screen == "npwait":
             hint = "B desistir"
+        elif self.screen == "showask":
+            hint = "A sim   B não"
+        elif self.screen == "fopts":
+            hint = "A mudar   B voltar"
         if self.screen == "update":
             hint = {"available": "A atualizar agora   B voltar", "running": "Não desligue o console",
                     "done": "Não desligue o console"}.get(self.upd["state"], "A verificar de novo   B voltar")

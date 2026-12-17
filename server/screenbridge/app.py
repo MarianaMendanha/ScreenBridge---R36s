@@ -477,6 +477,7 @@ class App:
         self.room = room_mod.Room(config_mod.PROJECT_ROOT / "config" / "room.json")
         from .friends import Friends
         self.friends = Friends(config_mod.PROJECT_ROOT / "config" / "friends.json")
+        self.start_presence(cfg)
         self.guest_port = cfg.getint("room", "guest_port") if cfg.get("room", "guest_port") else 0
         self.funnel = room_mod.Funnel(self.guest_port, cfg.get("room", "tailscale"), cfg.get("room", "public_url"))
         self.funnel_state: dict = {}
@@ -983,6 +984,21 @@ class App:
             pass
         self.broadcast_json(self.input.players_state())
         self.broadcast_room()
+
+    def start_presence(self, cfg) -> None:
+        """'Mostrar o que estou jogando' while a game runs (presence.py; off unless turned on)."""
+        url = cfg.get("friends", "hub_url")
+        if not url or not sys.platform.startswith("linux"):
+            return
+        from .cloud import Cloud
+        from .presence import Presence
+        path = config_mod.PROJECT_ROOT / "config" / "cloud.json"
+
+        def cloud():
+            # only a console the menu already registered (the server never registers one)
+            cl = Cloud(url, path, nick=self.friends.me.get("nick") or "Console")
+            return cl if cl._load().get("token") else None
+        Presence(self.friends, cloud).start()
 
     # -- a friend's invitation, answered from the owner's page (client/web/invites.js) -------
     def friend_calls(self) -> list:
@@ -1638,6 +1654,11 @@ class App:
         status, reply = await asyncio.get_running_loop().run_in_executor(
             None, self.friends.handle, path, body, ip)
         self._respond(writer, status, json.dumps(reply).encode(), "application/json")
+        if path == "/friends/call" and status == 200:
+            # a game may be open: one line inside it (when RetroArch's command port is on)
+            from .netplay import ra_message
+            cl = (self.friends.data.get("calls") or {}).get(str(body.get("id", ""))) or {}
+            ra_message(f"{cl.get('nick') or 'Um amigo'} chamou para jogar. Saia do jogo para responder.")
 
     # -- configuration API (used by the web UI's "Console" section) -------------
     async def handle_api(self, reader, writer, method, path, headers, query):

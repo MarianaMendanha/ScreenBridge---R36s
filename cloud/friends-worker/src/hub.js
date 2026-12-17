@@ -79,6 +79,18 @@ export function cleanGame(g) {
   };
 }
 
+export function presence(g) {
+  if (!g || typeof g !== "object") return "";
+  const name = String(g.name ?? "").replace(/[\u0000-\u001f\u007f<>]/g, "").trim().slice(0, 80);
+  if (!name) return "";
+  const players = Math.max(0, Math.min(8, Math.floor(Number(g.players) || 0)));
+  return JSON.stringify({ name, system: String(g.system ?? "").replace(/[^a-z0-9_-]/gi, "").slice(0, 20), players });
+}
+function readPresence(v) {
+  if (!v || v[0] !== "{") return "";
+  try { return JSON.parse(v); } catch { return ""; }
+}
+
 class HttpError extends Error {
   constructor(status, error, extra = {}) {
     super(error);
@@ -125,8 +137,10 @@ export class Hub {
   }
 
   touch(dev, game) {
+    // game: what this console is playing, only when its owner turned "Mostrar o que estou
+    // jogando" on: {name, system, players} (never a path, never the ROM's hash), or "".
     this.sql("UPDATE devices SET last_seen = ?, game = ? WHERE id = ?", this.now(),
-      game === undefined ? dev.game : String(game ?? "").slice(0, 80), dev.id);
+      game === undefined ? dev.game : presence(game), dev.id);
   }
 
   uniqueCode() {
@@ -212,7 +226,10 @@ export class Hub {
     const friends = this.sql(
       `SELECT d.id, d.nick, d.last_seen, d.game FROM friendships f JOIN devices d ON d.id = f.b WHERE f.a = ?
        ORDER BY d.nick COLLATE NOCASE`, dev.id)
-      .map((r) => ({ id: r.id, nick: r.nick, online: now - r.last_seen <= ONLINE_S, game: r.game || "" }));
+      .map((r) => {
+        const online = now - r.last_seen <= ONLINE_S;
+        return { id: r.id, nick: r.nick, online, game: online ? readPresence(r.game) : "" };
+      });
     const incoming = this.sql(
       "SELECT d.id, d.nick, r.created FROM requests r JOIN devices d ON d.id = r.from_id WHERE r.to_id = ?", dev.id)
       .map((r) => ({ id: r.id, nick: r.nick, t: r.created }));
