@@ -143,6 +143,15 @@ class Controller:
     def set_autostart(self, enabled: bool):
         return self.platform.set_autostart(enabled)
 
+    def drop_viewer(self, vid: str):
+        """Disconnect one PC/iPad that is on the console now."""
+        r = self._post("/api/viewers/drop", {"id": vid})
+        if r is None:
+            return False, "A transmissão está desligada"
+        if not r.get("ok"):
+            return False, "Esse aparelho já saiu"
+        return True, "Aparelho desconectado"
+
 
 def detect_cli(c: "Controller"):
     from .input.learn import LearnSession

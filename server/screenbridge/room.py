@@ -282,7 +282,12 @@ def _run(cmd: list, timeout: float = 20.0) -> tuple:
     try:
         r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
         return r.returncode, r.stdout.decode("utf-8", "replace")
-    except (OSError, subprocess.TimeoutExpired) as e:
+    except subprocess.TimeoutExpired as e:
+        # keep what it printed: `tailscale funnel` prints the link to allow Funnel and then waits
+        part = e.output or b""
+        part = part.decode("utf-8", "replace") if isinstance(part, bytes) else str(part)
+        return -1, (part + "\n" if part else "") + f"(timed out after {timeout:.0f} s)"
+    except OSError as e:
         return -1, str(e)
 
 
@@ -303,10 +308,20 @@ def explain(out: str) -> str:
     if any(k in low for k in ("needslogin", "logged out", "not logged in", "login", "needsmachineauth")):
         return "O Tailscale do console está sem login."
     if "funnel" in low and any(k in low for k in ("not enabled", "not available", "not allowed", "enable", "policy")):
-        return "O Funnel não está liberado na sua conta Tailscale."
+        return FUNNEL_OFF
     if "https" in low and ("not enabled" in low or "certificate" in low):
-        return "O HTTPS não está ligado na sua conta Tailscale."
-    return "O Tailscale não respondeu como esperado. Detalhes no log do ScreenBridge."
+        return HTTPS_OFF
+    if "timed out" in low:
+        return "O Tailscale não respondeu a tempo (30 s). Confira a internet do console e tente de novo."
+    first = next((ln.strip() for ln in (out or "").splitlines() if ln.strip()), "")
+    return "O Tailscale recusou: " + first[:120] if first else "O Tailscale não respondeu."
+
+
+FUNNEL_OFF = ("O Funnel (endereço público) ainda não está liberado na sua conta Tailscale. "
+              "Abra o link de liberação e toque em Enable; depois ligue a sala de novo.")
+HTTPS_OFF = ("O HTTPS não está ligado na sua conta Tailscale. Em login.tailscale.com/admin/dns, "
+             "ligue MagicDNS e HTTPS Certificates; depois ligue a sala de novo.")
+FUNNEL_ADMIN = "https://tailscale.com/kb/1223/funnel"  # how to allow it (when the CLI gave no link)
 
 
 class Funnel:
@@ -391,18 +406,41 @@ class Funnel:
         ts = self.find()
         if not ts or self.status().get("state") != "ready":
             return self.status()
+        allowed = self.account_allows() if on else None
         if on:
             cmd = self.cli(ts) + ["funnel", "--bg", "--yes", f"--https={FUNNEL_PORT}", self.target]
         else:
             cmd = self.cli(ts) + ["funnel", "--yes", f"--https={FUNNEL_PORT}", self.target, "off"]
-        code, out = self.run(cmd, 30.0)
+        # Not allowed in the account yet: the CLI prints the node's link to allow it and then
+        # waits for it. A short wait is enough to read that link.
+        code, out = self.run(cmd, 12.0 if allowed is False else 30.0)
         st = self.status()
         if code != 0 or st["on"] != on:
-            st["error"] = (explain(out) if out.strip() else "") or st["error"] or "O Tailscale não aceitou o pedido."
-            st["detail"] = out.strip()[:400]
             st["approve"] = _approve_url(out)
+            if allowed is False or st["approve"]:
+                st["error"] = FUNNEL_OFF
+                st["approve"] = st["approve"] or FUNNEL_ADMIN
+            else:
+                st["error"] = (explain(out) if out.strip() else "") or st["error"] or "O Tailscale não aceitou o pedido."
+            st["detail"] = out.strip()[:400]
             log.warning("tailscale funnel %s: %s", "on" if on else "off", out.strip())
         return st
+
+    def account_allows(self):
+        """True/False: the tailnet gives this console Funnel (its capabilities list it);
+        None when that cannot be read."""
+        ts = self.find()
+        if not ts:
+            return None
+        code, out = self.run(self.cli(ts) + ["status", "--json"])
+        try:
+            me = json.loads(out).get("Self") or {}
+        except ValueError:
+            return None
+        caps = list((me.get("CapMap") or {}).keys()) + list(me.get("Capabilities") or [])
+        if not caps:
+            return None
+        return any("funnel" in str(k).lower() for k in caps)
 
 
     # -- connect: install if needed, start the daemon, sign in ------------------------------
@@ -454,21 +492,70 @@ class Funnel:
         except OSError:
             pass
 
+    # ArchR's game launcher stops these units while a game runs (to save CPU) and starts
+    # them again on exit: a friend watching over Tailscale would lose the picture as soon
+    # as any game (or this port) opens. Then the console's tailscaled runs under a unit of
+    # our own instead, with the same state and socket (same login, same address).
+    RUNEMU = "/usr/bin/runemu.sh"
+    GAME_UNIT = "screenbridge-tailscaled"
+
+    def paused_in_games(self) -> bool:
+        try:
+            with open(self.RUNEMU, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    if line.startswith("GAMEPLAY_PAUSE_SERVICES=") and "tailscaled" in line.split("=", 1)[1].split():
+                        return True
+        except OSError:
+            pass
+        return False
+
+    def system_daemon_cmd(self, daemon: str) -> list:
+        """The console's own tailscaled, default state and socket; in a unit of its own
+        (survives ScreenBridge restarts and is not one the game launcher pauses)."""
+        cmd = [daemon, "--state=/var/lib/tailscale/tailscaled.state",
+               "--socket=/run/tailscale/tailscaled.sock", "--port=41641"]
+        if shutil.which("systemd-run"):
+            return ["systemd-run", "--unit=" + self.GAME_UNIT, "--collect", "-p", "Restart=on-failure",
+                    "-p", "RuntimeDirectory=tailscale", "-p", "StateDirectory=tailscale", "--"] + cmd
+        return cmd
+
     def start_daemon(self, ts: str):
         """Prefer the Tailscale already on the console (Portverse or the system unit,
         default socket). A private daemon is only for the copy ScreenBridge downloaded."""
         own_copy = str(ts).startswith(str(self.own))
         if not own_copy:
             self._forget_own()
-            if shutil.which("systemctl"):
+            if shutil.which("systemctl") and self.paused_in_games():
+                # the distro unit would be stopped at every game: hand over to ours
+                code, _ = self.run(["systemctl", "cat", "tailscaled.service"], 10.0)
+                if code == 0:
+                    self.run(["systemctl", "disable", "--now", "tailscaled.service"], 30.0)
+                    log.info("tailscaled: ArchR pauses it during games; running it as %s", self.GAME_UNIT)
+            elif shutil.which("systemctl"):
                 for unit in ("tailscaled.service", "tailscale.service"):
-                    code, _ = self.run(["systemctl", "cat", unit], 10.0)
+                    code, text = self.run(["systemctl", "cat", unit], 10.0)
                     if code != 0:
                         continue
-                    code, out = self.run(["systemctl", "start", unit], 30.0)
-                    if code != 0:
-                        code, out = self.run(["systemctl", "enable", "--now", unit], 30.0)
+                    # ArchR switches services on with an empty file (/var/lib/archr/services/<name>.conf,
+                    # the unit's ConditionPathExists). Without it systemctl "starts" the unit with
+                    # success and nothing runs: create it, as ArchR's own settings do.
+                    for line in text.splitlines():
+                        cond = line.strip()
+                        if cond.startswith("ConditionPathExists=/var/lib/archr/services/"):
+                            marker = cond.split("=", 1)[1]
+                            if not os.path.exists(marker):
+                                try:
+                                    os.makedirs(os.path.dirname(marker), exist_ok=True)
+                                    open(marker, "a").close()
+                                    log.info("ArchR: service switched on (%s)", marker)
+                                except OSError as e:
+                                    log.warning("could not create %s: %s", marker, e)
+                    code, out = self.run(["systemctl", "enable", "--now", unit], 30.0)
                     if code == 0:
+                        code, out = self.run(["systemctl", "is-active", unit], 10.0)
+                        if out.strip() != "active":  # skipped or failed: try the daemon directly below
+                            log.warning("systemctl %s: not running after start (%s)", unit, out.strip())
+                            break
                         try:
                             (self.own / "use-system-daemon").unlink()
                         except OSError:
@@ -482,7 +569,7 @@ class Funnel:
                 raise RuntimeError("Não achei o tailscaled no console.")
             self.own.mkdir(parents=True, exist_ok=True)
             (self.own / "use-system-daemon").write_text(daemon + "\n")
-            self.spawn([daemon])
+            self.spawn(self.system_daemon_cmd(daemon))
             return
         daemon = os.path.join(os.path.dirname(ts), "tailscaled")
         if not (os.path.isfile(daemon) and os.access(daemon, os.X_OK)):
@@ -531,7 +618,7 @@ class Funnel:
             return
         if os.path.isfile(daemon) and self.status().get("state") == "off":
             log.info("starting the console's tailscaled")
-            self.spawn([daemon])
+            self.spawn(self.system_daemon_cmd(daemon))
 
     # -- install ---------------------------------------------------------------------------
     def install(self) -> str:

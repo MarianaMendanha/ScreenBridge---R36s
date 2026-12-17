@@ -1,0 +1,403 @@
+"""Friends: two consoles that know each other over Tailscale, to call each other to play.
+
+    config/friends.json   (0600, written under a file lock)
+      me:       {"id", "nick", "code"}   code = 6 letters/digits without I, O, 0, 1
+      friends:  {id: {"nick", "host", "since"}}
+      incoming: {id: {"nick", "host", "t"}}      someone typed my code; I have not answered
+      outgoing: {id: {"nick", "host", "t"}}      I typed their code and asked; they have not answered
+      calls:    {id: {"nick", "t", "key", "port"}}  "<nick> quer jogar" waiting on this screen
+      keys:     {key: {"friend", "exp", "uses"}}   play keys I gave (my stream, as player 2)
+
+Routes (menu port 8092; app.py serves the same ones while the stream is on). No owner
+token or PIN: each one passes only with my current code or the id of a saved friend
+(or of a request in flight). `ping` never returns the code.
+
+    POST /friends/probe    {"code"}                       -> {"ok", "id", "nick"} if it is my code
+    POST /friends/request  {"code", "id", "nick", "host"}  -> my screen asks "A aceita, B recusa"
+    POST /friends/answer   {"id", "nick", "ok"}           -> they answered a request of mine
+    POST /friends/ping     {"id"}                         -> {"ok", "id", "nick"} for a friend
+    POST /friends/call     {"id", "key", "port"}          -> my screen: "<nick> quer jogar"
+    POST /friends/hangup   {"id"}
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import secrets
+import socket
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+try:
+    import fcntl
+except ModuleNotFoundError:  # Windows (tests): no lock, one process anyway
+    fcntl = None
+
+ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no I, O, 0, 1
+CODE_LEN = 6
+PORT = 8092
+REQUEST_TTL = 600.0    # an unanswered friend request is forgotten after 10 min
+CALL_TTL = 120.0       # "quer jogar" stays 2 min
+KEY_TTL = 4 * 3600.0   # a play key lasts one evening
+KEY_USES = 6           # reconnects allowed with one key
+PROBES_PER_MIN = 12    # wrong codes from anyone, per minute, before a pause
+
+
+def new_code() -> str:
+    return "".join(secrets.choice(ALPHABET) for _ in range(CODE_LEN))
+
+
+def clean_code(v) -> str:
+    s = "".join(ch for ch in str(v or "").upper() if ch.isalnum())
+    return s if len(s) == CODE_LEN and all(ch in ALPHABET for ch in s) else ""
+
+
+def clean_nick(v, fallback: str = "") -> str:
+    s = " ".join(str(v or "").split())[:20]
+    return s or fallback
+
+
+def clean_id(v) -> str:
+    s = str(v or "")
+    return s if 8 <= len(s) <= 40 and all(ch in "0123456789abcdef" for ch in s) else ""
+
+
+class Friends:
+    def __init__(self, path, clock=time.time):
+        self.path = Path(path)
+        self.clock = clock
+        self.data = self._load()
+        self._probes: list[float] = []
+        if not self.data["me"].get("id"):
+            with self.edit() as d:
+                d["me"]["id"] = d["me"]["id"] or secrets.token_hex(8)
+
+    # -- file --------------------------------------------------------------------------
+    @staticmethod
+    def _empty() -> dict:
+        return {"me": {}, "friends": {}, "incoming": {}, "outgoing": {}, "calls": {}, "keys": {}}
+
+    def _load(self) -> dict:
+        d = self._empty()
+        try:
+            raw = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            raw = {}
+        if isinstance(raw, dict):
+            for k in d:
+                if isinstance(raw.get(k), dict):
+                    d[k] = raw[k]
+        me = d["me"]
+        me["id"] = clean_id(me.get("id"))
+        me["code"] = clean_code(me.get("code")) or new_code()
+        me["nick"] = clean_nick(me.get("nick"), socket.gethostname()[:20] or "R36S")
+        return d
+
+    def _save(self, d: dict) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(d, f, indent=1)
+        os.replace(str(tmp), str(self.path))
+
+    @contextmanager
+    def edit(self):
+        """Read-modify-write under a lock: the menu and the server may both write."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        lock = open(str(self.path) + ".lock", "a")
+        try:
+            if fcntl:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            d = self._load()
+            self._expire(d)
+            yield d
+            self._save(d)
+            self.data = d
+        finally:
+            if fcntl:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+            lock.close()
+
+    def reload(self) -> dict:
+        self.data = self._load()
+        self._expire(self.data)
+        return self.data
+
+    def _expire(self, d: dict) -> None:
+        now = self.clock()
+        for k, ttl in (("incoming", REQUEST_TTL), ("outgoing", REQUEST_TTL), ("calls", CALL_TTL)):
+            d[k] = {i: v for i, v in d[k].items() if now - float(v.get("t", 0)) < ttl}
+        d["keys"] = {k: v for k, v in d["keys"].items()
+                     if float(v.get("exp", 0)) > now and int(v.get("uses", 0)) > 0}
+
+    # -- me ----------------------------------------------------------------------------
+    @property
+    def me(self) -> dict:
+        return self.data["me"]
+
+    def set_nick(self, nick: str) -> str:
+        with self.edit() as d:
+            d["me"]["nick"] = clean_nick(nick, d["me"]["nick"])
+        return self.me["nick"]
+
+    def regenerate_code(self) -> str:
+        with self.edit() as d:
+            d["me"]["code"] = new_code()
+        return self.me["code"]
+
+    def remove(self, fid: str) -> bool:
+        with self.edit() as d:
+            gone = d["friends"].pop(fid, None) is not None
+            d["keys"] = {k: v for k, v in d["keys"].items() if v.get("friend") != fid}
+        return gone
+
+    # -- my side of adding a friend (I typed their code) ---------------------------------
+    def asked(self, fid: str, nick: str, host: str) -> None:
+        with self.edit() as d:
+            d["outgoing"][fid] = {"nick": clean_nick(nick, "Amigo"), "host": host, "t": self.clock()}
+
+    def accept_incoming(self, fid: str) -> dict | None:
+        """A on "<nick> quer ser seu amigo": saved here; the caller tells them."""
+        with self.edit() as d:
+            req = d["incoming"].pop(fid, None)
+            if req:
+                d["friends"][fid] = {"nick": req["nick"], "host": req["host"], "since": int(self.clock())}
+        return req
+
+    def refuse_incoming(self, fid: str) -> dict | None:
+        with self.edit() as d:
+            return d["incoming"].pop(fid, None)
+
+    # -- calls -------------------------------------------------------------------------
+    def make_key(self, fid: str) -> str:
+        key = secrets.token_urlsafe(18)
+        with self.edit() as d:
+            d["keys"][key] = {"friend": fid, "exp": self.clock() + KEY_TTL, "uses": KEY_USES}
+        return key
+
+    def use_key(self, key: str) -> dict | None:
+        """/ws?play=KEY: the friend this key was made for (one use spent), or None."""
+        if not key:
+            return None
+        with self.edit() as d:
+            k = d["keys"].get(key)
+            if not k or k.get("friend") not in d["friends"]:
+                return None
+            k["uses"] = int(k["uses"]) - 1
+            f = d["friends"][k["friend"]]
+            return {"id": k["friend"], "nick": f["nick"]}
+
+    def drop_call(self, fid: str) -> None:
+        with self.edit() as d:
+            d["calls"].pop(fid, None)
+
+    # -- routes (no owner token: the code or a known id is the pass) --------------------
+    def handle(self, path: str, body: dict, ip: str = "") -> tuple:
+        """-> (status, reply dict). `ip` is the caller's address (its tailnet IP)."""
+        body = body if isinstance(body, dict) else {}
+        now = self.clock()
+        self.reload()
+        me = self.me
+        fid = clean_id(body.get("id"))
+        if path == "/friends/probe" or path == "/friends/request":
+            self._probes = [t for t in self._probes if now - t < 60]
+            if len(self._probes) >= PROBES_PER_MIN:
+                return 429, {"ok": False, "error": "wait"}
+            if clean_code(body.get("code")) != me["code"]:
+                self._probes.append(now)
+                return 403, {"ok": False, "error": "code"}
+            if path == "/friends/probe":
+                return 200, {"ok": True, "id": me["id"], "nick": me["nick"]}
+            if not fid or fid == me["id"]:
+                return 400, {"ok": False}
+            with self.edit() as d:
+                if fid in d["friends"]:
+                    return 200, {"ok": True, "already": True, "id": me["id"], "nick": me["nick"]}
+                d["incoming"][fid] = {"nick": clean_nick(body.get("nick"), "Amigo"),
+                                      "host": str(body.get("host") or ip)[:80], "t": now}
+            return 200, {"ok": True, "pending": True}
+        if path == "/friends/answer":
+            with self.edit() as d:
+                req = d["outgoing"].pop(fid, None)
+                if not req:
+                    return 403, {"ok": False}
+                if body.get("ok"):
+                    d["friends"][fid] = {"nick": clean_nick(body.get("nick"), req["nick"]),
+                                         "host": req["host"], "since": int(now)}
+            return 200, {"ok": True}
+        if fid not in self.data["friends"]:
+            return 403, {"ok": False}
+        if path == "/friends/ping":
+            return 200, {"ok": True, "id": me["id"], "nick": me["nick"]}
+        if path == "/friends/call":
+            key = str(body.get("key") or "")[:64]
+            try:
+                port = int(body.get("port") or 8090)
+            except (TypeError, ValueError):
+                port = 8090
+            with self.edit() as d:
+                d["calls"][fid] = {"nick": d["friends"][fid]["nick"], "t": now, "key": key, "port": port,
+                                   "link": bool(body.get("link")), "game": body.get("game") or {}}
+            return 200, {"ok": True}
+        if path == "/friends/hangup":
+            self.drop_call(fid)
+            return 200, {"ok": True}
+        return 404, {"ok": False}
+
+
+# -- the other console, over HTTP ------------------------------------------------------------
+STREAM_PORT = 8090  # the same routes on ScreenBridge's own server, when its menu is closed
+
+
+def post(host: str, path: str, body: dict, port: int = PORT, timeout: float = 3.0) -> tuple:
+    """-> (status, reply) from another console; (0, {}) if nobody answered.
+    The menu listens on PORT; with the menu closed the stream server (STREAM_PORT) answers."""
+    st, r = _post(host, path, body, port, timeout)
+    if st == 0 and port == PORT:
+        st, r = _post(host, path, body, STREAM_PORT, timeout)
+    return st, r
+
+
+def _post(host: str, path: str, body: dict, port: int, timeout: float) -> tuple:
+    import urllib.error
+    import urllib.request
+    req = urllib.request.Request(f"http://{host}:{port}{path}", data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read() or b"{}")
+        except ValueError:
+            return e.code, {}
+    except (OSError, ValueError):
+        return 0, {}
+
+
+def peers(status_json: dict) -> list:
+    """Online tailnet peers from `tailscale status --json`: [{"host", "name", "online"}]."""
+    out = []
+    for p in (status_json.get("Peer") or {}).values():
+        ips = p.get("TailscaleIPs") or []
+        v4 = next((i for i in ips if "." in i), ips[0] if ips else "")
+        if v4:
+            out.append({"host": v4, "name": (p.get("HostName") or p.get("DNSName") or v4)[:40],
+                        "online": bool(p.get("Online"))})
+    return out
+
+
+def find_by_code(code: str, peer_list: list, send=post) -> dict | None:
+    """Ask each online peer's ScreenBridge whether this is its code. Only a peer that
+    confirms the code counts: {"id", "nick", "host"}."""
+    code = clean_code(code)
+    if not code:
+        return None
+    for p in peer_list:
+        if not p.get("online"):
+            continue
+        st, r = send(p["host"], "/friends/probe", {"code": code})
+        if st == 200 and r.get("ok") and clean_id(r.get("id")):
+            return {"id": r["id"], "nick": clean_nick(r.get("nick"), p["name"]), "host": p["host"]}
+    return None
+
+
+def presence(friend: dict, me_id: str, peer_list: list, send=post) -> str:
+    """"online" (green: Tailscale online AND ScreenBridge answers), "off" (Tailscale only:
+    "ScreenBridge desligado"), "away" ("fora da rede")."""
+    host = friend.get("host", "")
+    peer = next((p for p in peer_list if p["host"] == host), None)
+    if not peer or not peer.get("online"):
+        return "away"
+    st, r = send(host, "/friends/ping", {"id": me_id}, timeout=1.5)
+    return "online" if st == 200 and r.get("ok") else "off"
+
+
+PRESENCE_TEXT = {"online": "online", "off": "ScreenBridge desligado", "away": "fora da rede"}
+
+
+# -- cable link: the same ROM on both consoles (only its sha256 travels, never the ROM) ---------
+_SHA_CACHE: dict = {}
+
+
+def rom_sha256(path: str) -> str:
+    """sha256 of a ROM file (cached by path, size and mtime: the R36S reads ~30 MB/s)."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return ""
+    key = (path, st.st_size, st.st_mtime)
+    if key not in _SHA_CACHE:
+        h = hashlib.sha256()
+        try:
+            with open(path, "rb") as fh:
+                for chunk in iter(lambda: fh.read(1 << 20), b""):
+                    h.update(chunk)
+        except OSError:
+            return ""
+        _SHA_CACHE[key] = h.hexdigest()
+    return _SHA_CACHE[key]
+
+
+def link_game(game: dict) -> dict:
+    """What a cable-link invite says about the game: name, system and the ROM's sha256."""
+    return {"name": str(game.get("name", ""))[:80], "system": str(game.get("system", ""))[:20],
+            "sha256": rom_sha256(game.get("path", ""))}
+
+
+def same_rom(wanted: dict, games: list, sha=rom_sha256) -> tuple:
+    """("same", game) when a ROM here has the friend's sha256; ("different", game) when only
+    a game of that system with that name is here; ("missing", None) otherwise."""
+    want = str((wanted or {}).get("sha256", "")).lower()
+    system = (wanted or {}).get("system", "")
+    name = str((wanted or {}).get("name", "")).lower()
+    same_sys = [g for g in games if g.get("system") == system] or list(games)
+    for g in same_sys:
+        if want and sha(g.get("path", "")) == want:
+            return "same", g
+    for g in same_sys:
+        if name and str(g.get("name", "")).lower() == name:
+            return "different", g
+    return "missing", None
+
+
+LINK_TEXT = {"same": "mesmo jogo", "different": "versão diferente", "missing": "você não tem"}
+
+
+def serve(store: "Friends", port: int = PORT, host: str = "0.0.0.0"):
+    """The menu's own listener for the routes above (the stream may be off). -> server or None."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = json.loads(self.rfile.read(min(n, 4096)) or b"{}") if n <= 4096 else None
+            except ValueError:
+                body = None
+            if body is None or not self.path.startswith("/friends/"):
+                status, reply = 400, {"ok": False}
+            else:
+                status, reply = store.handle(self.path, body, self.client_address[0])
+            data = json.dumps(reply).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *a):  # quiet
+            pass
+
+    try:
+        srv = ThreadingHTTPServer((host, port), H)
+    except OSError:
+        return None
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv

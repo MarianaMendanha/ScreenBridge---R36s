@@ -1,4 +1,4 @@
-/* ScreenBridge web UI — "liquid glass" look with 10 themes:
+/* ScreenBridge web UI — flat surfaces on a colour-field wallpaper.
  * data-theme = dark | light,  data-accent = grafite | rubi | ametista | safira | esmeralda
  */
 
@@ -43,31 +43,31 @@
   --text: #1d1d1f;
   --muted: rgba(60, 60, 67, .62);
   --line: rgba(0, 0, 0, .07);
-  --glass: rgba(255, 255, 255, .5);
-  --glass-strong: rgba(255, 255, 255, .74);
-  --glass-border: rgba(255, 255, 255, .75);
-  --glass-hi: rgba(255, 255, 255, .95);
-  --shadow: rgba(30, 30, 60, .16);
-  --field: rgba(0, 0, 0, .045);
-  --field-2: rgba(0, 0, 0, .08);
+  --glass: rgba(255, 255, 255, .42);
+  --glass-strong: rgba(255, 255, 255, .58);
+  --glass-border: rgba(0, 0, 0, .08);
+  --glass-hi: transparent;
+  --shadow: transparent;
+  --field: rgba(255, 255, 255, .55);
+  --field-2: rgba(255, 255, 255, .78);
   --ok: #28c76f; --warn: #f5a400; --bad: #ff3b30;
   color-scheme: light;
   --accent: #1d1d1f; --accent-2: #48484f; --on-accent: #fff;
-  --g1: rgba(190, 196, 214, .7); --g2: rgba(225, 228, 236, .9); --g3: rgba(170, 178, 200, .45);
+  --g1: rgba(148, 156, 184, .72); --g2: rgba(176, 186, 214, .78); --g3: rgba(120, 128, 160, .4);
   --logo-a: #62666f; --logo-b: #1d1f25; --glow: rgba(80, 85, 100, .25);
 }
 [data-theme="light"][data-accent="rubi"]      { --accent: #ff2d55; --accent-2: #e0115f;
-  --g1: rgba(255, 77, 109, .55); --g2: rgba(255, 209, 220, .95); --g3: rgba(255, 159, 110, .5);
-  --logo-a: #ff4f74; --logo-b: #e0115f; --glow: rgba(255, 45, 85, .35); }
+  --g1: rgba(255, 70, 110, .62); --g2: rgba(255, 150, 175, .55); --g3: rgba(255, 140, 90, .4);
+  --logo-a: #ff4f74; --logo-b: #e0115f; --glow: rgba(255, 45, 85, .28); }
 [data-theme="light"][data-accent="ametista"]  { --accent: #8b3dff; --accent-2: #6a00f4;
-  --g1: rgba(168, 85, 247, .5); --g2: rgba(233, 213, 255, .95); --g3: rgba(244, 114, 182, .45);
-  --logo-a: #a66bff; --logo-b: #6a00f4; --glow: rgba(139, 61, 255, .35); }
+  --g1: rgba(150, 80, 240, .58); --g2: rgba(200, 140, 255, .55); --g3: rgba(244, 114, 182, .42);
+  --logo-a: #a66bff; --logo-b: #6a00f4; --glow: rgba(139, 61, 255, .28); }
 [data-theme="light"][data-accent="safira"]    { --accent: #0a7cff; --accent-2: #0050d8;
-  --g1: rgba(59, 139, 255, .5); --g2: rgba(207, 227, 255, .95); --g3: rgba(34, 211, 238, .42);
-  --logo-a: #3b9bff; --logo-b: #0050d8; --glow: rgba(10, 124, 255, .35); }
+  --g1: rgba(40, 130, 255, .58); --g2: rgba(120, 190, 255, .55); --g3: rgba(40, 210, 230, .38);
+  --logo-a: #3b9bff; --logo-b: #0050d8; --glow: rgba(10, 124, 255, .28); }
 [data-theme="light"][data-accent="esmeralda"] { --accent: #00b37e; --accent-2: #00875f;
-  --g1: rgba(16, 211, 158, .5); --g2: rgba(201, 247, 228, .95); --g3: rgba(163, 230, 53, .42);
-  --logo-a: #19d39a; --logo-b: #00875f; --glow: rgba(0, 179, 126, .35); }
+  --g1: rgba(16, 190, 140, .55); --g2: rgba(110, 220, 180, .5); --g3: rgba(170, 220, 60, .36);
+  --logo-a: #19d39a; --logo-b: #00875f; --glow: rgba(0, 179, 126, .28); }
 
 /* ---------- base ---------- */
 * { box-sizing: border-box; }
@@ -99,20 +99,21 @@ svg { width: 18px; height: 18px; flex: none; }
 @keyframes drift1 { to { transform: translate(8vmax, 6vmax) scale(1.08); } }
 @keyframes drift2 { to { transform: translate(-6vmax, -5vmax) scale(.95); } }
 @keyframes drift3 { to { transform: translate(-10vmax, 8vmax) scale(1.15); } }
-.wallpaper::after { content: ""; position: absolute; inset: 0; opacity: .5;
+.wallpaper::after { content: ""; position: absolute; inset: 0; opacity: .45;
   background: radial-gradient(120% 90% at 50% 40%, transparent 55%, var(--bg) 100%); }
+[data-theme="light"] .wallpaper::after { opacity: .22; }
 @media (prefers-reduced-motion: reduce) { .blob { animation: none; } }
 
-/* liquid glass surfaces */
-.glass { background: var(--glass); border: 1px solid var(--glass-border);
-  -webkit-backdrop-filter: blur(28px) saturate(180%); backdrop-filter: blur(28px) saturate(180%);
-  box-shadow: inset 0 1px 0 var(--glass-hi), 0 12px 40px var(--shadow); }
+/* flat translucent surfaces: the wallpaper shows through, nothing is raised */
+.glass { background: var(--glass); border: 1px solid var(--line);
+  -webkit-backdrop-filter: blur(18px) saturate(140%); backdrop-filter: blur(18px) saturate(140%);
+  box-shadow: none; }
 
 /* ---------- top bar (floating capsule) ---------- */
 #bar { position: relative; z-index: 4; display: flex; align-items: center; gap: 10px; margin: 10px 10px 0;
   padding: 7px 8px 7px 12px; border-radius: 20px; min-height: 52px; flex-wrap: nowrap; }
 .brand { display: flex; align-items: center; gap: 9px; font-weight: 650; letter-spacing: -.01em; white-space: nowrap; }
-.brand .logo { width: 28px; height: 28px; filter: drop-shadow(0 3px 8px var(--glow)); }
+.brand .logo { width: 28px; height: 28px; }
 .spacer { flex: 1; }
 .pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
   background: var(--field); font-size: 12px; white-space: nowrap; }
@@ -134,8 +135,8 @@ svg { width: 18px; height: 18px; flex: none; }
 .btn:hover { background: var(--field-2); }
 .btn:active { transform: scale(.96); }
 .btn:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.btn.primary { background: linear-gradient(180deg, var(--accent), var(--accent-2)); border-color: transparent; color: var(--on-accent);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 6px 18px var(--glow); }
+.btn.primary { background: linear-gradient(135deg, var(--accent), var(--accent-2)); border-color: transparent; color: var(--on-accent);
+  box-shadow: none; }
 .btn.primary:hover { filter: brightness(1.06); }
 .btn.icon { width: 38px; height: 38px; padding: 0; border-radius: 12px; }
 .btn.ghost { background: transparent; border-color: transparent; }
@@ -150,7 +151,6 @@ select { -webkit-appearance: none; appearance: none; height: 38px; padding: 0 34
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23888' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat; background-position: right 13px center; background-size: 11px 8px; }
 select option { background: var(--bg); color: var(--text); }
-#btn-touch.off { color: var(--muted); }
 input[type=range] { accent-color: var(--accent); }
 /* iOS-style switch */
 input.switch { -webkit-appearance: none; appearance: none; flex: none; width: 46px; height: 28px; border-radius: 999px;
@@ -165,7 +165,7 @@ input.switch:disabled { opacity: .4; cursor: default; }
 #stage { position: relative; z-index: 1; flex: 1; display: flex; align-items: center; justify-content: center;
   overflow: hidden; margin: 10px; }
 #screen { display: block; background: #000; touch-action: none; image-rendering: auto; cursor: crosshair;
-  border-radius: 14px; box-shadow: 0 24px 70px var(--shadow), 0 0 0 1px var(--glass-border); }
+  border-radius: 14px; box-shadow: 0 0 0 1px var(--line); }
 #screen.pixel { image-rendering: pixelated; image-rendering: crisp-edges; }
 /* "Nítida": the frame is enlarged by whole pixels on the canvas (no blur), the
    browser only smooths the last bit of scaling; a light colour/contrast lift */
@@ -206,7 +206,8 @@ body.idle #bar { display: none; }
 .panel { position: absolute; z-index: 10; top: calc(72px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right)); bottom: calc(10px + env(safe-area-inset-bottom));
   width: min(380px, calc(100% - 20px)); border-radius: 24px; overflow: hidden; padding: 0;
   display: flex; flex-direction: column;
-  background: var(--glass-strong); -webkit-user-select: text; user-select: text; animation: slidein .25s ease; }
+  background: linear-gradient(165deg, var(--glass-strong), color-mix(in srgb, var(--accent) 14%, var(--glass-strong)));
+  -webkit-user-select: text; user-select: text; animation: slidein .25s ease; }
 @keyframes slidein { from { opacity: 0; transform: translateX(16px); } }
 .panel-head { display: flex; align-items: center; justify-content: space-between; flex: none;
   padding: 14px 16px 10px; border-bottom: 1px solid var(--line); }
@@ -221,7 +222,10 @@ body.idle #bar { display: none; }
 .tab.hidden, .panel-body > section.off-tab { display: none; }
 .panel h2 { font-size: 19px; margin: 0; font-weight: 700; letter-spacing: -.015em; }
 .panel h3 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin: 18px 6px 7px; }
-.group { background: var(--field); border: 1px solid var(--line); border-radius: 18px; padding: 4px 14px; }
+.group { background: var(--field); border: 1px solid var(--line); border-radius: 18px; padding: 12px 14px; }
+/* the same breathing room at the top and bottom of every group, whatever comes first */
+.group > :first-child, .panel .group > :first-child { margin-top: 0; }
+.group > :last-child, .panel .group > :last-child { margin-bottom: 0; }
 .field { display: grid; gap: 6px; margin: 12px 0; }
 .field > span { display: flex; justify-content: space-between; font-weight: 500; }
 .field output { color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -248,7 +252,7 @@ body.idle #bar { display: none; }
 .segmented button.on { background: var(--glass-strong); box-shadow: 0 2px 8px var(--shadow), inset 0 1px 0 var(--glass-hi); }
 .swatches { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 6px 0 4px; }
 .swatch { display: grid; justify-items: center; gap: 6px; background: none; border: 0; color: var(--muted); font: inherit; font-size: 11.5px; cursor: pointer; padding: 4px 0; }
-.swatch i { position: relative; width: 38px; height: 38px; border-radius: 50%; display: block; box-shadow: inset 0 1px 1px rgba(255, 255, 255, .5), 0 4px 12px rgba(0, 0, 0, .2); transition: transform .15s; }
+.swatch i { position: relative; width: 38px; height: 38px; border-radius: 50%; display: block; box-shadow: inset 0 0 0 1px var(--line); transition: transform .15s; }
 .swatch:hover i { transform: scale(1.06); }
 .swatch.on { color: var(--text); font-weight: 600; }
 /* selection ring: a whole-pixel border around the circle (a fractional outline drew lopsided on Windows) */
@@ -276,10 +280,13 @@ body.idle #bar { display: none; }
 /* ---------- fullscreen / installed app: only the game ---------- */
 body.immersive #bar { display: none; }
 body.immersive #stage { margin: 0; }
-/* iPhone home-screen app only: solid black behind the clock and the home bar.
+/* iPhone home-screen app: the strips behind the clock and the home bar are the theme's
+   own solid colour (the same as theme-color), no blurred blobs moving under the status bar
+   and no cut at the bottom. The picture and buttons stay inside the safe area (body padding).
    Fullscreen on the PC keeps the themed wallpaper around the picture. */
 body.immersive.pwa:not(.idle) .wallpaper { opacity: 0; }
-body.immersive.pwa:not(.idle), html:has(> body.immersive.pwa:not(.idle)) { background: #000; }
+body.immersive.pwa:not(.idle), html:has(> body.immersive.pwa:not(.idle)) { background: var(--bg); }
+html:has(> body.pwa) { background: var(--bg); }
 body.immersive #screen { border-radius: 0; box-shadow: none; }
 body.immersive .panel { top: calc(10px + env(safe-area-inset-top)); }
 .mini { position: absolute; top: calc(10px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right));
@@ -493,6 +500,9 @@ button.avatar { cursor: pointer; }
 .person .who { flex: 1; min-width: 0; display: grid; }
 .person .who b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .person .who small { color: var(--muted); font-size: 12px; }
+.queue-move { display: flex; gap: 4px; flex: none; }
+.queue-move .btn { width: 28px; height: 28px; padding: 0; border-radius: 8px; }
+.queue-move .btn:disabled { opacity: .35; }
 .small-btn { padding: 5px 10px; font-size: 12px; border-radius: 10px; }
 .join-box { gap: 12px; justify-items: center; width: min(100%, 360px); }
 .join-box > input, .join-box > .btn { width: 100%; box-sizing: border-box; }
@@ -504,6 +514,14 @@ button.avatar { cursor: pointer; }
 #join-pin::placeholder { letter-spacing: .1em; font-size: 16px; }
 #join-err { min-height: 1.2em; margin: 0; color: var(--bad, #e5484d); }
 #join .avatar-picker { width: 100%; }
+.crop-box { width: min(100% - 32px, 320px); display: grid; gap: 14px; justify-items: stretch; text-align: center; }
+.crop-box h2 { margin: 0; font-size: 18px; }
+.avatar-stage { position: relative; width: 240px; height: 240px; margin: 0 auto; border-radius: 18px; overflow: hidden;
+  background: #16161c; touch-action: none; cursor: grab; }
+.avatar-stage:active { cursor: grabbing; }
+.avatar-stage canvas { width: 100%; height: 100%; display: block; }
+.avatar-mask { position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 999px rgba(0, 0, 0, .55); pointer-events: none; }
+.crop-box .row .btn { flex: 1; }
 .room-qr { display: grid; justify-items: center; gap: 4px; margin: 4px 0 8px; }
 .room-qr.hidden { display: none; }
 .room-qr canvas { width: 180px; height: 180px; image-rendering: pixelated; border-radius: 10px; }
@@ -559,8 +577,19 @@ body.bar-msg-out .bar-msg, body.bar-msg-out .bar-menu { opacity: 0; transition: 
 .bar-msg-text b { color: var(--accent); white-space: nowrap; font-size: 13px; }
 .bar-msg-text span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-.room-ts { display: grid; gap: 8px; margin-bottom: 12px; }
+.room-ts { display: grid; gap: 8px; margin-bottom: 12px; padding-top: 16px; }
 .room-ts .room-qr { display: grid; gap: 8px; justify-items: center; }
 .room-ts .room-qr.hidden { display: none; }
 #room-ts-text.busy { color: var(--accent); }
 #room-host-main.dim { opacity: .45; pointer-events: none; }
+
+/* phones (not iPad/PC): the top bar has more buttons than fit; fullscreen goes
+   (the installed app is already fullscreen, and the browser has its own) */
+@media (pointer: coarse) and (max-width: 600px) {
+  #btn-full { display: none !important; }
+}
+/* the narrowest phones (Android 360 px): a little tighter so every button still fits */
+@media (pointer: coarse) and (max-width: 380px) {
+  #bar { gap: 4px; }
+  #bar .btn.icon, #btn-play { width: 33px; height: 33px; }
+}

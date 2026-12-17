@@ -51,12 +51,10 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
   <symbol id="i-rotl" viewBox="0 0 24 24"><path d="M5 9.5A7.5 7.5 0 1 1 6.6 17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M4.4 4.6v5.2h5.2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-rotr" viewBox="0 0 24 24"><path d="M19 9.5A7.5 7.5 0 1 0 17.4 17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M19.6 4.6v5.2h-5.2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M15.5 15.5l4 4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
-  <symbol id="i-touch" viewBox="0 0 24 24"><path d="M9.5 12.5V5.8a1.6 1.6 0 0 1 3.2 0v5.4m0-1.4a1.6 1.6 0 0 1 3.2 0v1.6m0-.6a1.6 1.6 0 0 1 3.1.4v3.6a5.6 5.6 0 0 1-5.6 5.6h-.7a5 5 0 0 1-3.9-1.9l-3-3.8a1.6 1.6 0 0 1 2.4-2.1l1.3 1.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-pad" viewBox="0 0 24 24"><path d="M7.2 7.5h9.6a4.6 4.6 0 0 1 4.5 3.7l.9 4.6a2.6 2.6 0 0 1-4.5 2.2l-2-2.3H8.3l-2 2.3a2.6 2.6 0 0 1-4.5-2.2l.9-4.6a4.6 4.6 0 0 1 4.5-3.7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M7.5 10.2v3M6 11.7h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="15.6" cy="10.9" r="1.1" fill="currentColor"/><circle cx="17.6" cy="12.9" r="1.1" fill="currentColor"/></symbol>
   <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3 19.2c.6-3.3 3-5.2 6-5.2s5.4 1.9 6 5.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M15.6 5.6a3 3 0 0 1 0 5.8M17.6 14.3c1.8.6 3 2.2 3.4 4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
   <symbol id="i-chat" viewBox="0 0 24 24"><path d="M5.5 5h13A2.5 2.5 0 0 1 21 7.5v7a2.5 2.5 0 0 1-2.5 2.5H11l-4.2 3.2c-.5.4-1.3 0-1.3-.6V17A2.5 2.5 0 0 1 3 14.5v-7A2.5 2.5 0 0 1 5.5 5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="8.5" cy="11" r="1.1" fill="currentColor"/><circle cx="12" cy="11" r="1.1" fill="currentColor"/><circle cx="15.5" cy="11" r="1.1" fill="currentColor"/></symbol>
   <symbol id="i-send" viewBox="0 0 24 24"><path d="M4.5 12 19.5 5l-5 14.5-2.6-6-7.4-1.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
-  <symbol id="i-touch-off" viewBox="0 0 24 24"><path d="M9.5 12.5V5.8a1.6 1.6 0 0 1 3.2 0v5.4m0-1.4a1.6 1.6 0 0 1 3.2 0v1.6m0-.6a1.6 1.6 0 0 1 3.1.4v3.6a5.6 5.6 0 0 1-5.6 5.6h-.7a5 5 0 0 1-3.9-1.9l-3-3.8a1.6 1.6 0 0 1 2.4-2.1l1.3 1.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" opacity=".55"/><path d="M4 4l16 16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
 </svg>
 
 <div class="wallpaper" aria-hidden="true"><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i></div>
@@ -70,7 +68,6 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
     <span class="chip" title="Quadros exibidos por segundo"><b id="chip-fps">–</b> fps</span>
     <span class="chip" title="Latência estimada captura → tela (sem o atraso do monitor)"><b id="chip-lat">–</b> ms</span>
   </div>
-  <button id="btn-touch" class="btn icon" title="Toque no console" aria-label="Ligar ou desligar o toque no console"><svg><use href="#i-touch"/></svg></button>
   <button id="btn-pad" class="btn icon hidden" title="Botões na tela" aria-label="Mostrar ou esconder os botões do console na tela"><svg><use href="#i-pad"/></svg></button>
   <button id="btn-play" class="btn primary" title="Iniciar/parar transmissão"><svg><use href="#i-play"/></svg><span>Iniciar</span></button>
   <button id="btn-room" class="btn icon hidden" title="Sala online: convidar e ver quem está aqui" aria-label="Sala online"><svg><use href="#i-people"/></svg><b id="room-count" class="count hidden">0</b></button>
@@ -238,7 +235,7 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
       <pre id="room-msg" class="room-msg hidden"></pre>
       <div id="room-qr-box" class="room-qr hidden"><canvas id="room-qr" width="200" height="200" aria-label="QR code do convite"></canvas>
         <p class="hint">Para quem está do seu lado: aponte a câmera do celular.</p></div>
-      <p class="hint">Quem entra pelo link vira o próximo jogador livre (P2, depois P3 e P4), com até 3 convidados. Convidado só mexe no próprio controle e só com um jogo aberto: no menu do console fica só olhando.</p>
+      <p class="hint">Quem entra pelo link vira o próximo jogador livre (P2, depois P3 e P4). Em “Na sala” dá para subir e descer essa fila. Convidado só mexe no próprio controle e só com um jogo aberto: no menu do console fica só olhando.</p>
     </div>
   </section>
   <section id="sec-room-people" class="hidden">
@@ -336,14 +333,6 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
       <label class="field"><span>Movimento</span>
         <select id="in-smooth"><option value="smooth">Suave (recomendado)</option><option value="fast">Menor atraso</option></select></label>
       <p class="hint">Suave mostra os quadros no mesmo ritmo em que o console os capturou, sem os trancos do Wi‑Fi (custa uns milissegundos de atraso, nada no console).</p>
-    </div>
-  </section>
-
-  <section data-tab="controles">
-    <h3>Toque</h3>
-    <div class="group">
-      <label class="check"><span>Tocar no console pela imagem</span><input id="in-input" type="checkbox" class="switch" checked></label>
-      <p class="hint" id="touch-hint">Toque ou clique na imagem: vira um toque na tela do console.</p>
     </div>
   </section>
 
@@ -447,6 +436,21 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
     </form>
   </div>
   <input id="avatar-file" type="file" accept="image/*" class="hidden">
+  <div id="avatar-crop" class="pin hidden" role="dialog" aria-modal="true" aria-labelledby="avatar-crop-title">
+    <div class="pin-box glass crop-box">
+      <h2 id="avatar-crop-title">Ajustar foto</h2>
+      <p class="muted small">Arraste para enquadrar. O tamanho muda o quanto da foto entra no círculo.</p>
+      <div id="avatar-stage" class="avatar-stage">
+        <canvas id="avatar-view" width="240" height="240"></canvas>
+        <div class="avatar-mask"></div>
+      </div>
+      <label class="field"><span>Tamanho</span><input id="avatar-zoom" type="range" min="0" max="1000" value="0"></label>
+      <div class="row">
+        <button id="avatar-crop-cancel" class="btn" type="button">Cancelar</button>
+        <button id="avatar-crop-ok" class="btn primary" type="button">Usar foto</button>
+      </div>
+    </div>
+  </div>
 <script src="app.js"></script>
 <script src="room.js"></script>
 <script src="saves.js"></script>

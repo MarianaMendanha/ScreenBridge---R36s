@@ -158,7 +158,10 @@ class DeviceListTest(unittest.TestCase):
         self.assertIn(("bad", "Android · 192.168.1.77"), [(l[0], l[1]) for l in lines])
         self.assertEqual(dict((k, v) for k, _, v in app.all_items())["devices"], "1 PIN errado")
         app.screen = "devices"
-        app.act("ok")  # A: clear the wrong tries
+        app.act("ok")  # A on the connected iPad disconnects it
+        self.assertFalse(any(v.get("device") == "iPad" for v in app.st["viewers"]))
+        app.act("down")  # the "apagar tentativas" row
+        app.act("ok")
         self.assertEqual(self.p.failures, [])
         canvas = menu.Canvas(menu.W, menu.H)
         app.draw(canvas)

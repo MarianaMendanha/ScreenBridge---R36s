@@ -298,7 +298,7 @@ class TestMenuScreen(unittest.TestCase):
         c = Canvas(menu.W, menu.H)
         a.draw(c)
         names = [g["name"] for g in a.game_view()]
-        self.assertEqual(names[:3], ["Crash Bash", "Mario Kart 64", "Super Bomberman 2"])
+        self.assertEqual(names[:3], ["Contra", "Crash Bash", "Cuphead"])  # A to Z: easier to find
         a.act("right")  # 2 players
         self.assertTrue(all(g["players"] == 2 and not g["link"] for g in a.game_view()))
         a.act("left")
@@ -341,7 +341,7 @@ class TestMenuScreen(unittest.TestCase):
         with mock.patch.object(menu.library, "can_launch", return_value=True):
             a.act("ok")
             self.assertFalse(a.act("ok"))
-        self.assertEqual(a.launch["name"], "Crash Bash")
+        self.assertEqual(a.launch["name"], "Contra")
 
     def test_main_menu_lists_the_games_entry(self):
         a = menu.MenuApp(controller(), demo=True)

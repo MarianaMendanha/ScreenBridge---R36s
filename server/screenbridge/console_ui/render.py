@@ -13,6 +13,11 @@ from functools import lru_cache
 from .font_data import DATA
 
 
+def mix(a, b, t):
+    """Linear blend of two RGB tuples. `t` is 0 at `a` and 1 at `b`."""
+    return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
+
+
 class Font:
     def __init__(self, size: int):
         raw = zlib.decompress(base64.b64decode("".join(DATA[size])))
@@ -51,24 +56,32 @@ def px(rgb) -> bytes:
     return bytes((b, g, r, 255))
 
 
-def _mix(a, b, t):
-    return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
+_mix = mix
 
 
 @lru_cache(maxsize=8)
 def _wallpaper(w: int, h: int, bg: tuple, accent: tuple) -> bytes:
-    """Soft colour field: a vertical wash plus two accent blooms. Cached per theme."""
+    """Flat colour field: a vertical wash plus accent blooms. Light themes get a
+    stronger wash so the page is not a white slab. Cached per theme."""
+    light = (bg[0] + bg[1] + bg[2]) / 3 > 180
     buf = bytearray(w * h * 4)
     step = 4
     for y in range(0, h, step):
         ty = y / max(1, h - 1)
-        base = _mix(bg, accent, 0.05 + 0.06 * (1 - ty))
+        if light:
+            base = _mix(bg, accent, 0.08 + 0.18 * (1 - ty))
+            cap = 0.58
+        else:
+            base = _mix(bg, accent, 0.05 + 0.06 * (1 - ty))
+            cap = 0.50
         row = bytearray()
         for x in range(0, w, step):
             tx = x / max(1, w - 1)
-            k = math.exp(-((tx - 0.12) ** 2 + (ty - 0.08) ** 2) / 0.06) * 0.42
-            k += math.exp(-((tx - 0.92) ** 2 + (ty - 0.88) ** 2) / 0.08) * 0.32
-            col = px(_mix(base, accent, min(0.5, k)))
+            k = math.exp(-((tx - 0.12) ** 2 + (ty - 0.08) ** 2) / 0.06) * (0.50 if light else 0.42)
+            k += math.exp(-((tx - 0.92) ** 2 + (ty - 0.88) ** 2) / 0.08) * (0.38 if light else 0.32)
+            if light:
+                k += math.exp(-((tx - 0.78) ** 2 + (ty - 0.16) ** 2) / 0.07) * 0.22
+            col = px(_mix(base, accent, min(cap, k)))
             row += col * step
         band = bytes(row[:w * 4])
         for dy in range(step):
@@ -117,25 +130,50 @@ class Canvas:
             o = yy * self.pitch + x0 * 4
             self.buf[o:o + len(row)] = row
 
-    def round_rect(self, x, y, w, h, rgb, r=8, lift=True):
-        # Offset copy reads as a raised card. Highlight sits on the top rim.
-        if lift and w > 16 and h > 16:
-            sh = tuple(max(0, int(c * 0.40)) for c in rgb)
-            self.round_rect(x + 2, y + 3, w, h, sh, r, lift=False)
+    def _blend_px(self, x: int, y: int, rgb, a: int) -> None:
+        if a <= 0 or not (0 <= x < self.w and 0 <= y < self.h):
+            return
+        o = y * self.pitch + x * 4
+        if a >= 255:
+            self.buf[o:o + 4] = px(rgb)
+            return
+        inv = 255 - a
+        br, bg, bb = rgb
+        self.buf[o] = (bb * a + self.buf[o] * inv) // 255
+        self.buf[o + 1] = (bg * a + self.buf[o + 1] * inv) // 255
+        self.buf[o + 2] = (br * a + self.buf[o + 2] * inv) // 255
+
+    def round_rect(self, x, y, w, h, rgb, r=8):
+        """Flat rounded rectangle. Corners are supersampled so the curve is smooth."""
+        r = int(r)
+        if r < 1 or w < 2 or h < 2:
+            self.rect(x, y, w, h, rgb)
+            return
+        r = min(r, w // 2, h // 2)
         self.rect(x + r, y, w - 2 * r, h, rgb)
-        for i in range(r):
-            # quarter-circle insets for the side strips
-            dy = r - i
-            inset = r - int((r * r - dy * dy) ** 0.5)
-            self.rect(x + inset, y + i, r - inset, 1, rgb)
-            self.rect(x + w - r, y + i, r - inset, 1, rgb)
-            self.rect(x + inset, y + h - 1 - i, r - inset, 1, rgb)
-            self.rect(x + w - r, y + h - 1 - i, r - inset, 1, rgb)
-        self.rect(x, y + r, r, h - 2 * r, rgb)
-        self.rect(x + w - r, y + r, r, h - 2 * r, rgb)
-        if lift and h > 14 and w > 2 * r + 4:
-            hi = tuple(min(255, c + int((255 - c) * 0.34)) for c in rgb)
-            self.rect(x + r, y + 1, w - 2 * r, 2, hi)
+        if h > 2 * r:
+            self.rect(x, y + r, r, h - 2 * r, rgb)
+            self.rect(x + w - r, y + r, r, h - 2 * r, rgb)
+        # Soft edge, about two pixels wide, so the curve does not stair-step.
+        for ox, oy, cx, cy in (
+            (x, y, x + r, y + r),
+            (x + w - r, y, x + w - r, y + r),
+            (x, y + h - r, x + r, y + h - r),
+            (x + w - r, y + h - r, x + w - r, y + h - r),
+        ):
+            for py in range(oy, oy + r):
+                if not 0 <= py < self.h:
+                    continue
+                for px in range(ox, ox + r):
+                    if not 0 <= px < self.w:
+                        continue
+                    dx = (px + 0.5) - cx
+                    dy = (py + 0.5) - cy
+                    dist = math.hypot(dx, dy)
+                    t = (r + 1.0 - dist) / 2.0
+                    if t <= 0:
+                        continue
+                    self._blend_px(px, py, rgb, 255 if t >= 1 else int(t * 255))
 
     def text(self, x: int, y: int, text: str, size: int, fg, bg, max_w: int | None = None, align="left") -> int:
         """Draw onto whatever is already there, so letters sit on a card or on the wallpaper."""
@@ -172,6 +210,19 @@ class Canvas:
                 xcur += adv
         return w
 
+    def stamp(self, x: int, y: int, text: str, size: int, fg, bg, align="left") -> int:
+        """Cached opaque glyphs. `bg` is painted behind the letters, so it has to match
+        the flat colour already there. Much faster than `text` on the console."""
+        if not text:
+            return 0
+        w, _h, rows = _text_rows(text, size, tuple(fg), tuple(bg))
+        if align == "center":
+            x -= w // 2
+        elif align == "right":
+            x -= w
+        self.blit(int(x), int(y), rows)
+        return w
+
     def blit(self, x: int, y: int, rows) -> None:
         """Copy pre-rendered BGRA rows (e.g. the logo) at x, y."""
         for i, row in enumerate(rows):
@@ -179,6 +230,34 @@ class Canvas:
             if 0 <= yy < self.h and 0 <= x and x + len(row) // 4 <= self.w:
                 o = yy * self.pitch + x * 4
                 self.buf[o:o + len(row)] = row
+
+    def blit_box(self, dx, dy, src, sx=0, sy=0, w=None, h=None, clip=None) -> None:
+        """Copy a rectangle from another canvas, 1:1. `clip` is (x, y, w, h) on this canvas."""
+        if w is None:
+            w = src.w
+        if h is None:
+            h = src.h
+        if w <= 0 or h <= 0:
+            return
+        x0, y0, x1, y1 = dx, dy, dx + w, dy + h
+        if clip:
+            cx, cy, cw, ch = clip
+            x0, y0 = max(x0, cx), max(y0, cy)
+            x1, y1 = min(x1, cx + cw), min(y1, cy + ch)
+        x0, y0 = max(x0, 0), max(y0, 0)
+        x1, y1 = min(x1, self.w), min(y1, self.h)
+        if x1 <= x0 or y1 <= y0:
+            return
+        sx0, sy0 = sx + (x0 - dx), sy + (y0 - dy)
+        bw = min(x1 - x0, src.w - sx0)
+        bh = min(y1 - y0, src.h - sy0)
+        if bw <= 0 or bh <= 0 or sx0 < 0 or sy0 < 0:
+            return
+        row_b = bw * 4
+        for row in range(bh):
+            s = (sy0 + row) * src.pitch + sx0 * 4
+            d = (y0 + row) * self.pitch + x0 * 4
+            self.buf[d:d + row_b] = src.buf[s:s + row_b]
 
     def qr(self, x: int, y: int, size: int, modules, dark=(0, 0, 0), light=(255, 255, 255), quiet: int = 2) -> int:
         """Draw a QR code as large as fits a size x size box, centred in it.

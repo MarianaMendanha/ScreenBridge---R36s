@@ -8,10 +8,17 @@
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import sys
 import threading
 import time
+
+if __name__ == "__main__" and not {"--screenshot", "--demo", "-h", "--help"} & set(sys.argv[1:]):
+    # The window and an opening animation first; this module (and its heavy imports) loads
+    # meanwhile in a thread, then main() runs in the same window. See splash.py.
+    from .splash import boot
+    sys.exit(boot(sys.argv[1:]))
 
 from .. import __version__
 from .. import cover
@@ -21,18 +28,34 @@ from ..pairing import Pairing
 from ..settings_store import APPEARANCES, PRESETS, THEMES
 from . import theme as themes
 from .qr import QrCode
-from .render import Canvas, font
+from .render import Canvas, font, mix
 from .thumbs import Loader
 
 W, H = 640, 480
 DEV_ROWS, DEV_ROWH = 11, 30  # "Aparelhos" screen
-GAME_ROWS, GAME_ROWH, GAME_Y0 = 5, 66, 98  # "Jogos multiplayer" screen
-COVER_W, COVER_H = 44, 58
+GAME_ROWS, GAME_ROWH, GAME_Y0 = 6, 58, 92  # "Jogos multiplayer" screen
+GAME_FOOT = 24  # its footer: lower than the others, so one more game fits
+COVER_W, COVER_H = 40, 50
 GAME_FILTERS = (("Todos", lambda g: True),
                 ("2 jogadores", lambda g: g["players"] == 2 and not g["link"]),
                 ("3 ou mais", lambda g: g["players"] >= 3 and not g["link"]),
-                ("2 consoles (link)", lambda g: g["link"]))
-SYSTEM_LABELS = {"nes": "NES", "snes": "SNES", "n64": "Nintendo 64", "gb": "Game Boy", "gbc": "Game Boy Color",
+                ("Outro console", lambda g: g["link"]))
+# Letter editor (search here, the nickname in Amigos): Left/Right pick, A adds, Y deletes, "pronto" ends.
+ED_CHARS = tuple("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") + (" ", "pronto")
+
+
+def plain(s: str) -> str:
+    """Lower case without accents, for searching names."""
+    import unicodedata
+    return unicodedata.normalize("NFKD", str(s)).encode("ascii", "ignore").decode().lower()
+
+
+def initial(name: str) -> str:
+    ch = plain(name)[:1].upper()
+    return ch if ch.isalpha() else "#"
+
+
+SYSTEM_LABELS = {"nes": "NES", "snes": "SNES", "sfc": "SNES", "n64": "Nintendo 64", "gb": "Game Boy", "gbc": "Game Boy Color",
                  "gba": "GBA", "megadrive": "Mega Drive", "genesis": "Genesis", "mastersystem": "Master System",
                  "psx": "PlayStation", "ports": "Ports", "arcade": "Arcade", "fbn": "Arcade", "mame": "Arcade",
                  "neogeo": "Neo Geo", "pcengine": "PC Engine", "gamegear": "Game Gear", "nds": "Nintendo DS",
@@ -93,14 +116,16 @@ KEY_BG = (72, 72, 84)
 _ICON_CACHE: dict = {}
 
 
-def icon_rows(name: str, bg):
-    """The button picture blended over bg, as BGRA rows for Canvas.blit (cached)."""
-    key = (name, tuple(bg))
+def icon_rows(name: str, bg, h: int = 24):
+    """The button picture blended over bg, as BGRA rows for Canvas.blit (cached).
+    h: 24 (the usual footer) or 18 (the compact one)."""
+    key = (name, tuple(bg), h)
     if key not in _ICON_CACHE:
         import base64
         import zlib
-        from .button_data import HEIGHT, ICONS
-        w, data = ICONS[name]
+        from .button_data import BY_HEIGHT
+        HEIGHT = h
+        w, data = BY_HEIGHT[h][name]
         raw = zlib.decompress(base64.b64decode(data))
         br, bgc, bb = bg
         rows = []
@@ -116,39 +141,97 @@ def icon_rows(name: str, bg):
     return _ICON_CACHE[key]
 
 
-def draw_button(c, cx: int, cy: int, name: str, bg) -> int:
+def _cov(c, x: int, y: int, rgb, a: float) -> None:
+    if a > 0:
+        c._blend_px(int(round(x)), int(round(y)), rgb, 255 if a >= 1 else int(a * 255))
+
+
+def _disc(c, cx: float, cy: float, r: float, rgb) -> None:
+    """Filled circle. The edge is a one-pixel ramp, so it does not stair-step."""
+    pad = int(r + 2)
+    for yy in range(int(cy) - pad, int(cy) + pad + 1):
+        for xx in range(int(cx) - pad, int(cx) + pad + 1):
+            d = math.hypot(xx + 0.5 - cx, yy + 0.5 - cy)
+            _cov(c, xx, yy, rgb, min(1.0, r + 0.75 - d))
+
+
+def _tri(c, x: float, y: int, w: float, h: int, rgb) -> None:
+    """Filled triangle, apex on top. Each row's edges are fractional, not steps."""
+    for row in range(h):
+        half = (w / 2) * ((row + 0.5) / h)
+        cx = x + w / 2
+        left, right = cx - half, cx + half
+        for px in range(int(math.floor(left)), int(math.ceil(right))):
+            overlap = min(px + 1, right) - max(float(px), left)
+            _cov(c, px, y + row, rgb, overlap)
+
+
+def _tab_icon(c, x: int, y: int, kind: str, rgb, bg) -> None:
+    """16×16 icon for the side rail. Diagonals and circles are anti-aliased."""
+    x, y = int(round(x)), int(round(y))
+    if kind == "home":
+        _tri(c, x, y + 1, 16, 8, rgb)
+        c.rect(x + 3, y + 8, 10, 7, rgb)
+        c.rect(x + 6, y + 11, 4, 4, bg)
+    elif kind == "link":
+        _disc(c, x + 4.5, y + 8, 2.6, rgb)
+        c.round_rect(x + 4, y + 6, 8, 4, rgb, 2)
+        _disc(c, x + 11.5, y + 8, 2.6, rgb)
+    elif kind == "people":
+        _disc(c, x + 11.5, y + 4.5, 2.4, rgb)            # the friend behind
+        c.round_rect(x + 8, y + 8, 8, 6, rgb, 3)
+        _disc(c, x + 5.5, y + 5.5, 3.6, bg)               # a gap, then the one in front
+        _disc(c, x + 5.5, y + 5.5, 2.6, rgb)
+        c.round_rect(x, y + 9, 12, 7, bg, 3)
+        c.round_rect(x + 1, y + 10, 10, 6, rgb, 3)
+    elif kind == "image":
+        c.round_rect(x + 1, y + 2, 14, 12, rgb, 3)
+        c.round_rect(x + 3, y + 4, 10, 8, bg, 2)
+        _disc(c, x + 6, y + 7, 1.5, rgb)
+        _tri(c, x + 5, y + 9, 8, 4, rgb)
+    else:
+        for i, kx in enumerate((4, 11, 7)):
+            yy = y + 2 + i * 5
+            c.round_rect(x + 1, yy, 14, 2, rgb, 1)
+            _disc(c, x + kx, yy + 1, 2.2, rgb)
+
+
+def draw_button(c, cx: int, cy: int, name: str, bg, h: int = 24) -> int:
     """One button centred at cx, cy (pictures of the console's buttons); returns its width.
-    up-down / left-right: a d-pad with those arms lit."""
-    from .button_data import HEIGHT, ICONS
-    if name in ICONS:
-        w, rows = icon_rows(name, bg)
-        c.blit(cx - w // 2, cy - HEIGHT // 2, rows)
+    up-down / left-right: a d-pad with those arms lit. h: 24, or 18 for the compact footer."""
+    from .button_data import BY_HEIGHT
+    if name in BY_HEIGHT[h]:
+        w, rows = icon_rows(name, bg, h)
+        c.blit(cx - w // 2, cy - h // 2, rows)
         return w
     if name in ("updown", "leftright", "dpad"):
-        s, t = 22, 8
+        s, t = (22, 8) if h >= 24 else (16, 6)
         c.rect(cx - t // 2, cy - s // 2, t, s, KEY_BG)
         c.rect(cx - s // 2, cy - t // 2, s, t, KEY_BG)
         hi = (240, 240, 246)
         if name == "updown":
-            c.rect(cx - t // 2 + 1, cy - s // 2, t - 2, 6, hi)
-            c.rect(cx - t // 2 + 1, cy + s // 2 - 6, t - 2, 6, hi)
+            a = 6 if h >= 24 else 4
+            c.rect(cx - t // 2 + 1, cy - s // 2, t - 2, a, hi)
+            c.rect(cx - t // 2 + 1, cy + s // 2 - a, t - 2, a, hi)
         elif name == "leftright":
-            c.rect(cx - s // 2, cy - t // 2 + 1, 6, t - 2, hi)
-            c.rect(cx + s // 2 - 6, cy - t // 2 + 1, 6, t - 2, hi)
+            a = 6 if h >= 24 else 4
+            c.rect(cx - s // 2, cy - t // 2 + 1, a, t - 2, hi)
+            c.rect(cx + s // 2 - a, cy - t // 2 + 1, a, t - 2, hi)
         return s
-    w = font(16).width(name) + (18 if len(name) > 2 else 14)
-    h = 22
-    c.round_rect(cx - w // 2, cy - h // 2, w, h, KEY_BG, h // 2 if len(name) > 2 else 6)
-    c.text(cx, cy - 11, name, 16, (255, 255, 255), KEY_BG, align="center")
+    fs = 16 if h >= 24 else 14
+    w = font(fs).width(name) + (18 if len(name) > 2 else 14)
+    ph = h - 2
+    c.round_rect(cx - w // 2, cy - ph // 2, w, ph, KEY_BG, ph // 2 if len(name) > 2 else 6)
+    text_mid(c, cx, cy, name, fs, (255, 255, 255), KEY_BG, align="center")
     return w
 
 
 HINT_WORDS = {"Cima/Baixo": "updown", "↑↓": "updown", "Esq/Dir": "leftright", "←→": "leftright",
-              "A": "A", "B": "B", "SELECT": "SELECT", "START": "START", "L1/R1": "L1/R1"}
+              "A": "A", "B": "B", "X": "X", "Y": "Y", "SELECT": "SELECT", "START": "START", "L1/R1": "L1/R1"}
 
 
 def hint_parts(hint: str) -> list:
-    """'Cima/Baixo escolher   A usar   SELECT voltar' -> [(["updown"], "escolher"), (["A"], "usar"), ...].
+    """'Cima/Baixo escolher   A usar   B voltar' -> [(["updown"], "escolher"), (["A"], "usar"), ...].
     Pieces with no button stay plain text."""
     parts = []
     for piece in [p.strip() for p in hint.split("   ") if p.strip()]:
@@ -164,42 +247,57 @@ def hint_parts(hint: str) -> list:
     return parts
 
 
-def draw_hint(c, hint: str, y: int, bg, fg) -> None:
-    """The footer: button icons followed by what they do, centred."""
+def draw_hint(c, hint: str, y: int, bg, fg, gap: int = 18, small: bool = False) -> None:
+    """The footer: button icons followed by what they do, centred.
+    small: 18 px buttons and 14 px text (the compact footer of Jogos multiplayer)."""
     from .render import font
-    f = font(16)
-    gap, pad = 18, 6
+    fs, bh = (14, 18) if small else (16, 24)
+    f = font(fs)
+    pad = 4 if small else 6
 
-    from .button_data import ICONS
+    from .button_data import BY_HEIGHT
+    ICONS = BY_HEIGHT[bh]
 
     def bw(b):
         if b == "L1/R1":
             return bw("L1") + 4 + bw("R1")
         if b in ICONS:
             return ICONS[b][0]
-        return 22
+        return 22 if bh >= 24 else 16
     items = []
     for buttons, label in hint_parts(hint):
         w = sum(bw(b) for b in buttons) + 4 * max(0, len(buttons) - 1) + (pad if buttons else 0) + f.width(label)
         items.append((buttons, label, w))
     total = sum(w for *_, w in items) + gap * max(0, len(items) - 1)
+    while total > W - 12 and gap > 6:  # a long hint: closer together before it runs off the screen
+        gap -= 2
+        total = sum(w for *_, w in items) + gap * max(0, len(items) - 1)
     x = (W - total) // 2
     for buttons, label, w in items:
         for b in buttons:
             if b == "L1/R1":
-                x += draw_button(c, x + bw("L1") // 2, y, "L1", bg) + 4
-                x += draw_button(c, x + bw("R1") // 2, y, "R1", bg) + 4
+                x += draw_button(c, x + bw("L1") // 2, y, "L1", bg, bh) + 4
+                x += draw_button(c, x + bw("R1") // 2, y, "R1", bg, bh) + 4
                 continue
-            draw_button(c, x + bw(b) // 2, y, b, bg)
+            draw_button(c, x + bw(b) // 2, y, b, bg, bh)
             x += bw(b) + 4
         if buttons:
             x += pad - 4
-        x += c.text(x, y - 11, label, 16, fg, bg) + gap
+        x += text_mid(c, x, y, label, fs, fg, bg) + gap
 
 
 PRESET_ORDER = list(PRESETS)
 SHORT = {"equilibrado": "Equilibrado", "fluido": "Fluido (60 fps)", "latencia": "Latência mínima", "economia": "Economia",
          "qualidade": "Qualidade máx.", "personalizado": "Personalizado"}
+# Name and one line of what it changes, shown together in the quality dialog.
+PRESET_HELP = {
+    "equilibrado": ("Equilibrado", "30 fps, imagem boa. O padrão para a maioria dos jogos."),
+    "fluido": ("Fluido", "60 fps. Para jogos de ação; gasta mais o console e o Wi-Fi."),
+    "latencia": ("Latência mínima", "30 fps com menos atraso. Para uma rede boa ou cabo."),
+    "economia": ("Economia", "20 fps, imagem pela metade. Jogos pesados e bateria."),
+    "qualidade": ("Qualidade máxima", "30 fps, cor mais fiel. A imagem fica maior na rede."),
+    "personalizado": ("Personalizado", "Os números foram editados na configuração."),
+}
 UPD_DEMO = {"state": "available", "msg": "", "stage": "", "frac": 0.0,
             "info": {"current": __version__, "newer": True, "size": 7300000,
                      "latest": ".".join(__version__.split(".")[:2] + [str(int(__version__.split(".")[2]) + 1)])
@@ -208,7 +306,11 @@ UPD_DEMO = {"state": "available", "msg": "", "stage": "", "frac": 0.0,
 TABS = (("Início", ("power", "games", "qr", "quit")),
         ("Conexão", ("conn", "pin", "devices", "auto")),
         ("Imagem", ("preset", "theme")),
-        ("Sistema", ("update", "diag")))
+        ("Sistema", ("update", "diag")),
+        ("Amigos", ()))   # rows from friends.json: see friend_items()
+TAB_ICONS = ("home", "link", "image", "sliders", "people")
+FRIEND_ROWS = 6  # what fits in the sheet
+ANIM = 0.32  # tab slide and selection pill, seconds
 CONN_LABELS = {"wifi": "Wi-Fi", "ethernet": "Cabo de rede", "usb": "Cabo USB", "hotspot": "Rede do console"}
 BADGES = {"active": "EM USO", "chosen": "ESCOLHIDO", "ready": "PRONTO", "possible": "POSSÍVEL", "unavailable": "INDISPONÍVEL"}
 CONN_DEMO = {"mode": "wifi", "message": "", "peers": [], "options": [
@@ -250,13 +352,66 @@ def wrap(text: str, size: int, max_w: int, lines: int = 2) -> list:
     return out
 
 
+def status_lines(text: str, width: int, size: int = 16, lines: int = 2) -> list:
+    """The QR status. A break on '·' is used only when each side fits on one
+    line. Otherwise the words flow onto the next line instead of being cut."""
+    f = font(size)
+    bits = [p.strip() for p in text.split("·") if p.strip()]
+    if 1 < len(bits) <= lines and all(f.width(b) <= width for b in bits):
+        return bits
+    return wrap(text, size, width, lines)
+
+
+_INK_MID: dict = {}
+
+
+def ink_mid(size: int, text: str) -> float:
+    """Vertical center of the drawn glyphs, measured from the top of the font box."""
+    key = (size, text)
+    hit = _INK_MID.get(key)
+    if hit is not None:
+        return hit
+    f = font(size)
+    top, bot, seen = f.height, 0, False
+    for ch in text:
+        w, _adv, alpha = f.glyphs.get(ch, f.fallback)
+        for yy in range(f.height):
+            row = alpha[yy * w:(yy + 1) * w]
+            if any(a >= 16 for a in row):
+                if yy < top:
+                    top = yy
+                if yy > bot:
+                    bot = yy
+                seen = True
+    mid = ((top + bot) / 2) if seen else f.height / 2
+    _INK_MID[key] = mid
+    return mid
+
+
+def text_mid(c, x, cy, text, size, fg, bg, max_w=None, align="left") -> int:
+    """Draw `text` so its ink sits on the horizontal line `cy`."""
+    return c.text(x, int(round(cy - ink_mid(size, text))), text, size, fg, bg, max_w=max_w, align=align)
+
+
 class MenuApp:
     def __init__(self, ctl: Controller, demo: bool = False):
         self.ctl = ctl
         self.demo = demo
         self.sel = 0
         self.tab = 0
+        self.tab_from = 0.0
+        self.tab_t0 = 0.0
+        self.sel_from = 0.0
+        self.sel_t0 = 0.0
+        self.slide = None  # page slide: from tab, to tab, start time, direction, outgoing row
+        self._sheets: dict = {}
+        self._static_sheets: dict = {}
+        self._chromes = {}  # chrome signature -> Canvas (baked ahead while idle, see prebake)
         self.screen = "main"
+        self.pick = None          # "preset" or "theme" while that dialog is open
+        self.pick_i = 0
+        self.pick_side = 0        # theme dialog: 0 escuro, 1 claro
+        self.pick_saved = None
         self.toast = ("", 0.0, TEXT)
         self.st = self._demo_status() if demo else ctl.status()
         use_theme(self.st.get("ui"))
@@ -283,12 +438,19 @@ class MenuApp:
         self.qr_page = 0  # "QR code e endereço": 0 = home network, 1 = Tailscale (from anywhere), room
         self.funnel_st = {"available": True, "on": False, "url": "https://r36s.tail1a2b3.ts.net/"} if demo else None
         self.dev_top = 0  # first line shown on the "Aparelhos" screen
+        self.dev_sel = 0  # line the cursor sits on (a connected device, or "apagar tentativas")
         # "Jogos multiplayer": the cards' games (library.py), the list's cursor and its options
         self.games = list(GAMES_DEMO) if demo else (library.load_cache()[1] or None)
         self.games_scanning = False
         self.g_sel = self.g_top = self.g_filter = 0
         self.g_all = False  # also games with one player or an unknown count
         self.g_menu = None  # index in the options of the selected game, None = closed
+        self.g_sys = None     # only this system's games (X opens the chooser), None = all
+        self.g_sys_pick = None  # index in the system chooser while it is open
+        self.g_query = ""     # name search (Y), live
+        self.g_edit = None    # index in ED_CHARS while the search line is being typed
+        self.init_friends()
+        self.g_jump = ("", 0.0)  # letter shown big after L1/R1, until
         self.launch = None  # the game to start when the menu closes
         self.thumbs = Loader(COVER_W, COVER_H, on_ready=self._redraw)
 
@@ -300,9 +462,9 @@ class MenuApp:
                 "profile": {"preset": "equilibrado", "stylus": "off"}, "platform": "Arch R", "capture_error": None,
                 "ui": {"theme": "ametista", "appearance": "dark"}, "connection": {"mode": "wifi"},
                 "alt_port": 80, "visitors": [{"ip": "192.168.1.23", "kind": "ws", "device": "iPad", "ago": 4}],
-                "viewers": [{"device": "iPad", "ip": "192.168.1.23", "since": int(time.time()) - 754,
+                "viewers": [{"id": "c1", "device": "iPad", "ip": "192.168.1.23", "since": int(time.time()) - 754,
                              "watching": True, "pin": True, "app": False},
-                            {"device": "Windows", "ip": "192.168.1.40", "since": int(time.time()) - 20,
+                            {"id": "c2", "device": "Windows", "ip": "192.168.1.40", "since": int(time.time()) - 20,
                              "watching": False, "pin": False, "app": False}]}
 
     def _redraw(self):
@@ -311,6 +473,8 @@ class MenuApp:
     # -- items -------------------------------------------------------------------
     def items(self):
         """The current tab's rows (key, label, value)."""
+        if TABS[self.tab % len(TABS)][0] == "Amigos":
+            return self.friend_items()
         keys = TABS[self.tab % len(TABS)][1]
         rows = {it[0]: it for it in self.all_items()}
         return [rows[k] for k in keys if k in rows]
@@ -338,6 +502,406 @@ class MenuApp:
             ("diag", "Diagnóstico", ""),
             ("quit", "Sair", ""),
         ]
+
+    # -- Amigos (friends.py): list with presence, add by code, nickname, calls ------------
+    def init_friends(self):
+        self.fr = None
+        self.f_pres = {}           # friend id -> "online" / "off" / "away"
+        self.f_text, self.f_edit, self.f_mode = "", 0, None   # editor: "nick" or "code"
+        self.f_known = set()       # requests and calls already announced
+        self.f_joined = set()      # friends' connections already announced ("entrou como P2")
+        self.f_next_poll = 0.0
+        self.f_next_presence = 0.0
+        self.f_sig = None
+        self.f_rm = ("", 0.0)      # Y twice removes a friend
+        self.padmode = None        # FriendPad while this console is a friend's player 2
+        self.f_link = None         # (game, friend index) while choosing who to call for a cable link
+        self.f_match = {}          # call id -> "same" / "different" / "missing" (the friend's ROM here)
+        self.f_server = None
+
+    def friends_store(self):
+        if self.fr is None:
+            from ..friends import Friends
+            from .. import config as config_mod
+            if self.demo:
+                import tempfile
+                from pathlib import Path
+                path = Path(tempfile.mkdtemp()) / "friends.json"
+            else:
+                path = config_mod.PROJECT_ROOT / "config" / "friends.json"
+            try:
+                self.fr = Friends(path)
+            except OSError:
+                return None
+            if self.demo:
+                with self.fr.edit() as d:
+                    d["me"]["nick"], d["me"]["code"] = "Mariana", "K7PX4M"
+                    d["friends"] = {"a1b2c3d4e5f60718": {"nick": "Lucas", "host": "100.64.0.2", "since": 0},
+                                    "0f1e2d3c4b5a6978": {"nick": "Bia", "host": "100.64.0.3", "since": 0}}
+                    d["incoming"] = {"1122334455667788": {"nick": "Rafa", "host": "100.64.0.4", "t": time.time()}}
+                self.f_pres = {"a1b2c3d4e5f60718": "online", "0f1e2d3c4b5a6978": "away"}
+        return self.fr
+
+    def friend_items(self) -> list:
+        from ..friends import PRESENCE_TEXT
+        fr = self.friends_store()
+        if not fr:
+            return [("f_none", "Amigos indisponíveis", "")]
+        d, me = fr.data, fr.me
+        rows = []
+        for fid, cl in d.get("calls", {}).items():
+            if cl.get("link"):
+                from ..friends import LINK_TEXT
+                game = (cl.get("game") or {}).get("name") or "um jogo"
+                rows.append(("call:" + fid, f"{cl.get('nick', 'Amigo')}: cabo link em {game}",
+                             LINK_TEXT.get(self.f_match.get(fid), "conferindo…")))
+            else:
+                rows.append(("call:" + fid, f"{cl.get('nick', 'Amigo')} quer jogar", "A entrar"))
+        for fid, rq in d.get("incoming", {}).items():
+            rows.append(("inc:" + fid, f"{rq.get('nick', 'Amigo')} quer ser seu amigo", "A aceitar"))
+        for fid, f in sorted(d.get("friends", {}).items(), key=lambda kv: kv[1].get("nick", "").lower()):
+            rows.append(("friend:" + fid, f.get("nick", "Amigo"), PRESENCE_TEXT.get(self.f_pres.get(fid), "…")))
+        room = FRIEND_ROWS - 3
+        if len(rows) > room:
+            rows = rows[:room - 1] + [("f_more", f"+{len(rows) - room + 1} amigos", "")]
+        if not rows:
+            rows.append(("f_empty", "Nenhum amigo ainda", ""))
+        return rows + [("f_add", "Adicionar amigo", ""), ("f_nick", "Meu apelido", me.get("nick", "")),
+                       ("f_code", "Meu código", me.get("code", ""))]
+
+    def on_friends_tab(self) -> bool:
+        return self.screen == "main" and TABS[self.tab % len(TABS)][0] == "Amigos"
+
+    def _act_friends(self, key: str, action: str) -> None:
+        fr = self.friends_store()
+        if not fr or self.demo and action == "ok" and key.startswith(("friend:", "call:")):
+            if self.demo:
+                self.notify("Demonstração: sem outro console", MUTED)
+            return
+        me = fr.me
+        if key == "f_nick" and action == "ok":
+            self._open_fedit("nick", me.get("nick", ""))
+        elif key == "f_add" and action == "ok":
+            self._open_fedit("code", "")
+        elif key == "f_code" and action == "ok":
+            self.notify(f"Código novo: {fr.regenerate_code()}. O anterior não vale mais.", OK)
+        elif key.startswith("inc:") and action in ("ok", "y"):
+            fid = key[4:]
+            self.run_bg(lambda: self._answer_request(fid, action == "ok"))
+        elif key.startswith("call:") and action == "ok" and (fr.data["calls"].get(key[5:]) or {}).get("link"):
+            fid = key[5:]
+            cl = fr.data["calls"][fid]
+            game = (cl.get("game") or {}).get("name") or "o jogo"
+            m = self.f_match.get(fid)
+            fr.drop_call(fid)
+            if m == "same":
+                self.notify(f"Mesmo jogo: abra {game} aqui. O cabo pela internet ainda não existe.", OK)
+            elif m == "different":
+                self.notify(f"Seu {game} é outra versão (outra ROM): o cabo link não funcionaria", BAD)
+            else:
+                self.notify(f"Você não tem {game} neste console", BAD)
+        elif key.startswith("call:") and action == "ok":
+            self.join_call(key[5:])
+        elif key.startswith("call:") and action == "y":
+            fid = key[5:]
+            fr.drop_call(fid)
+            host = (fr.data["friends"].get(fid) or {}).get("host")
+            if host:
+                threading.Thread(target=lambda: friends_post(host, "/friends/hangup", {"id": me["id"]}),
+                                 daemon=True).start()
+            self.notify("Convite recusado", MUTED)
+        elif key.startswith("friend:") and action == "ok":
+            fid = key[7:]
+            self.run_bg(lambda: self._call_friend(fid))
+        elif key.startswith("friend:") and action == "y":
+            fid = key[7:]
+            nick = (fr.data["friends"].get(fid) or {}).get("nick", "Amigo")
+            if self.f_rm[0] == fid and time.monotonic() - self.f_rm[1] < 3:
+                fr.remove(fid)
+                self.f_rm = ("", 0.0)
+                self.notify(f"{nick} saiu da sua lista", MUTED)
+            else:
+                self.f_rm = (fid, time.monotonic())
+                self.notify(f"Y de novo para tirar {nick} da lista", BAD)
+
+    def _answer_request(self, fid: str, yes: bool):
+        fr = self.friends_store()
+        req = fr.accept_incoming(fid) if yes else fr.refuse_incoming(fid)
+        if not req:
+            return False, "Esse pedido expirou"
+        friends_post(req["host"], "/friends/answer", {"id": fr.me["id"], "ok": yes, "nick": fr.me["nick"]})
+        return True, (f"{req['nick']} agora é seu amigo" if yes else "Pedido recusado")
+
+    def _send_request(self, code: str):
+        from ..friends import find_by_code
+        fr = self.friends_store()
+        if code == fr.me.get("code"):
+            return False, "Esse é o código deste console"
+        peers = tailnet_peers()
+        if peers is None:
+            return False, "Ligue o Tailscale (QR code e endereço > Sala online) para achar amigos"
+        found = find_by_code(code, peers, send=friends_post)
+        if not found:
+            return False, "Nenhum console com esse código está ligado no seu Tailscale agora"
+        st, r = friends_post(found["host"], "/friends/request",
+                             {"code": code, "id": fr.me["id"], "nick": fr.me["nick"]})
+        if st != 200 or not r.get("ok"):
+            return False, f"{found['nick']} não aceitou o pedido agora; tente de novo"
+        fr.asked(found["id"], found["nick"], found["host"])
+        if r.get("already"):
+            fr.handle("/friends/answer", {"id": found["id"], "ok": True, "nick": found["nick"]})
+            return True, f"{found['nick']} já era seu amigo"
+        return True, f"Pedido enviado. Confirme no console de {found['nick']} (Amigos > A)"
+
+    def _call_friend(self, fid: str):
+        fr = self.friends_store()
+        f = fr.data["friends"].get(fid)
+        if not f:
+            return False, "Esse amigo não está mais na lista"
+        if not self.st.get("running"):
+            ok, msg = self.ctl.start()   # the friend plays through this console's stream server
+            if not ok:
+                return False, msg
+        key = fr.make_key(fid)
+        st, r = friends_post(f["host"], "/friends/call", {"id": fr.me["id"], "key": key, "port": 8090})
+        if st == 200 and r.get("ok"):
+            return True, f"Chamando {f['nick']}… quando entrar, abra o jogo neste console"
+        return False, f"{f['nick']} não respondeu: o ScreenBridge dele está desligado ou fora do Tailscale"
+
+    def join_call(self, fid: str) -> None:
+        from .friend_pad import FriendPad
+        fr = self.friends_store()
+        cl = fr.data["calls"].get(fid)
+        f = fr.data["friends"].get(fid)
+        if not cl or not f:
+            self.notify("Esse convite expirou", BAD)
+            return
+        fr.drop_call(fid)
+        self.padmode = FriendPad(f.get("nick", "Amigo"), f["host"], int(cl.get("port") or 8090), cl.get("key", ""))
+        self.padmode.start()
+        self.pad_state = None
+        self.screen = "padmode"
+        self.dirty = True
+
+    def check_padmode(self) -> None:
+        p = self.padmode
+        if p is None:
+            return
+        if p.state != getattr(self, "pad_state", None):
+            self.pad_state = p.state
+            self.dirty = True
+        if p.done:
+            msg = (f"Não deu para entrar: {p.error}" if p.error and p.state == "ended" and not p.ws
+                   else p.error or f"Você saiu do jogo de {p.nick}")
+            self.padmode = None
+            self.screen = "main"
+            self.notify(msg, BAD if p.error else OK)
+
+    def _open_fedit(self, mode: str, text: str) -> None:
+        self.f_mode, self.f_text, self.f_edit = mode, text, 0
+        self.screen = "fedit"
+
+    def _act_fedit(self, action: str) -> None:
+        from ..friends import ALPHABET, CODE_LEN
+        n = len(ED_CHARS)
+        code = self.f_mode == "code"
+        if action == "left":
+            self.f_edit = (self.f_edit - 1) % n
+        elif action == "right":
+            self.f_edit = (self.f_edit + 1) % n
+        elif action == "y":
+            self.f_text = self.f_text[:-1]
+        elif action == "back":
+            self.screen = "main"
+        elif action == "ok":
+            ch = ED_CHARS[self.f_edit]
+            if ch == "pronto":
+                self._fedit_done()
+            elif code:
+                if ch not in ALPHABET:
+                    self.notify("Os códigos não usam I, O, 0, 1 nem espaço", BAD)
+                elif len(self.f_text) < CODE_LEN:
+                    self.f_text += ch
+                    if len(self.f_text) == CODE_LEN:
+                        self.f_edit = ED_CHARS.index("pronto")
+            elif len(self.f_text) < 16:
+                self.f_text += ch if not self.f_text or self.f_text[-1] == " " else ch.lower()
+
+    def _fedit_done(self) -> None:
+        from ..friends import CODE_LEN
+        fr = self.friends_store()
+        if self.f_mode == "nick":
+            if self.f_text.strip():
+                self.notify("Apelido: " + fr.set_nick(self.f_text.strip()), OK)
+            self.screen = "main"
+            return
+        if len(self.f_text) != CODE_LEN:
+            self.notify(f"O código tem {CODE_LEN} letras", BAD)
+            return
+        code = self.f_text
+        self.screen = "main"
+        self.run_bg(lambda: self._send_request(code))
+
+    def poll_friends(self) -> None:
+        """Every 2 s: requests and calls that arrived (a toast on any tab), friends that joined
+        this console as P2, and the presence of each friend while the Amigos tab is open."""
+        now = time.monotonic()
+        if self.demo or now < self.f_next_poll:
+            return
+        self.f_next_poll = now + 2.0
+        fr = self.friends_store()
+        if not fr:
+            return
+        try:
+            d = fr.reload()
+        except OSError:
+            return
+        for fid, cl in d.get("calls", {}).items():
+            if ("call", fid, cl.get("t")) not in self.f_known:
+                self.f_known.add(("call", fid, cl.get("t")))
+                if cl.get("link"):
+                    self.f_match.pop(fid, None)
+                    threading.Thread(target=self._match_link, args=(fid, cl.get("game") or {}), daemon=True).start()
+                    self.notify(f"{cl.get('nick', 'Amigo')} chamou para cabo link: veja em Amigos", OK)
+                else:
+                    self.notify(f"{cl.get('nick', 'Amigo')} quer jogar: Amigos > A para entrar", OK)
+        for fid, rq in d.get("incoming", {}).items():
+            if ("inc", fid, rq.get("t")) not in self.f_known:
+                self.f_known.add(("inc", fid, rq.get("t")))
+                self.notify(f"{rq.get('nick', 'Amigo')} quer ser seu amigo: veja em Amigos", OK)
+        for v in self.st.get("viewers") or []:
+            if v.get("friend") and v.get("id") not in self.f_joined:
+                self.f_joined.add(v.get("id"))
+                self.notify(f"{v.get('device') or 'Seu amigo'} entrou como P2. Abra o jogo neste console.", OK)
+        if self.on_friends_tab() and now >= self.f_next_presence and d.get("friends"):
+            self.f_next_presence = now + 15.0
+            threading.Thread(target=self._presence, daemon=True).start()
+        sig = (tuple(d.get("calls", {})), tuple(d.get("incoming", {})), tuple(d.get("friends", {})),
+               tuple(sorted(self.f_pres.items())), d["me"].get("nick"), d["me"].get("code"))
+        if sig != self.f_sig:
+            self.f_sig = sig
+            self.dirty = True
+
+    def _match_link(self, fid: str, game: dict) -> None:
+        """Is the friend's ROM (by sha256) on this console? Only hashes, the ROM never travels."""
+        from ..friends import same_rom
+        try:
+            games = self.games if self.games is not None else library.refresh()[0]
+            self.f_match[fid] = same_rom(game, games)[0]
+        except Exception:  # noqa: BLE001
+            self.f_match[fid] = "missing"
+        self.f_sig = None
+        self.f_next_poll = 0.0
+
+    def _link_friends(self) -> list:
+        fr = self.friends_store()
+        return sorted((fr.data.get("friends") or {}).items(), key=lambda kv: kv[1].get("nick", "").lower())
+
+    def _act_flink(self, action: str) -> None:
+        g, i = self.f_link
+        rows = self._link_friends()
+        if not rows:
+            self.screen, self.f_link = "games", None
+            return
+        if action in ("up", "down"):
+            self.f_link = (g, (i + (-1 if action == "up" else 1)) % len(rows))
+        elif action == "back":
+            self.screen, self.f_link = "games", None
+        elif action == "ok":
+            fid, f = rows[i % len(rows)]
+            self.screen, self.f_link = "games", None
+            self.run_bg(lambda: self._call_link(fid, f, g))
+
+    def _call_link(self, fid: str, f: dict, g: dict):
+        from ..friends import link_game
+        fr = self.friends_store()
+        info = link_game(g)   # name, system and the ROM's sha256 (a few seconds for a big ROM)
+        if not info["sha256"]:
+            return False, "Não deu para ler a ROM deste jogo"
+        st, r = friends_post(f["host"], "/friends/call", {"id": fr.me["id"], "key": "", "port": 8090,
+                                                          "link": True, "game": info})
+        if st == 200 and r.get("ok"):
+            return True, f"Chamei {f['nick']} para cabo link em {info['name']}"
+        return False, f"{f['nick']} não respondeu: o ScreenBridge dele está desligado ou fora do Tailscale"
+
+    def _draw_flink(self, c: Canvas) -> None:
+        from ..friends import PRESENCE_TEXT
+        g, sel = self.f_link
+        c.text(24, 70, "Chamar amigo (cabo link)", 20, TEXT, BG)
+        for i, t in enumerate(wrap(f"{g['name']}: o amigo vê se tem a mesma ROM (só o código dela é enviado, "
+                                   "nunca o jogo).", 16, W - 48, 2)):
+            c.text(24, 102 + i * 22, t, 16, MUTED, BG)
+        rows = self._link_friends()
+        y = 160
+        for i, (fid, f) in enumerate(rows[:6]):
+            on = i == sel % max(1, len(rows))
+            bg = ACCENT if on else PANEL
+            c.round_rect(16, y, W - 32, 44, bg, 12)
+            text_mid(c, 32, y + 22, f.get("nick", "Amigo"), 20, DARK if on else TEXT, bg)
+            pres = PRESENCE_TEXT.get(self.f_pres.get(fid), "")
+            if pres:
+                text_mid(c, W - 32, y + 22, pres, 16, DARK if on else (OK if pres == "online" else MUTED), bg,
+                         align="right")
+            y += 50
+
+    def _presence(self) -> None:
+        from ..friends import presence
+        fr = self.friends_store()
+        peers = tailnet_peers() or []
+        for fid, f in list(fr.data.get("friends", {}).items()):
+            self.f_pres[fid] = presence(f, fr.me["id"], peers, send=friends_post)
+        self.f_next_poll = 0.0  # show it now
+
+    def start_friend_server(self) -> None:
+        from ..friends import serve
+        fr = self.friends_store()
+        if fr and not self.demo:
+            self.f_server = serve(fr)
+
+    def _draw_fedit(self, c: Canvas) -> None:
+        code = self.f_mode == "code"
+        c.text(24, 70, "Adicionar amigo" if code else "Meu apelido", 20, TEXT, BG)
+        sub = ("Digite o código do console do amigo (ele vê em Amigos > Meu código). Os dois consoles "
+               "precisam estar no mesmo Tailscale." if code else "Como seus amigos veem este console.")
+        for i, t in enumerate(wrap(sub, 16, W - 48, 2)):
+            c.text(24, 102 + i * 22, t, 16, MUTED, BG)
+        c.round_rect(16, 160, W - 32, 70, PANEL, 14)
+        if code:
+            from ..friends import CODE_LEN
+            cell = 52
+            x0 = W // 2 - (CODE_LEN * cell) // 2
+            for i in range(CODE_LEN):
+                ch = self.f_text[i] if i < len(self.f_text) else ""
+                c.round_rect(x0 + i * cell + 4, 170, cell - 8, 50, ACCENT if i == len(self.f_text) else LINE, 10)
+                c.round_rect(x0 + i * cell + 6, 172, cell - 12, 46, PANEL, 9)
+                if ch:
+                    text_mid(c, x0 + i * cell + cell // 2, 195, ch, 30, TEXT, PANEL, align="center")
+        else:
+            shown = self.f_text or "…"
+            text_mid(c, W // 2, 195, shown + ("|" if len(self.f_text) < 16 else ""), 30, TEXT, PANEL,
+                     max_w=W - 64, align="center")
+        self._draw_letters(c, 262, self.f_edit)
+
+    def _draw_padmode(self, c: Canvas) -> None:
+        p = self.padmode
+        if p is None:
+            return
+        c.text(W // 2, 96, "Controle do P2", 30, TEXT, BG, align="center")
+        line = {"connecting": f"Conectando ao console de {p.nick}…",
+                "playing": f"Seus botões vão para o jogo de {p.nick}.",
+                "ended": p.error or "Fim"}.get(p.state, "")
+        c.text(W // 2, 150, line, 20, OK if p.state == "playing" else MUTED, BG, max_w=W - 48, align="center")
+        if p.state == "playing":
+            for i, t in enumerate(wrap("A tela do jogo fica no console dele. Para conversar e ver a imagem, "
+                                       "use o celular ou o PC.", 16, W - 80, 2)):
+                c.text(W // 2, 196 + i * 22, t, 16, MUTED, BG, align="center")
+        from .button_data import ICONS
+        iw = ICONS["SELECT"][0]
+        total = iw + 12 + font(20).width("segure para sair")
+        c.round_rect(W // 2 - total // 2 - 28, 290, total + 56, 60, PANEL, 16)
+        x = W // 2 - total // 2
+        draw_button(c, x + iw // 2, 320, "SELECT", PANEL)
+        text_mid(c, x + iw + 12, 320, "segure para sair", 20, TEXT, PANEL)
 
     def update_value(self) -> str:
         u = self.upd
@@ -450,7 +1014,8 @@ class MenuApp:
             self.pairing.reload()  # turned on/off from a PC/iPad too
             if not self.demo:
                 self.st = self.ctl.status()
-                use_theme(self.st.get("ui"))
+                if self.screen != "pick":  # the theme dialog is previewing another palette
+                    use_theme(self.st.get("ui"))
         finally:
             self.refreshing = False
         self.dirty = True
@@ -507,6 +1072,69 @@ class MenuApp:
     # -- actions ------------------------------------------------------------------
     def act(self, action: str) -> bool:
         """Handle one input action; return False to quit."""
+        try:
+            snap = self._ui_snap()
+        except Exception:
+            snap = None
+        try:
+            return self._act(action)
+        finally:
+            if snap is not None:
+                try:
+                    self._ui_chirp(action, snap)
+                except Exception:
+                    pass
+
+    def _ui_snap(self) -> dict:
+        ui = self.st.get("ui") or {}
+        return {"screen": self.screen, "tab": self.tab, "sel": self.sel, "pin": self.pin_sel,
+                "conn": self.conn_sel, "gsel": self.g_sel, "gmenu": self.g_menu, "gfilt": self.g_filter,
+                "qr": self.qr_page, "dev": self.dev_top, "preset": self.st["profile"].get("preset"),
+                "theme": ui.get("theme"), "appearance": ui.get("appearance"),
+                "running": self.st.get("running"), "auto": self.st.get("autostart"),
+                "pen": self.pairing.enabled, "ppin": self.pairing.pin}
+
+    def _ui_chirp(self, action: str, before: dict) -> None:
+        """ArchR Grafite blips: page for tabs, move for the cursor, toggle when a
+        value changes, select to open, back to leave."""
+        from . import ui_sound
+        after = self._ui_snap()
+
+        def changed(*keys: str) -> bool:
+            return any(before[k] != after[k] for k in keys)
+
+        if action in ("tab_prev", "tab_next"):
+            ui_sound.play("page")
+        elif action in ("back", "quit"):
+            ui_sound.play("back")
+        elif action in ("left", "right"):
+            if changed("preset", "theme", "appearance", "running", "auto", "pen", "ppin"):
+                ui_sound.play("toggle")
+            elif before != after:
+                ui_sound.play("move")
+        elif action == "ok":
+            if changed("preset", "theme", "appearance", "running", "auto", "pen", "ppin"):
+                ui_sound.play("toggle")
+            elif before != after or self.busy:
+                ui_sound.play("select")
+        elif action in ("up", "down") and before != after:
+            ui_sound.play("move")
+
+    def _act(self, action: str) -> bool:
+        if action == "quit":  # SELECT: leave the port. An update in progress is not interrupted.
+            if self.screen == "update" and self.upd["state"] in ("running", "done"):
+                return True
+            return False
+        if self.padmode is not None:
+            return True   # the buttons belong to the friend's game (SELECT held leaves)
+        if self.screen == "fedit":
+            self._act_fedit(action)
+            self.dirty = True
+            return True
+        if self.screen == "flink":
+            self._act_flink(action)
+            self.dirty = True
+            return True
         if self.screen == "games":
             return self.act_games(action)
         if self.screen == "update":
@@ -556,19 +1184,7 @@ class MenuApp:
             self.dirty = True
             return True
         if self.screen == "devices":
-            n = len(self.device_lines())
-            if action == "up":
-                self.dev_top = max(0, self.dev_top - 1)
-            elif action == "down":
-                self.dev_top = max(0, min(n - DEV_ROWS, self.dev_top + 1))
-            elif action == "ok" and self.pairing.failures:
-                try:
-                    self.pairing.clear_failures()
-                    self.notify("Tentativas apagadas", OK)
-                except OSError as e:
-                    self.notify(f"Não deu para salvar: {e.strerror or e}", BAD)
-            elif action == "back":
-                self.screen = "main"
+            self._act_devices(action)
             self.dirty = True
             return True
         if self.screen == "qr" and action == "ok" and len(self.qr_pages()) > 1 \
@@ -579,47 +1195,39 @@ class MenuApp:
             self.qr_page = (self.qr_page + (1 if action in ("right", "down") else -1)) % len(self.qr_pages())
             self.dirty = True
             return True
+        if self.screen == "pick":
+            return self._act_pick(action)
+        if self.screen == "diag" and action in ("up", "down"):
+            n = len(getattr(self, "diag_log", []))
+            self.diag_top = max(0, min(max(0, n - DIAG_LOG_ROWS), getattr(self, "diag_top", 0) + (-3 if action == "up" else 3)))
+            self.dirty = True
+            return True
         if self.screen != "main":
             if action in ("ok", "back"):
                 self.screen = "main"
                 self.dirty = True
             return True
         if action in ("tab_prev", "tab_next"):
-            self.tab = (self.tab + (1 if action == "tab_next" else -1)) % len(TABS)
-            self.sel = 0
+            self._change_tab(1 if action == "tab_next" else -1)
             self.dirty = True
             return True
         items = self.items()
         if action == "up":
-            self.sel = (self.sel - 1) % len(items)
+            self._nudge_sel(-1, len(items))
         elif action == "down":
-            self.sel = (self.sel + 1) % len(items)
+            self._nudge_sel(1, len(items))
         elif action == "back":
-            return False
+            return True  # B on the first screen does nothing; SELECT is what leaves the port
+        elif TABS[self.tab % len(TABS)][0] == "Amigos" and action in ("ok", "y") and items:
+            self._act_friends(items[min(self.sel, len(items) - 1)][0], action)
         elif action in ("ok", "left", "right"):
             key = items[self.sel][0]
-            step = -1 if action == "left" else 1
             if key == "quit" and action == "ok":
                 return False
             if key == "power" and action == "ok":
                 self.run_bg(self.ctl.stop if self.st["running"] else self.ctl.start)
-            elif key == "preset":
-                cur = self.st["profile"]["preset"]
-                i = PRESET_ORDER.index(cur) if cur in PRESET_ORDER else -1
-                name = PRESET_ORDER[(i + step) % len(PRESET_ORDER)]
-                self.st["profile"]["preset"] = name
-                self.run_bg(lambda: self.ctl.apply(preset=name), PRESETS[name]["label"])
-            elif key == "theme":
-                ui = self.st.get("ui") or {}
-                cur = (ui.get("appearance", "dark"), ui.get("theme", "ametista"))
-                i = themes.ORDER.index(cur) if cur in themes.ORDER else 0
-                appearance, name = themes.ORDER[(i + step) % len(themes.ORDER)]
-                self.st["ui"] = {"theme": name, "appearance": appearance}
-                use_theme(self.st["ui"])
-                if not self.demo:
-                    ui = {"theme": name, "appearance": appearance}
-                    cover.update_async(ui)  # Ports cover: a file copy in the background, newest theme wins
-                    self.save_theme(ui)
+            elif key in ("preset", "theme"):
+                self._open_pick(key)
             elif key == "games" and action == "ok":
                 self.open_games()
             elif key == "conn" and action == "ok":
@@ -640,6 +1248,7 @@ class MenuApp:
                 self.pairing.reload()
                 self.screen = "devices"
                 self.dev_top = 0
+                self.dev_sel = 0
             elif key == "qr" and action == "ok":
                 self.screen = "qr"
                 self.check_funnel()
@@ -649,6 +1258,85 @@ class MenuApp:
                 threading.Thread(target=self._diagnose, daemon=True).start()
         self.dirty = True
         return True
+
+    def _preset_choices(self) -> list:
+        cur = (self.st.get("profile") or {}).get("preset")
+        if cur not in PRESET_ORDER:
+            return [cur or "personalizado"] + list(PRESET_ORDER)
+        return list(PRESET_ORDER)
+
+    def _open_pick(self, kind: str) -> None:
+        """List every quality or theme at once, instead of stepping through them."""
+        self.pick = kind
+        self.screen = "pick"
+        if kind == "preset":
+            cur = (self.st.get("profile") or {}).get("preset")
+            choices = self._preset_choices()
+            self.pick_i = choices.index(cur) if cur in choices else 0
+        else:
+            ui = self.st.get("ui") or {}
+            names = list(THEMES)
+            name = ui.get("theme", "ametista")
+            self.pick_i = names.index(name) if name in names else 0
+            self.pick_side = 0 if ui.get("appearance", "dark") != "light" else 1
+            self.pick_saved = {"theme": name if name in THEMES else "ametista",
+                               "appearance": "light" if self.pick_side else "dark"}
+        self.dirty = True
+
+    def _preview_theme(self) -> None:
+        name = list(THEMES)[self.pick_i % len(THEMES)]
+        use_theme({"theme": name, "appearance": "light" if self.pick_side else "dark"})
+
+    def _act_pick(self, action: str) -> bool:
+        if action == "back":
+            self._close_pick(False)
+            return True
+        if self.pick == "preset":
+            n = len(self._preset_choices())
+            if action == "up":
+                self.pick_i = (self.pick_i - 1) % n
+            elif action == "down":
+                self.pick_i = (self.pick_i + 1) % n
+            elif action == "ok":
+                self._close_pick(True)
+        else:
+            names = list(THEMES)
+            if action == "up":
+                self.pick_i = (self.pick_i - 1) % len(names)
+            elif action == "down":
+                self.pick_i = (self.pick_i + 1) % len(names)
+            elif action == "left":
+                self.pick_side = 0
+            elif action == "right":
+                self.pick_side = 1
+            elif action == "ok":
+                self._close_pick(True)
+                return True
+            if action in ("up", "down", "left", "right"):
+                self._preview_theme()
+        self.dirty = True
+        return True
+
+    def _close_pick(self, confirm: bool) -> None:
+        if self.pick == "preset" and confirm:
+            name = self._preset_choices()[self.pick_i]
+            if name in PRESETS and name != (self.st.get("profile") or {}).get("preset"):
+                self.st["profile"]["preset"] = name
+                self.run_bg(lambda: self.ctl.apply(preset=name), PRESETS[name]["label"])
+        elif self.pick == "theme":
+            if confirm:
+                name = list(THEMES)[self.pick_i % len(THEMES)]
+                ui = {"theme": name, "appearance": "light" if self.pick_side else "dark"}
+                self.st["ui"] = ui
+                use_theme(ui)
+                if ui != self.pick_saved and not self.demo:
+                    cover.update_async(ui)
+                    self.save_theme(ui)
+            elif self.pick_saved:
+                use_theme(self.pick_saved)
+        self.pick = None
+        self.screen = "main"
+        self.dirty = True
 
     # -- "Jogos multiplayer": the cards' games for 2+ players, with covers; A opens one -----
     def games_value(self) -> str:
@@ -684,10 +1372,69 @@ class MenuApp:
                 self.dirty = True
         threading.Thread(target=work, daemon=True).start()
 
-    def game_view(self) -> list:
+    def _games_base(self, sys_too: bool = True) -> list:
+        """Listed games with the search and (optionally) the console applied, A to Z."""
         games = library.multiplayer(self.games or [], self.g_all)
+        q = plain(self.g_query).strip()
+        out = [g for g in games if (not q or q in plain(g["name"]))
+               and (not sys_too or self.g_sys is None or g["system"] == self.g_sys)]
+        return sorted(out, key=lambda g: (plain(g["name"]), g["system"]))
+
+    def game_view(self) -> list:
         name, keep = GAME_FILTERS[self.g_filter % len(GAME_FILTERS)]
-        return [g for g in games if keep(g)]
+        return [g for g in self._games_base() if keep(g)]
+
+    def filter_count(self, i: int) -> int:
+        keep = GAME_FILTERS[i % len(GAME_FILTERS)][1]
+        return sum(1 for g in self._games_base() if keep(g))
+
+    def system_counts(self) -> list:
+        """[(system or None, label, count)]: all consoles first, then each one present,
+        counted with the players filter and the search."""
+        keep = GAME_FILTERS[self.g_filter % len(GAME_FILTERS)][1]
+        games = [g for g in self._games_base(sys_too=False) if keep(g)]
+        per = {}
+        for g in games:
+            per[g["system"]] = per.get(g["system"], 0) + 1
+        rows = [(None, "Todos os consoles", len(games))]
+        rows += sorted(((s, SYSTEM_LABELS.get(s, s.upper()), n) for s, n in per.items()), key=lambda r: r[1])
+        return rows
+
+    def _jump_letter(self, view: list, direction: int) -> None:
+        """L1/R1: the first game of the previous/next initial letter."""
+        if not view:
+            return
+        letters = sorted({initial(g["name"]) for g in view})
+        cur = initial(view[min(self.g_sel, len(view) - 1)]["name"])
+        i = letters.index(cur) if cur in letters else 0
+        target = letters[(i + direction) % len(letters)]
+        self.g_sel = next(k for k, g in enumerate(view) if initial(g["name"]) == target)
+        self.g_jump = (target, time.monotonic() + 0.6)
+
+    def _act_search(self, action: str) -> None:
+        """The search line: Left/Right letter, A adds (or "pronto" closes), Y deletes, B clears."""
+        n = len(ED_CHARS)
+        if action == "left":
+            self.g_edit = (self.g_edit - 1) % n
+        elif action == "right":
+            self.g_edit = (self.g_edit + 1) % n
+        elif action == "ok":
+            ch = ED_CHARS[self.g_edit]
+            if ch == "pronto":
+                self.g_edit = None
+            elif len(self.g_query) < 24:
+                self.g_query += ch.lower()
+                self.g_sel = self.g_top = 0
+        elif action == "y":
+            self.g_query = self.g_query[:-1]
+            self.g_sel = self.g_top = 0
+        elif action == "back":
+            self.g_query, self.g_edit = "", None
+            self.g_sel = self.g_top = 0
+        elif action in ("up", "down"):
+            n_view = len(self.game_view())
+            if n_view:
+                self.g_sel = (self.g_sel + (-1 if action == "up" else 1)) % n_view
 
     def game_options(self, g) -> list:
         """(key, label, value) of the options panel; g None = the list is empty."""
@@ -697,6 +1444,7 @@ class MenuApp:
             auto = g["source"] != "voce"
             opts.append(("players", "Jogadores", f"{g['players'] or '?'}" + (" (automático)" if auto else " (você)")))
             opts.append(("hide", "Voltar para a lista" if g["hidden"] else "Tirar da lista", ""))
+            opts.append(("link", "Chamar amigo (cabo link)", ""))
         opts.append(("all", "Mostrar todos os jogos", "Sim" if self.g_all else "Não"))
         opts.append(("rescan", "Procurar jogos de novo", ""))
         return opts
@@ -707,6 +1455,22 @@ class MenuApp:
         self.g_sel = min(self.g_sel, max(0, n - 1))
         g = view[self.g_sel] if n else None
         self.dirty = True
+        if self.g_sys_pick is not None:  # X: the console chooser
+            rows = self.system_counts()
+            if action == "up":
+                self.g_sys_pick = (self.g_sys_pick - 1) % len(rows)
+            elif action == "down":
+                self.g_sys_pick = (self.g_sys_pick + 1) % len(rows)
+            elif action == "ok":
+                self.g_sys = rows[self.g_sys_pick % len(rows)][0]
+                self.g_sys_pick = None
+                self.g_sel = self.g_top = 0
+            elif action in ("back", "x"):
+                self.g_sys_pick = None
+            return True
+        if self.g_edit is not None:
+            self._act_search(action)
+            return True
         if self.g_menu is not None:
             opts = self.game_options(g)
             self.g_menu %= len(opts)
@@ -732,6 +1496,14 @@ class MenuApp:
             elif action == "ok" and key == "hide":
                 self.set_game(g, hidden=not g["hidden"])
                 self.g_menu = None
+            elif action == "ok" and key == "link":
+                fr = self.friends_store()
+                if not fr or not fr.data.get("friends"):
+                    self.notify("Adicione um amigo primeiro (aba Amigos)", BAD)
+                else:
+                    self.g_menu = None
+                    self.f_link = (g, 0)
+                    self.screen = "flink"
             elif action in ("ok", "left", "right") and key == "all":
                 self.g_all = not self.g_all
                 self.g_sel = self.g_top = 0
@@ -747,10 +1519,21 @@ class MenuApp:
         elif action in ("left", "right"):
             self.g_filter = (self.g_filter + (-1 if action == "left" else 1)) % len(GAME_FILTERS)
             self.g_sel = self.g_top = 0
+        elif action in ("tab_prev", "tab_next"):
+            self._jump_letter(view, -1 if action == "tab_prev" else 1)
+        elif action == "x":
+            rows = self.system_counts()
+            self.g_sys_pick = next((i for i, r in enumerate(rows) if r[0] == self.g_sys), 0)
+        elif action == "y":
+            self.g_edit = 0
         elif action == "ok":
             self.g_menu = 0
         elif action == "back":
-            self.screen = "main"
+            if self.g_query:
+                self.g_query = ""
+                self.g_sel = self.g_top = 0
+            else:
+                self.screen = "main"
         return True
 
     def set_game(self, g, players=None, hidden=None):
@@ -774,9 +1557,20 @@ class MenuApp:
 
     def _draw_games(self, c: Canvas):
         name = GAME_FILTERS[self.g_filter % len(GAME_FILTERS)][0]
-        c.text(16, 64, "Jogos multiplayer" + ("  ·  todos" if self.g_all else ""), 20, TEXT, BG)
-        c.text(W - 16, 68, f"< {name} >", 16, ACCENT, BG, align="right")
         view = self.game_view()
+        chip = f"< {name} · {len(view)} >"
+        c.text(W - 16, 68, chip, 16, ACCENT, BG, align="right")
+        head = f"{len(view)} jogo" + ("" if len(view) == 1 else "s")
+        if self.g_sys is not None:
+            head += " · " + SYSTEM_LABELS.get(self.g_sys, self.g_sys.upper())
+        if self.g_all:
+            head += " · todos"
+        if self.games_scanning:
+            head += " · procurando…"
+        hw = c.text(16, 62, head, 20, TEXT, BG, max_w=W - 48 - font(16).width(chip))
+        if self.g_query or self.g_edit is not None:  # the search sits next to the count, not over the list
+            c.text(16 + hw + 10, 66, "· buscando: " + (self.g_query or "…"), 16, ACCENT, BG,
+                   max_w=max(40, W - 58 - hw - font(16).width(chip)))
         if self.games is None:
             c.text(W // 2, 200, "Procurando jogos nos cartões…", 16, MUTED, BG, align="center")
             return
@@ -810,28 +1604,82 @@ class MenuApp:
                 c.text(30 + COVER_W // 2, cy + COVER_H // 2 - 10, (g["name"][:1] or "?").upper(), 20, MUTED, LINE,
                        align="center")
             x = 30 + COVER_W + 14
-            badge = f"{g['players']}P" if g["players"] else "?"
-            bw = 84 if g["link"] else 46
-            c.text(x, y + 8, g["name"], 20, TEXT if not g["hidden"] else MUTED, bg, max_w=W - x - bw - 44)
+            badge = (f"{g['players']}P" if g["players"] else "?") + (" · outro console" if g["link"] else "")
+            bw = font(16).width(badge) + 16
+            c.text(x, y + 5, g["name"], 20, TEXT if not g["hidden"] else MUTED, bg, max_w=W - x - bw - 44)
             sub = SYSTEM_LABELS.get(g["system"], g["system"].upper()) + "  ·  " + SOURCE_LABELS.get(g["source"], "")
             if g["hidden"]:
                 sub += "  ·  fora da lista"
-            c.text(x, y + 35, sub, 16, MUTED, bg, max_w=W - x - bw - 44)
+            c.text(x, y + 30, sub, 16, MUTED, bg, max_w=W - x - bw - 44)
             pill = ACCENT if g["players"] >= 2 else LINE
-            c.round_rect(W - 32 - bw, y + 18, bw, 26, pill, 13)
-            c.text(W - 32 - bw // 2, y + 21, badge + (" link" if g["link"] else ""), 16,
-                   DARK if g["players"] >= 2 else MUTED, pill, align="center")
+            c.round_rect(W - 32 - bw, y + 14, bw, 26, pill, 13)
+            text_mid(c, W - 32 - bw // 2, y + 27, badge, 16,
+                     DARK if g["players"] >= 2 else MUTED, pill, align="center")
             y += GAME_ROWH
         if self.g_top > 0:
             arrow(c, W // 2, GAME_Y0 - 8, MUTED, up=True)
         if self.g_top + GAME_ROWS < n:
-            arrow(c, W - 22, H - 52, MUTED, up=False)
-        if not self.toast[0] and n:
-            tip = ("Procurando jogos novos…" if self.games_scanning else
-                   "P2 a P4: na página do ScreenBridge, Controles > Jogadores")
-            c.text(W // 2, H - 58, tip, 16, MUTED, BG, max_w=W - 40, align="center")
+            arrow(c, W - 22, GAME_Y0 + GAME_ROWS * GAME_ROWH - 2, MUTED, up=False)
         if self.g_menu is not None:
             self._draw_game_menu(c, view[self.g_sel] if n else None)
+        if self.g_edit is not None:
+            self._draw_letters(c, H - GAME_FOOT - 48)
+        if self.g_sys_pick is not None:
+            self._draw_sys_pick(c)
+        letter, until = self.g_jump
+        if letter and time.monotonic() < until:
+            c.round_rect(W // 2 - 44, H // 2 - 50, 88, 88, ACCENT, 18)
+            text_mid(c, W // 2, H // 2 - 6, letter, 30, DARK, ACCENT, align="center")
+
+    def _draw_letters(self, c: Canvas, y: int, idx: int | None = None) -> None:
+        """The letter strip of the editor: the chosen one in a pill, its neighbours around."""
+        idx = self.g_edit if idx is None else idx
+        n = len(ED_CHARS)
+        c.round_rect(16, y, W - 32, 40, PANEL, 12)
+        cx = W // 2
+        cur = ED_CHARS[idx]
+        label = {"pronto": "pronto", " ": "espaço"}.get(cur, cur)
+        pw = max(32, font(20).width(label) + 18)
+        for side in (-1, 1):
+            x = cx + side * (pw // 2 + 8)
+            for k in range(1, 8):
+                ch = ED_CHARS[(idx + side * k) % n]
+                if len(ch) != 1 or ch == " ":
+                    ch = "·"
+                xx = x + side * (k - 1) * 34 + side * 12
+                if 24 < xx < W - 24:
+                    text_mid(c, xx, y + 20, ch, 16, MUTED, PANEL, align="center")
+        c.round_rect(cx - pw // 2, y + 4, pw, 32, ACCENT, 10)
+        text_mid(c, cx, y + 20, label, 20, DARK, ACCENT, align="center")
+
+    def _draw_sys_pick(self, c: Canvas) -> None:
+        """X: consoles with their game count, in the style of the Tema/Qualidade chooser."""
+        rows = self.system_counts()
+        self.g_sys_pick %= len(rows)
+        rowh, shown = 40, 8
+        bw = 400
+        bh = 56 + rowh * min(shown, len(rows))
+        bx, by = (W - bw) // 2, max(64, (H - 36 - bh) // 2 + 10)
+        c.round_rect(bx - 2, by - 2, bw + 4, bh + 4, LINE, 14)
+        c.round_rect(bx, by, bw, bh, PANEL, 12)
+        c.text(bx + bw // 2, by + 12, "Console", 20, TEXT, PANEL, align="center")
+        top = max(0, min(self.g_sys_pick - shown // 2, len(rows) - shown))
+        y = by + 48
+        for i in range(top, min(len(rows), top + shown)):
+            key, label, count = rows[i]
+            sel = i == self.g_sys_pick
+            bg = ACCENT if sel else PANEL
+            if sel:
+                c.round_rect(bx + 12, y, bw - 24, rowh - 4, ACCENT, 8)
+            cy = y + (rowh - 4) / 2
+            text_mid(c, bx + 26, cy, label, 16, DARK if sel else (ACCENT if key == self.g_sys else TEXT), bg,
+                     max_w=bw - 120)
+            text_mid(c, bx + bw - 26, cy, str(count), 16, DARK if sel else MUTED, bg, align="right")
+            y += rowh
+        if top > 0:
+            arrow(c, bx + bw - 30, by + 24, MUTED, up=True)
+        if top + shown < len(rows):
+            arrow(c, bx + bw - 30, by + bh - 10, MUTED, up=False)
 
     def _draw_game_menu(self, c: Canvas, g):
         opts = self.game_options(g)
@@ -849,10 +1697,12 @@ class MenuApp:
             bg = ACCENT if sel else PANEL
             if sel:
                 c.round_rect(bx + 12, y, bw - 24, rowh - 4, ACCENT, 8)
-            c.text(bx + 26, y + 6, label, 20 if key == "play" else 16, DARK if sel else TEXT, bg, max_w=bw - 180)
+            cy = y + (rowh - 4) / 2
+            text_mid(c, bx + 26, cy, label, 20 if key == "play" else 16, DARK if sel else TEXT, bg,
+                     max_w=bw - 180)
             if value:
-                c.text(bx + bw - 26, y + 8, ("< " + value + " >") if sel and key in ("players", "all") else value,
-                       16, DARK if sel else ACCENT, bg, align="right")
+                shown = ("< " + value + " >") if sel and key in ("players", "all") else value
+                text_mid(c, bx + bw - 26, cy, shown, 16, DARK if sel else ACCENT, bg, align="right")
             y += rowh
 
     def _diagnose(self):
@@ -880,25 +1730,42 @@ class MenuApp:
             lines.append("• Aparelhos que chegaram: " + (", ".join(
                 f"{x.get('device') or ''} {x['ip']}".strip() for x in v[:3]) if v else "nenhum ainda"))
         self.diag_lines = lines
+        self.diag_log = recent_log()
+        self.diag_top = max(0, len(self.diag_log) - DIAG_LOG_ROWS)  # the newest lines first in view
         self.dirty = True
 
     # -- drawing ---------------------------------------------------------------------
     def draw(self, c: Canvas):
+        if self._can_fast():
+            self._draw_fast(c)
+        else:
+            self._draw_full(c)
+        if self.moving():
+            self.dirty = True  # keep painting until the pill and the page settle
+
+    def _can_fast(self) -> bool:
+        """The moving menu can be copied instead of repainted. A toast still needs the full draw."""
+        if self.screen != "main" or not self.moving() or self.busy:
+            return False
+        msg, until, _col = self.toast
+        return not (msg and time.monotonic() < until)
+
+    def _draw_full(self, c: Canvas):
         c.wallpaper(BG, ACCENT)
         st = self.st
-        hi = tuple(min(255, ch + int((255 - ch) * 0.34)) for ch in PANEL)
-        sh = tuple(max(0, int(ch * 0.35)) for ch in BG)
         c.rect(0, 0, W, 56, PANEL)
-        c.rect(0, 0, W, 2, hi)
-        c.rect(0, 56, W, 3, sh)
+        c.rect(0, 55, W, 1, LINE)
         c.blit(16, 12, themes.logo_rows(32, LOGO[0], LOGO[1], PANEL))
-        c.text(58, 12, "ScreenBridge", 30, TEXT, PANEL)
+        # Size 30 is a 42px box with the letters sitting low in it. y=1 puts
+        # the ink on the same center as the 32px logo (both at y=28 in the bar).
+        c.text(58, 1, "ScreenBridge", 30, TEXT, PANEL)
         on = st["running"]
         label = "● LIGADO" if on else "○ DESLIGADO"
-        pw = 130
+        pw, ph = 130, 28
         pill = PILL_ON if on else PILL_OFF
-        c.round_rect(W - pw - 16, 14, pw, 28, pill, 14)
-        c.text(W - 16 - pw // 2, 18, label, 16, OK if on else MUTED, pill, align="center")
+        py = (56 - ph) // 2
+        c.round_rect(W - pw - 16, py, pw, ph, pill, ph // 2)
+        text_mid(c, W - 16 - pw // 2, py + ph / 2, label, 16, OK if on else MUTED, pill, align="center")
         if self.screen == "qr":
             self._draw_qr_screen(c)
         elif self.screen == "diag":
@@ -913,108 +1780,505 @@ class MenuApp:
             self._draw_devices(c)
         elif self.screen == "games":
             self._draw_games(c)
+        elif self.screen == "pick":
+            self._draw_pick(c)
+        elif self.screen == "fedit":
+            self._draw_fedit(c)
+        elif self.screen == "flink":
+            self._draw_flink(c)
+        elif self.screen == "padmode":
+            self._draw_padmode(c)
         else:
             self._draw_main(c)
         # footer
-        c.rect(0, H - 39, W, 3, sh)
-        c.rect(0, H - 36, W, 36, PANEL)
-        c.rect(0, H - 36, W, 2, hi)
-        hint = "A ou SELECT voltar"
+        foot = GAME_FOOT if self.screen == "games" else 36
+        c.rect(0, H - foot, W, foot, PANEL)
+        c.rect(0, H - foot, W, 1, LINE)
+        hint = "A ou B voltar"
         if self.screen == "main":
-            change = any(k in ("preset", "theme") for k, *_ in self.items())
-            hint = "Cima/Baixo escolher   " + ("Esq/Dir mudar   " if change else "") + "A abrir   L1/R1 abas   SELECT sair"
+            hint = "Cima/Baixo escolher   A abrir   L1/R1 abas   SELECT sair"
+        if self.screen == "pick":
+            hint = ("Cima/Baixo tema   Esq/Dir claro/escuro   A usar   B voltar" if self.pick == "theme"
+                    else "Cima/Baixo escolher   A usar   B voltar")
         if self.screen in ("conn", "pin"):
-            hint = "Cima/Baixo escolher   A usar   SELECT voltar"
+            hint = "Cima/Baixo escolher   A usar   B voltar"
+        if self.screen == "diag":
+            hint = "Cima/Baixo rolar registros   B voltar"
+        if self.on_friends_tab():
+            key = (self.items() or [("", "", "")])[min(self.sel, max(0, len(self.items()) - 1))][0]
+            if key.startswith("friend:"):
+                hint = "Cima/Baixo escolher   A chamar para jogar   Y tirar   L1/R1 abas"
+            elif key.startswith(("inc:", "call:")):
+                hint = "Cima/Baixo escolher   A aceitar   Y recusar   L1/R1 abas"
+            elif key == "f_code":
+                hint = "Cima/Baixo escolher   A gerar outro código   L1/R1 abas"
+        if self.screen == "fedit":
+            hint = "Esq/Dir letra   A pôr   Y apagar   B cancelar"
+        if self.screen == "flink":
+            hint = "Cima/Baixo amigo   A chamar   B voltar"
+        if self.screen == "padmode":
+            hint = "SELECT segure para sair"
         if self.screen == "qr" and len(self.qr_pages()) > 1:
             on_room = self.qr_pages()[self.qr_page % len(self.qr_pages())][0] == ROOM_PAGE
             ready = (self.funnel_st or {}).get("state", "ready") == "ready"
-            hint = ("Cima/Baixo escolher   A " + ("ligar/desligar" if ready else "conectar") + "   SELECT voltar"
-                    if on_room else "Cima/Baixo escolher   SELECT voltar")
+            hint = ("Cima/Baixo escolher   A " + ("ligar/desligar" if ready else "conectar") + "   B voltar"
+                    if on_room else "Cima/Baixo escolher   B voltar")
         if self.screen == "devices":
-            hint = ("Cima/Baixo rolar   A apagar tentativas   SELECT voltar" if self.pairing.failures
-                    else "Cima/Baixo rolar   SELECT voltar")
+            kind = self._dev_kind()
+            if kind == "live":
+                hint = "Cima/Baixo escolher   A desconectar   B voltar   SELECT sair"
+            elif kind == "clear":
+                hint = "Cima/Baixo escolher   A apagar tentativas   B voltar   SELECT sair"
+            else:
+                hint = "Cima/Baixo rolar   B voltar   SELECT sair"
         if self.screen == "games":
-            hint = ("Cima/Baixo escolher   Esq/Dir mudar   A usar   SELECT fechar" if self.g_menu is not None
-                    else "Cima/Baixo escolher   Esq/Dir filtro   A jogar/opções   SELECT voltar")
+            if self.g_sys_pick is not None:
+                hint = "Cima/Baixo console   A escolher   B voltar"
+            elif self.g_edit is not None:
+                hint = "Esq/Dir letra   A pôr   Y apagar   B limpar"
+            elif self.g_menu is not None:
+                hint = "Cima/Baixo escolher   Esq/Dir mudar   A usar   B fechar"
+            else:
+                hint = "Cima/Baixo jogo   Esq/Dir filtro   L1/R1 letra   X console   Y buscar   A jogar   B voltar"
         if self.screen == "update":
-            hint = {"available": "A atualizar agora   SELECT voltar", "running": "Não desligue o console",
-                    "done": "Não desligue o console"}.get(self.upd["state"], "A verificar de novo   SELECT voltar")
-        draw_hint(c, hint, H - 18, PANEL, MUTED)
+            hint = {"available": "A atualizar agora   B voltar", "running": "Não desligue o console",
+                    "done": "Não desligue o console"}.get(self.upd["state"], "A verificar de novo   B voltar")
+        draw_hint(c, hint, H - foot // 2, PANEL, MUTED, gap=10 if self.screen == "games" else 18,
+                  small=self.screen == "games")
         msg, until, col = self.toast
         if self.busy:
             msg, until, col = "Aguarde…", time.monotonic() + 1, ACCENT
         if msg and time.monotonic() < until:
             c.round_rect(40, H - 84, W - 80, 38, TOAST, 10)
-            c.text(W // 2, H - 75, msg, 16, col, TOAST, max_w=W - 100, align="center")
+            text_mid(c, W // 2, H - 84 + 19, msg, 16, col, TOAST, max_w=W - 100, align="center")
+
+    def _ease(self, t0: float, dur: float = ANIM) -> float:
+        if t0 <= 0:
+            return 1.0
+        t = (time.monotonic() - t0) / dur
+        if t >= 1:
+            return 1.0
+        if t <= 0:
+            return 0.0
+        return 1 - (1 - t) ** 3
+
+    def _unit_pos(self, origin: float, target: int, t0: float) -> float:
+        e = self._ease(t0)
+        if e >= 1:
+            return float(target)
+        return origin + (target - origin) * e
+
+    def moving(self) -> bool:
+        """A pill or a page slide still has frames left. Only the main menu animates."""
+        if self.screen != "main":
+            return False
+        if self._ease(self.tab_t0) < 1 or self._ease(self.sel_t0) < 1:
+            return True
+        return bool(self.slide) and self._ease(self.slide["t0"]) < 1
+
+    def _change_tab(self, direction: int) -> None:
+        old, old_sel = self.tab, self.sel
+        visual = self._unit_pos(self.tab_from, old, self.tab_t0)
+        new = (old + direction) % len(TABS)
+        wrapped = (direction > 0 and new < old) or (direction < 0 and new > old)
+        now = time.monotonic()
+        self.tab = new
+        self.tab_from = float(new - direction) if wrapped else visual
+        self._take_chrome(face=False)  # normally baked ahead (prebake); before the slide starts: a full draw ends any slide
+        self.slide = {"from": old, "to": new, "t0": now, "dir": direction, "sel": old_sel}
+        self._bake_slide()  # the slow paint happens once, then the slide itself is copies
+        now = time.monotonic()
+        self.tab_t0 = now
+        self.slide["t0"] = now
+        self.sel = 0
+        self.sel_from = 0.0
+        self.sel_t0 = 0.0
+
+    def _nudge_sel(self, direction: int, n: int) -> None:
+        if n <= 0:
+            return
+        visual = self._unit_pos(self.sel_from, self.sel, self.sel_t0)
+        old = self.sel
+        new = (old + direction) % n
+        wrapped = (direction > 0 and new < old) or (direction < 0 and new > old)
+        self.sel = new
+        self.sel_from = float(new - direction) if wrapped else visual
+        if self.screen == "main":
+            self._take_chrome(face=True)  # normally baked ahead; never inside the clock
+        self.sel_t0 = time.monotonic()
+
+    def _sheet(self, key: str, w: int, h: int) -> Canvas:
+        c = self._sheets.get(key)
+        if c is None or c.w != w or c.h != h:
+            c = Canvas(w, h)
+            self._sheets[key] = c
+        return c
+
+    def _swatch(self, c, x, y, w, h, appearance, name, selected) -> None:
+        """A small card in that theme's own colours: background, panel and accent."""
+        p = themes.palette(appearance, name)
+        if selected:
+            c.round_rect(x - 3, y - 3, w + 6, h + 6, p["ACCENT"], 12)
+        c.round_rect(x, y, w, h, p["BG"], 10)
+        if appearance == "light":
+            # a light panel is white on white: show the theme's own gradient (logo colours) instead
+            # diagonal, from the accent lightened ~35% to the deepest logo colour darkened ~20%,
+            # so the change of colour shows even at this size
+            a = mix(p["ACCENT"], (255, 255, 255), 0.35)
+            b = mix(p["LOGO"][1], (0, 0, 0), 0.20)
+            bw, bh, r = w // 2, h - 16, 6
+            x0, y0 = x + 8, y + 8
+            for j in range(bh):
+                for i in range(bw):
+                    dx = r - min(i, bw - 1 - i) - 0.5
+                    dy = r - min(j, bh - 1 - j) - 0.5
+                    if dx > 0 and dy > 0 and dx * dx + dy * dy > r * r:
+                        continue  # rounded corner
+                    c.rect(x0 + i, y0 + j, 1, 1, mix(a, b, (i / (bw - 1) + j / (bh - 1)) / 2))
+        else:
+            c.round_rect(x + 8, y + 8, w // 2, h - 16, p["PANEL"], 6)
+            c.round_rect(x + 8, y + h - 16, 28, 8, p["ACCENT"], 4)
+        text_mid(c, x + w - 10, y + h / 2, "Escuro" if appearance == "dark" else "Claro",
+                 16, p["TEXT"], p["BG"], align="right")
+
+    def _draw_pick(self, c: Canvas) -> None:
+        if self.pick == "preset":
+            c.text(24, 68, "Qualidade", 20, TEXT, BG)
+            choices = self._preset_choices()
+            y, rowh = 102, 64
+            for i, name in enumerate(choices):
+                if i == self.pick_i % len(choices):
+                    t = 0.18 if sum(PANEL) > 500 else 0.36
+                    c.round_rect(16, y, W - 32, rowh - 8, mix(PANEL, ACCENT, t), 12)
+                title, detail = PRESET_HELP.get(name, (SHORT.get(name, name), ""))
+                c.text(32, y + 6, title, 20, TEXT, BG, max_w=W - 64)
+                c.text(32, y + 32, detail, 16, MUTED, BG, max_w=W - 64)
+                y += rowh
+            return
+        c.text(24, 68, "Tema", 20, TEXT, BG)
+        names = list(THEMES)
+        y, rowh = 100, 58  # tighter rows, list up: not bottom-heavy
+        sw_w, sw_h = 176, 46
+        for i, name in enumerate(names):
+            on = i == self.pick_i % len(names)
+            text_mid(c, 24, y + rowh / 2, THEMES[name], 16, ACCENT if on else TEXT, BG)
+            for side, appearance in enumerate(("dark", "light")):
+                self._swatch(c, 168 + side * (sw_w + 14), y + (rowh - sw_h) // 2,
+                             sw_w, sw_h, appearance, name, on and side == self.pick_side)
+            y += rowh
+
+    def _rail(self):
+        """Side rail geometry. The four tabs sit in a tight block between L1 and R1."""
+        x0, w, top, bottom = 12, 132, 66, 432
+        slot_h, pill_h = 48, 40
+        l1, r1 = top + 22, bottom - 22
+        inner_top, inner_bot = l1 + 18, r1 - 18
+        block = len(TABS) * slot_h
+        slot_y = inner_top + (inner_bot - inner_top - block) / 2
+        return x0, w, top, bottom, slot_y, slot_h, pill_h
+
+    def _sheet_geom(self):
+        sx, sy, sw, sh = 152, 66, W - 12 - 152, 366
+        inset = 10
+        ix, iy, iw, ih = sx + inset, sy + inset, sw - 2 * inset, sh - 2 * inset
+        return sx, sy, sw, sh, ix, iy, iw, ih, (ix, iy, iw, ih)
 
     def _draw_tabs(self, c: Canvas):
-        """Side rail: the main menu's tabs, L1 above and R1 below to switch."""
-        x0, w, top, bottom = 12, 116, 66, 432
-        c.round_rect(x0, top, w, bottom - top, PANEL, 14)
+        """Side rail. The accent pill eases between tabs instead of jumping."""
+        x0, w, top, bottom, _slot_y, _slot_h, _pill_h = self._rail()
+        c.round_rect(x0, top, w, bottom - top, PANEL, 16)
         cx = x0 + w // 2
-        draw_button(c, cx, top + 20, "L1", PANEL)
-        for i, (name, _keys) in enumerate(TABS):
-            y = top + 44 + i * 52
-            on = i == self.tab % len(TABS)
-            if on:
-                c.round_rect(x0 + 8, y, w - 16, 44, ACCENT, 12)
-            c.text(cx, y + 8, name, 20, DARK if on else MUTED, ACCENT if on else PANEL, max_w=w - 20, align="center")
+        draw_button(c, cx, top + 22, "L1", PANEL)
         draw_button(c, cx, bottom - 22, "R1", PANEL)
+        self._draw_tab_face(c)
+
+    def _draw_tab_face(self, c: Canvas):
+        x0, w, _top, _bottom, slot_y, slot_h, pill_h = self._rail()
+        pos = self._unit_pos(self.tab_from, self.tab, self.tab_t0)
+        py = slot_y + pos * slot_h + (slot_h - pill_h) / 2
+        c.round_rect(x0 + 8, int(round(py)), w - 16, pill_h, ACCENT, 12)
+        fh = font(16).height
+        for i, (name, _keys) in enumerate(TABS):
+            y = slot_y + i * slot_h
+            on = abs(i - pos) < 0.55
+            col = DARK if on else MUTED
+            _tab_icon(c, x0 + 16, y + (slot_h - 16) // 2, TAB_ICONS[i], col, ACCENT if on else PANEL)
+            cy = y + slot_h / 2
+            top = cy - ink_mid(16, name)
+            # Letters fully on the pill or fully on the rail can be a cached blit.
+            # A label the pill is crossing still blends, so it does not gain a square.
+            if top >= py + 1 and top + fh <= py + pill_h - 1:
+                c.stamp(x0 + 38, int(round(top)), name, 16, col, ACCENT, align="left")
+            elif top + fh <= py or top >= py + pill_h:
+                c.stamp(x0 + 38, int(round(top)), name, 16, col, PANEL, align="left")
+            else:
+                text_mid(c, x0 + 38, cy, name, 16, col, col, max_w=w - 54)
+
+    def _chrome_sig(self, face: bool):
+        return (face, self.tab, bool(self.st.get("running")), BG, PANEL, ACCENT, TEXT, MUTED, OK, DARK)
+
+    def _take_chrome(self, face: bool) -> Canvas:
+        """Wallpaper, header, footer and the rail. `face` also bakes the settled tab pill."""
+        key = self._chrome_sig(face)
+        hit = self._chromes.get(key)
+        if hit is not None:
+            return hit
+        c = Canvas(W, H)
+        self._draw_full(c)
+        if not face:
+            # Cover the pill and the labels. The fast frame draws them on top.
+            x0, w, top, bottom, _sy, _sh, _ph = self._rail()
+            c.round_rect(x0, top, w, bottom - top, PANEL, 16)
+            cx = x0 + w // 2
+            draw_button(c, cx, top + 22, "L1", PANEL)
+            draw_button(c, cx, bottom - 22, "R1", PANEL)
+        if len(self._chromes) > 10:
+            self._chromes.clear()
+        self._chromes[key] = c
+        return c
+
+    def prebake(self) -> bool:
+        """While nothing moves, paint ONE piece the next L1/R1 or up/down will need
+        (chrome of this tab and its neighbours, their pages), so the animation is only
+        copies. Returns True if it painted something (the main loop then polls again)."""
+        if self.screen != "main" or self.moving() or self.busy or self.slide:
+            return False
+        _sx, _sy, _sw, _sh, _ix, _iy, iw, ih, _clip = self._sheet_geom()
+        here = self.tab
+        for tab in (here, (here + 1) % len(TABS), (here - 1) % len(TABS)):
+            for face in (True, False):
+                if tab == here and self._chrome_sig(face) in self._chromes:
+                    continue
+                if tab != here:
+                    self.tab = tab
+                    try:
+                        if self._chrome_sig(face) in self._chromes:
+                            continue
+                    finally:
+                        self.tab = here
+                saved = (self.tab, self.tab_from, self.tab_t0, self.sel, self.sel_from, self.sel_t0)
+                try:
+                    self.tab, self.tab_from, self.tab_t0 = tab, float(tab), 0.0
+                    self.sel, self.sel_from, self.sel_t0 = 0, 0.0, 0.0
+                    self._take_chrome(face)
+                finally:
+                    self.tab, self.tab_from, self.tab_t0, self.sel, self.sel_from, self.sel_t0 = saved
+                return True
+            if (self._sheet_sig(tab), iw, ih) not in self._static_sheets:
+                self._static_sheet(tab, iw, ih)
+                return True
+        return False
+
+    def _bake_slide(self, sl=None) -> None:
+        sl = sl if sl is not None else self.slide
+        if not sl or "a" in sl:
+            return
+        _sx, _sy, _sw, _sh, _ix, _iy, iw, ih, _clip = self._sheet_geom()
+        a, b = Canvas(iw, ih), Canvas(iw, ih)
+        self._paint_sheet(a, sl["from"], float(sl["sel"]))
+        self._paint_sheet(b, sl["to"], 0.0)
+        sl["a"], sl["b"] = a, b
+
+    def _sheet_sig(self, tab: int):
+        prev = self.tab
+        self.tab = tab
+        try:
+            items = tuple(self.items())
+        finally:
+            self.tab = prev
+        return (tab, items, PANEL, ACCENT, LINE, TEXT, MUTED, OK)
+
+    def _static_sheet(self, tab: int, w: int, h: int) -> Canvas:
+        key = (self._sheet_sig(tab), w, h)
+        hit = self._static_sheets.get(key)
+        if hit is not None:
+            return hit
+        c = Canvas(w, h)
+        self._paint_static(c, tab)
+        if len(self._static_sheets) > 6:
+            self._static_sheets.clear()
+        self._static_sheets[key] = c
+        return c
+
+    def _draw_fast(self, c: Canvas) -> None:
+        """One animation frame: copy what stayed still, then move the pill or the page."""
+        sl = self.slide  # one snapshot: the full draw below may end the slide meanwhile
+        sliding = bool(sl) and self._ease(sl["t0"]) < 1
+        chrome = self._take_chrome(face=not sliding)
+        c.buf[:] = chrome.buf
+        _sx, _sy, _sw, _sh, ix, iy, iw, ih, clip = self._sheet_geom()
+        if sliding:
+            self._draw_tab_face(c)
+            self._bake_slide(sl)
+            shift = int(round(self._ease(sl["t0"]) * iw))
+            if sl["dir"] > 0:
+                c.blit_box(ix - shift, iy, sl["a"], clip=clip)
+                c.blit_box(ix + iw - shift, iy, sl["b"], clip=clip)
+            else:
+                c.blit_box(ix + shift, iy, sl["a"], clip=clip)
+                c.blit_box(ix - iw + shift, iy, sl["b"], clip=clip)
+            return
+        base = self._static_sheet(self.tab, iw, ih)
+        live = self._sheet("live", iw, ih)
+        live.blit_box(0, 0, base)
+        self._paint_face(live, self.tab, self._unit_pos(self.sel_from, self.sel, self.sel_t0), fast=True)
+        c.blit_box(ix, iy, live, clip=clip)
 
     def _draw_main(self, c: Canvas):
+        """One sheet of rows. L1/R1 slides the page; up/down eases the row highlight."""
         self._draw_tabs(c)
-        home = TABS[self.tab % len(TABS)][0] == "Início"
-        x0, y0 = 140, 66
-        wmenu = 252 if home else W - 12 - x0
-        rowh = 52
-        for i, (key, label, value) in enumerate(self.items()):
-            y = y0 + i * (rowh + 6)
-            selected = i == self.sel
-            bg = ACCENT if selected else PANEL
-            fg = DARK if selected else TEXT
-            c.round_rect(x0, y, wmenu, rowh, bg, 12)
-            vw = 0
-            if value:
-                vcol = DARK if selected else (OK if value in ("LIGADA", "Sim") else ACCENT if key != "power" else MUTED)
-                if key == "update" and self.upd["state"] == "available" and not selected:
-                    vcol = OK
-                if key == "devices" and self.pairing.failures and not selected:
-                    vcol = BAD
-                if home:   # narrow column next to the QR: the value goes under the name
-                    c.text(x0 + 14, y + 28, value, 16, vcol, bg, max_w=wmenu - 28)
+        sx, sy, sw, sh, ix, iy, iw, ih, clip = self._sheet_geom()
+        c.round_rect(sx, sy, sw, sh, PANEL, 16)
+        slide = self.slide
+        if slide and self._ease(slide["t0"]) < 1:
+            e = self._ease(slide["t0"])
+            shift = int(round(e * iw))
+            old_c = self._sheet("out", iw, ih)
+            new_c = self._sheet("in", iw, ih)
+            self._paint_sheet(old_c, slide["from"], float(slide["sel"]))
+            self._paint_sheet(new_c, slide["to"], 0.0)
+            if slide["dir"] > 0:
+                c.blit_box(ix - shift, iy, old_c, 0, 0, iw, ih, clip)
+                c.blit_box(ix + iw - shift, iy, new_c, 0, 0, iw, ih, clip)
+            else:
+                c.blit_box(ix + shift, iy, old_c, 0, 0, iw, ih, clip)
+                c.blit_box(ix - iw + shift, iy, new_c, 0, 0, iw, ih, clip)
+        else:
+            body = self._sheet("body", iw, ih)
+            sel = self._unit_pos(self.sel_from, self.sel, self.sel_t0)
+            self._paint_sheet(body, self.tab, sel)
+            c.blit_box(ix, iy, body, 0, 0, iw, ih, clip)
+            self.slide = None
+
+    def _value_color(self, key: str, value: str):
+        if key.startswith("friend:"):
+            return OK if value == "online" else MUTED
+        if key.startswith(("call:", "inc:")):
+            return OK
+        if key == "update" and self.upd["state"] == "available":
+            return OK
+        if key == "devices" and self.pairing.failures:
+            return BAD
+        if value in ("LIGADA", "Sim"):
+            return OK
+        if key == "power":
+            return MUTED
+        return ACCENT
+
+    def _row_layout(self, c: Canvas, tab: int):
+        home = TABS[tab % len(TABS)][0] == "Início"
+        qr_w = 196 if home else 0
+        row_x = 4
+        row_w = c.w - 8 - (qr_w + 6 if qr_w else 0)
+        return home, qr_w, row_x, row_w, (68 if home else 60)
+
+    def _paint_static(self, c: Canvas, tab: int) -> None:
+        """Fill, hairlines and the home QR. The moving highlight is drawn on top."""
+        c.fill(PANEL)
+        prev = self.tab
+        self.tab = tab
+        try:
+            home, qr_w, row_x, row_w, row_h = self._row_layout(c, tab)
+            items = self.items()
+            for i in range(1, len(items)):
+                c.rect(row_x + 10, i * row_h, row_w - 20, 1, LINE)
+            if home:
+                self._paint_qr(c, c.w - qr_w, 0, qr_w, c.h)
+        finally:
+            self.tab = prev
+
+    def _sheet_text(self, c, x, top, text, size, fg, align, max_w, fast, hy, hh, hi) -> int:
+        """Glyphs. While a row is sliding, a label fully on the highlight or fully off it
+        is a cached blit; one the highlight is crossing still blends."""
+        if not text:
+            return 0
+        if not fast:
+            return c.text(x, top, text, size, fg, PANEL, max_w=max_w, align=align)
+        shown = font(size).fit(text, max_w) if max_w else text
+        bot = top + font(size).height
+        if bot <= hy or top >= hy + hh:
+            bg = PANEL
+        elif top >= hy and bot <= hy + hh:
+            bg = hi
+        else:
+            return c.text(x, top, shown, size, fg, PANEL, align=align)
+        return c.stamp(x, int(round(top)), shown, size, fg, bg, align=align)
+
+    def _paint_face(self, c: Canvas, tab: int, sel_pos: float, fast: bool = False) -> None:
+        prev = self.tab
+        self.tab = tab
+        try:
+            home, _qr, row_x, row_w, row_h = self._row_layout(c, tab)
+            items = self.items()
+            hi, hy, hh = PANEL, 0.0, 0.0
+            if items:
+                t = 0.18 if sum(PANEL) > 500 else 0.36
+                hy = sel_pos * row_h + 6
+                hh = row_h - 12
+                hi = mix(PANEL, ACCENT, t)
+                c.round_rect(row_x, int(round(hy)), row_w, int(hh), hi, 12)
+            for i, (key, label, value) in enumerate(items):
+                y = i * row_h
+                vcol = self._value_color(key, value) if value else TEXT
+                if home:
+                    # one line: centred on the chip by its ink; two lines: label over value
+                    ltop = y + 12 if value else int(round(y + row_h / 2 - ink_mid(16, label)))
+                    self._sheet_text(c, row_x + 12, ltop, label, 16, TEXT, "left", row_w - 24,
+                                     fast, hy, hh, hi)
+                    if value:
+                        self._sheet_text(c, row_x + 12, y + 34, value, 16, vcol, "left", row_w - 24,
+                                         fast, hy, hh, hi)
                 else:
-                    vw = c.text(x0 + wmenu - 14, y + 16, value, 16, vcol, bg, max_w=wmenu // 2 - 10, align="right")
-            ly = y + (3 if home and value else 12)
-            c.text(x0 + 14, ly, label, 20, fg, bg, max_w=wmenu - 28 - (vw + 10 if vw else 0))
-        if not home:
-            return
-        # right panel
-        px0, pw = 402, 222
-        c.round_rect(px0, 66, pw, 366, PANEL, 14)
+                    cy = y + row_h / 2
+                    vw = 0
+                    if value:
+                        top = int(round(cy - ink_mid(16, value)))
+                        vw = self._sheet_text(c, row_x + row_w - 12, top, value, 16, vcol, "right",
+                                              row_w // 2 - 8, fast, hy, hh, hi)
+                    top = int(round(cy - ink_mid(16, label)))
+                    self._sheet_text(c, row_x + 12, top, label, 16, TEXT, "left",
+                                     row_w - 28 - (vw + 8 if vw else 0), fast, hy, hh, hi)
+        finally:
+            self.tab = prev
+
+    def _paint_sheet(self, c: Canvas, tab: int, sel_pos: float) -> None:
+        """Rows (and the home QR) on a sheet-sized canvas. `sel_pos` may be fractional."""
+        self._paint_static(c, tab)
+        self._paint_face(c, tab, sel_pos, fast=False)
+
+    def _paint_qr(self, c: Canvas, x: int, y: int, w: int, h: int) -> None:
         st = self.st
         hs = self.hotspot()
+        cx = x + w // 2
+        q = w - 8
+
+        def lines(pairs, top):
+            yy = top
+            for text, size, col in pairs:
+                c.text(cx, yy, text, size, col, PANEL, max_w=w - 8, align="center")
+                yy += size + 8
+
+        def qr_bottom(box_y):
+            side = c.qr(x + 4, box_y, q, modules)
+            return box_y + (q - side) // 2 + side
+
         if st["running"] and hs:
-            c.qr(px0 + 8, 78, pw - 16, QrCode(hs["qr"]).modules)
-            c.text(px0 + pw // 2, 292, "Entre na rede do console:", 16, TEXT, PANEL, align="center")
-            c.text(px0 + pw // 2, 313, hs["ssid"], 16, ACCENT, PANEL, max_w=pw - 16, align="center")
-            c.text(px0 + pw // 2, 340, "senha " + hs["psk"], 16, TEXT, PANEL, max_w=pw - 16, align="center")
-            c.text(px0 + pw // 2, 368, "depois: QR code e endereço", 16, MUTED, PANEL, max_w=pw - 16, align="center")
+            modules = QrCode(hs["qr"]).modules
+            lines([("Entre na rede do console:", 16, TEXT), (hs["ssid"], 16, ACCENT),
+                   ("senha " + hs["psk"], 16, TEXT), ("depois: QR code e endereço", 16, MUTED)],
+                  qr_bottom(y + 4) + 18)
         elif st["running"] and st["urls"]:
             url = st["urls"][0]
-            c.qr(px0 + 8, 78, pw - 16, QrCode(url).modules)  # centred, as big as the panel allows
-            c.text(px0 + pw // 2, 292, "Aponte a câmera do iPad", 16, TEXT, PANEL, align="center")
-            c.text(px0 + pw // 2, 313, "ou abra no navegador:", 16, MUTED, PANEL, align="center")
-            c.text(px0 + pw // 2, 340, url.replace("http://", ""), 16, ACCENT, PANEL, max_w=pw - 16, align="center")
-            if self.pairing.enabled:
-                c.text(px0 + pw // 2, 368, f"PIN {self.pairing.pin}", 20, ACCENT, PANEL, align="center")
-            else:
-                c.text(px0 + pw // 2, 368, f"{st['clients']} conectado(s)", 16, MUTED, PANEL, align="center")
+            modules = QrCode(url).modules
+            tail = ([(f"PIN {self.pairing.pin}", 16, ACCENT)] if self.pairing.enabled
+                    else [(f"{st['clients']} conectado(s)", 16, MUTED)])
+            lines([("Aponte a câmera do iPad", 16, TEXT), ("ou abra no navegador:", 16, MUTED),
+                   (url.replace("http://", ""), 16, ACCENT)] + tail, qr_bottom(y + 4) + 18)
         elif st["running"]:
-            c.text(px0 + pw // 2, 200, "Sem rede Wi-Fi", 20, BAD, PANEL, align="center")
+            c.text(cx, y + h // 2 - 10, "Sem rede Wi-Fi", 16, BAD, PANEL, align="center")
         else:
-            for i, line in enumerate(["Ligue a transmissão", "para ver o endereço", "e o QR code."]):
-                c.text(px0 + pw // 2, 180 + i * 26, line, 20 if i == 0 else 16, TEXT if i == 0 else MUTED, PANEL,
-                       align="center")
+            lines([("Ligue a transmissão", 16, TEXT), ("para ver o endereço", 16, MUTED),
+                   ("e o QR code.", 16, MUTED)], y + h // 2 - 28)
 
     def qr_pages(self) -> list:
         """[(label, urls)]: the home network, Tailscale when the console has it, and the
@@ -1062,7 +2326,7 @@ class MenuApp:
             if st.get("on") == on:
                 return True, "Sala aberta na internet" if on else "Sala fechada: ninguém de fora entra"
             if st.get("approve"):
-                return False, "Libere o Funnel na sua conta Tailscale (link na página, menu Sala)"
+                return False, "Libere o Funnel na sua conta Tailscale: leia o QR desta tela"
             return False, (st.get("error") or "O Tailscale não aceitou").splitlines()[0][:80]
         self.run_bg(work)
 
@@ -1115,7 +2379,9 @@ class MenuApp:
         alt = st.get("alt_port")
         shown = url + (f"   ou   http://{url.split('//', 1)[1].split(':', 1)[0]}/" if alt == 80 else "")
         c.text(W // 2, 374, shown, 20, ACCENT, BG, max_w=W - 24, align="center")
-        c.text(W // 2, 404, line, 16, col, BG, max_w=W - 32, align="center")
+        parts = status_lines(line, W - 48)
+        for i, t in enumerate(parts):
+            c.text(W // 2, 400 + i * 20, t, 16, col, BG, align="center")
 
     def _draw_room_card(self, c: Canvas, qx: int, qw: int, top: int, h: int):
         """The online room's switch: big on/off pill, the public address, what A does."""
@@ -1125,15 +2391,19 @@ class MenuApp:
         if fs.get("state") in ("missing", "off", "login"):
             self._draw_ts_card(c, fs, cx, qw, top, h)
             return
+        if fs.get("approve") and not on and not self.busy:
+            self._draw_funnel_approve(c, fs, cx, qw, top, h)
+            return
         c.text(cx, top + 34, "Sala na internet", 20, TEXT, PANEL, align="center")
-        pw, ph = 200, 54
+        pw, ph = 230, 54
         px0, py0 = cx - pw // 2, top + 76
         c.round_rect(px0, py0, pw, ph, PILL_ON if on else PILL_OFF, ph // 2)
         knob = px0 + pw - ph + 5 if on else px0 + 5
         c.round_rect(knob, py0 + 5, ph - 10, ph - 10, OK if on else MUTED, (ph - 10) // 2)
-        label_x = px0 + (pw - ph) // 2 + (0 if on else ph)
-        c.text(label_x + 6, py0 + 14, "LIGADA" if on else "DESLIGADA", 20, OK if on else MUTED,
-               PILL_ON if on else PILL_OFF, align="center")
+        # the label centred in the free part of the pill, never against its edge
+        free0, free1 = (px0 + 18, px0 + pw - ph) if on else (px0 + ph, px0 + pw - 18)
+        text_mid(c, (free0 + free1) // 2, py0 + ph / 2, "LIGADA" if on else "DESLIGADA", 20,
+                 OK if on else MUTED, PILL_ON if on else PILL_OFF, align="center")
         lines = (["Aberta em", (fs.get("url") or "").replace("https://", "").rstrip("/")] if on
                  else ["Fechada: ninguém de fora", "consegue entrar."])
         for i, t in enumerate(lines):
@@ -1142,8 +2412,32 @@ class MenuApp:
         if fs.get("error"):
             for i, t in enumerate(wrap(fs["error"].splitlines()[0], 16, qw - 32, 2)):
                 c.text(cx, top + h - 92 + i * 22, t, 16, BAD, PANEL, align="center")
-        c.text(cx, top + h - 40, "A: " + ("desligar" if on else "ligar") + "   ·   convite na página, menu Sala", 16,
-               MUTED, PANEL, max_w=qw - 24, align="center")
+        self._button_line(c, cx, top + h - 30, ("desligar" if on else "ligar") + "   ·   convite na página, menu Sala",
+                          qw - 24)
+
+    def _button_line(self, c: Canvas, cx: int, cy: int, text: str, max_w: int, button: str = "A") -> None:
+        """The A button's picture, then what it does (centred), instead of "A: ...". """
+        from .button_data import ICONS
+        iw = ICONS[button][0]
+        text = font(16).fit(text, max_w - iw - 8)
+        total = iw + 8 + font(16).width(text)
+        x = cx - total // 2
+        draw_button(c, x + iw // 2, cy, button, PANEL)
+        text_mid(c, x + iw + 8, cy, text, 16, MUTED, PANEL)
+
+    def _draw_funnel_approve(self, c: Canvas, fs: dict, cx: int, qw: int, top: int, h: int) -> None:
+        """Funnel not allowed in the Tailscale account yet: the link to allow it, as a QR."""
+        c.text(cx, top + 14, "Libere o Funnel na sua conta", 20, TEXT, PANEL, align="center")
+        size = 168
+        x0, y0 = cx - size // 2, top + 56
+        c.round_rect(x0 - 10, y0 - 10, size + 20, size + 20, (255, 255, 255), 14)
+        c.qr(x0, y0, size, QrCode(fs["approve"]).modules)
+        y = y0 + size + 24
+        for t in wrap("Leia com o celular, entre na conta e toque em Enable. Depois, ligue a sala de novo.",
+                      16, qw - 36, 2):
+            c.text(cx, y, t, 16, MUTED, PANEL, align="center")
+            y += 22
+        self._button_line(c, cx, top + h - 30, "ligar de novo", qw - 24)
 
     def _draw_ts_card(self, c: Canvas, fs: dict, cx: int, qw: int, top: int, h: int):
         """Tailscale not ready yet: what is missing and what A does; the sign-in QR once there is one."""
@@ -1175,10 +2469,18 @@ class MenuApp:
         if busy:
             c.text(cx, y + 24, busy, 20, ACCENT, PANEL, align="center")
         else:
-            label = "A: instalar e conectar" if state == "missing" else "A: conectar"
-            bw = 260
-            c.round_rect(cx - bw // 2, y + 10, bw, 46, ACCENT, 23)
-            c.text(cx, y + 22, label, 20, DARK, ACCENT, align="center")
+            verb = "instalar e conectar" if state == "missing" else "conectar"
+            from .button_data import ICONS
+            icon_w = ICONS["A"][0]
+            gap = 12
+            total = icon_w + gap + font(20).width(verb)
+            bw = min(qw - 36, max(220, total + 36))
+            topb = y + 10
+            c.round_rect(cx - bw // 2, topb, bw, 46, ACCENT, 23)
+            cy = topb + 23
+            gx = cx - total // 2
+            draw_button(c, gx + icon_w // 2, cy, "A", ACCENT)
+            text_mid(c, gx + icon_w + gap, cy, verb, 20, DARK, ACCENT)
         if fs.get("error") and not busy and state != "missing":
             for i, t in enumerate(wrap(fs["error"], 16, qw - 32, 2)):
                 c.text(cx, top + h - 64 + i * 22, t, 16, BAD, PANEL, align="center")
@@ -1202,7 +2504,7 @@ class MenuApp:
                 c.round_rect(lx + 8, ry, lw - 16, 40, ACCENT, 12)
             bg = ACCENT if on else PANEL
             c.round_rect(lx + 20, ry + 15, 10, 10, (DARK if on else OK) if urls else MUTED, 5)  # has an address / is open?
-            c.text(lx + 40, ry + 8, name, 20, DARK if on else TEXT, bg, max_w=lw - 52)
+            text_mid(c, lx + 40, ry + 20, name, 20, DARK if on else TEXT, bg, max_w=lw - 52)
             ry += 44
         c.rect(lx + 16, ry + 6, lw - 32, 1, LINE)
         for i, t in enumerate(wrap(notes.get(pages[page][0], ""), 16, lw - 32, 5)):
@@ -1224,9 +2526,7 @@ class MenuApp:
             line, col = "Aponte a câmera de um aparelho seu", MUTED
         # QR + address + status as one block, centred in the card; long text wraps instead of being cut
         addr = wrap(urls[0].replace("http://", "").rstrip("/"), 20, qw - 32, 2)
-        status = wrap(line, 16, qw - 40, 2)
-        if len(status) > 1 and "·" in line:  # break at the dot, not in the middle of a phrase
-            status = [p.strip() for p in line.rsplit("·", 1)]
+        status = status_lines(line, qw - 40)
         size = 220 if len(addr) + len(status) > 2 else 236
         block = size + 12 + 14 + len(addr) * 26 + 6 + len(status) * 22
         qy = top + (h - block) // 2 + 6
@@ -1250,49 +2550,128 @@ class MenuApp:
         return f"{n} conectado" if n == 1 else f"{n} conectados" if n else "Nenhum"
 
     def device_lines(self) -> list:
-        """(kind, left text, right text): kind "head" | "row" | "bad" | "muted"."""
+        """(kind, left, right, id). kind "head" | "live" | "row" | "bad" | "muted" | "clear".
+        "live" is someone connected now (A disconnects them). "clear" wipes wrong PINs."""
         now = time.time()
         out = []
         viewers = self.st.get("viewers") or []
-        out.append(("head", f"Conectados agora ({len(viewers)})", ""))
+        out.append(("head", f"Conectados agora ({len(viewers)})", "", ""))
         for v in viewers:
             state = "vendo a tela" if v.get("watching") else "esperando o PIN" if not v.get("pin") else "conectado"
-            out.append(("row", f"{v.get('device') or 'Navegador'} · {v.get('ip', '')}",
-                        f"desde {when(v.get('since'), now)} · {state}"))
+            out.append(("live", f"{v.get('device') or 'Navegador'} · {v.get('ip', '')}",
+                        f"desde {when(v.get('since'), now)} · {state}", v.get("id") or ""))
         if not viewers:
-            out.append(("muted", "Ninguém vendo a tela agora", ""))
+            out.append(("muted", "Ninguém vendo a tela agora", "", ""))
         p = self.pairing
         if p.enabled or p.devices:
             devs = p.device_list()
-            out.append(("head", f"Entraram com o PIN ({len(devs)})", ""))
+            out.append(("head", f"Entraram com o PIN ({len(devs)})", "", ""))
             for d in devs:
                 out.append(("row", f"{d.get('name') or 'Aparelho'} · {d.get('ip', '')}".rstrip(" ·"),
-                            f"última vez {when(d.get('last') or d.get('t'), now)}"))
+                            f"última vez {when(d.get('last') or d.get('t'), now)}", ""))
             if not devs:
-                out.append(("muted", "Nenhum ainda", ""))
+                out.append(("muted", "Nenhum ainda", "", ""))
         fails = p.failures
-        out.append(("head", f"Tentativas com PIN errado ({len(fails)})", ""))
+        out.append(("head", f"Tentativas com PIN errado ({len(fails)})", "", ""))
         for f in fails:
             right = when(f.get("t"), now) + (f" · pausa de {fmt_pause(f['pause'])}" if f.get("pause") else "")
-            out.append(("bad", f"{f.get('name') or 'Aparelho'} · {f.get('ip', '')}".rstrip(" ·"), right))
+            out.append(("bad", f"{f.get('name') or 'Aparelho'} · {f.get('ip', '')}".rstrip(" ·"), right, ""))
         if not fails:
-            out.append(("muted", "Nenhuma" if p.enabled else "Nenhuma (o PIN está desligado)", ""))
+            out.append(("muted", "Nenhuma" if p.enabled else "Nenhuma (o PIN está desligado)", "", ""))
+        elif fails:
+            out.append(("clear", "Apagar tentativas com PIN errado", "", ""))
         return out
+
+    def _dev_targets(self, lines=None) -> list:
+        lines = self.device_lines() if lines is None else lines
+        return [i for i, row in enumerate(lines) if row[0] in ("live", "clear")]
+
+    def _dev_kind(self) -> str:
+        lines = self.device_lines()
+        targets = self._dev_targets(lines)
+        if self.dev_sel not in targets and targets:
+            self.dev_sel = targets[0]
+        if 0 <= self.dev_sel < len(lines) and lines[self.dev_sel][0] in ("live", "clear"):
+            return lines[self.dev_sel][0]
+        return ""
+
+    def _act_devices(self, action: str) -> None:
+        lines = self.device_lines()
+        targets = self._dev_targets(lines)
+        if action == "back":
+            self.screen = "main"
+            return
+        if action in ("up", "down"):
+            if not targets:
+                n = len(lines)
+                if action == "up":
+                    self.dev_top = max(0, self.dev_top - 1)
+                else:
+                    self.dev_top = max(0, min(n - DEV_ROWS, self.dev_top + 1))
+                return
+            if self.dev_sel not in targets:
+                self.dev_sel = targets[0]
+            else:
+                i = targets.index(self.dev_sel)
+                self.dev_sel = targets[(i + (1 if action == "down" else -1)) % len(targets)]
+            if self.dev_sel < self.dev_top:
+                self.dev_top = self.dev_sel
+            elif self.dev_sel >= self.dev_top + DEV_ROWS:
+                self.dev_top = self.dev_sel - DEV_ROWS + 1
+            return
+        if action != "ok":
+            return
+        if targets and self.dev_sel not in targets:
+            self.dev_sel = targets[0]
+        if not (0 <= self.dev_sel < len(lines)):
+            return
+        kind = lines[self.dev_sel][0]
+        if kind == "live":
+            self._disconnect_line(lines[self.dev_sel])
+        elif kind == "clear":
+            try:
+                self.pairing.clear_failures()
+                self.notify("Tentativas apagadas", OK)
+            except OSError as e:
+                self.notify(f"Não deu para salvar: {e.strerror or e}", BAD)
+
+    def _disconnect_line(self, row) -> None:
+        """Drop one connected PC/iPad. The page is told not to reconnect by itself."""
+        vid, label = row[3], (row[1].split(" · ")[0] or "Aparelho")
+        if self.demo or not vid:
+            viewers = list(self.st.get("viewers") or [])
+            if vid:
+                viewers = [v for v in viewers if v.get("id") != vid]
+            else:
+                viewers = [v for v in viewers
+                           if f"{v.get('device') or 'Navegador'} · {v.get('ip', '')}" != row[1]]
+            self.st["viewers"] = viewers
+            self.notify(f"{label} desconectado", OK)
+            return
+        self.run_bg(lambda: self.ctl.drop_viewer(vid))
 
     def _draw_devices(self, c: Canvas):
         c.text(24, 66, "Aparelhos", 20, TEXT, BG)
         lines = self.device_lines()
-        self.dev_top = max(0, min(self.dev_top, len(lines) - DEV_ROWS))
+        targets = self._dev_targets(lines)
+        if targets and self.dev_sel not in targets:
+            self.dev_sel = targets[0]
+        self.dev_top = max(0, min(self.dev_top, max(0, len(lines) - DEV_ROWS)))
         y = 96
-        for kind, left, right in lines[self.dev_top:self.dev_top + DEV_ROWS]:
+        for i, row in enumerate(lines[self.dev_top:self.dev_top + DEV_ROWS], start=self.dev_top):
+            kind, left, right = row[0], row[1], row[2]
+            sel = i == self.dev_sel and kind in ("live", "clear")
+            if sel:
+                c.round_rect(12, y, W - 24, DEV_ROWH - 2, PANEL, 8)
+                c.round_rect(12, y, 5, DEV_ROWH - 2, ACCENT, 2)
             if kind == "head":
                 c.rect(16, y + 26, W - 32, 1, LINE)
                 c.text(16, y + 4, left, 16, ACCENT, BG)
             else:
                 col = BAD if kind == "bad" else MUTED if kind == "muted" else TEXT
-                c.text(28, y + 4, left, 16, col, BG, max_w=290)
+                c.text(28, y + 4, left, 16, col, PANEL if sel else BG, max_w=300)
                 if right:
-                    c.text(W - 16, y + 4, right, 16, MUTED, BG, max_w=W - 340, align="right")
+                    c.text(W - 16, y + 4, right, 16, MUTED, PANEL if sel else BG, max_w=W - 350, align="right")
             y += DEV_ROWH
         if self.dev_top > 0:
             c.text(W - 16, 66, "▲ mais", 16, MUTED, BG, align="right")
@@ -1353,7 +2732,7 @@ class MenuApp:
         """Who reached the console: tells a blocked network from a browser problem."""
         v = (self.st.get("visitors") or [])
         if not v:
-            return "Nenhum aparelho chegou ainda. Se o iPad não abre: menu › Conexão › Rede do console", MUTED
+            return "Nenhum aparelho chegou ainda. Se o iPad não abre: menu > Conexão > Rede do console", MUTED
         last = v[0]
         ago = last.get("ago", 0)
         when = "agora" if ago < 5 else f"há {ago} s" if ago < 120 else f"há {ago // 60} min"
@@ -1424,10 +2803,76 @@ class MenuApp:
                 c.text(W // 2, y + 6 + i * 22, line, 16, BAD, BG, align="center")
 
     def _draw_diag(self, c: Canvas):
-        c.text(24, 72, "Diagnóstico", 20, TEXT, BG)
-        for i, line in enumerate(self.diag_lines[:11]):
+        c.text(24, 66, "Diagnóstico", 20, TEXT, BG)
+        for i, line in enumerate(self.diag_lines[:7]):
             col = OK if line.startswith("✓") else BAD if line.startswith("✗") else TEXT
-            c.text(24, 108 + i * 26, line, 16, col, BG, max_w=W - 48)
+            c.text(24, 98 + i * 22, line, 16, col, BG, max_w=W - 48)
+        # the last lines of ScreenBridge's log, scrolled with up/down
+        logs = getattr(self, "diag_log", [])
+        top, box_h = 260, H - 36 - 260 - 8
+        c.round_rect(16, top, W - 32, box_h, PANEL, 12)
+        c.text(28, top + 6, "Últimos registros do ScreenBridge", 16, MUTED, PANEL)
+        if not logs:
+            c.text(28, top + 34, "Nada no registro ainda." if self.diag_lines != ["Verificando…"] else "Lendo…",
+                   16, MUTED, PANEL)
+            return
+        first = max(0, min(getattr(self, "diag_top", 0), len(logs) - DIAG_LOG_ROWS))
+        for i, line in enumerate(logs[first:first + DIAG_LOG_ROWS]):
+            low = line.lower()
+            col = BAD if (" e " in line[:12] or " w " in line[:12] or "error" in low or "traceback" in low) else TEXT
+            c.text(28, top + 32 + i * 20, line, 16, col, PANEL, max_w=W - 64)
+        if first > 0:
+            arrow(c, W - 30, top + 14, MUTED, up=True)
+        if first + DIAG_LOG_ROWS < len(logs):
+            arrow(c, W - 30, top + box_h - 12, MUTED, up=False)
+
+
+DIAG_LOG_ROWS = 7
+
+
+def friends_post(host, path, body, timeout: float = 3.0):
+    from ..friends import post
+    return post(host, path, body, timeout=timeout)
+
+
+def tailnet_peers():
+    """Peers of this console's Tailscale ([{"host", "name", "online"}]), None without Tailscale."""
+    import json as _json
+    import shutil
+    import subprocess
+    from ..friends import peers
+    ts = shutil.which("tailscale") or ("/usr/sbin/tailscale" if os.path.exists("/usr/sbin/tailscale") else "")
+    if not ts:
+        return None
+    try:
+        r = subprocess.run([ts, "status", "--json"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=6)
+        info = _json.loads(r.stdout or b"{}")
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    if info.get("BackendState") != "Running":
+        return None
+    return peers(info)
+
+
+def recent_log(n: int = 120) -> list:
+    """The last lines of ScreenBridge's log (the service's journal, else the menu's own log),
+    for Sistema > Diagnóstico. Short lines: no date, no host."""
+    import subprocess
+    out = ""
+    try:
+        r = subprocess.run(["journalctl", "-u", "screenbridge", "-n", str(n), "-o", "cat", "--no-pager"],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5)
+        out = r.stdout.decode("utf-8", "replace")
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    if not out.strip():
+        try:
+            with open("/tmp/screenbridge-menu.log", encoding="utf-8", errors="replace") as fh:
+                out = "".join(fh.readlines()[-n:])
+        except OSError:
+            out = ""
+    return [ln.rstrip().replace("screenbridge.", "").replace("screenbridge:", "sb:")
+            for ln in out.splitlines() if ln.strip()][-n:]
 
 
 def start_game(game: dict, sdl_pads) -> None:
@@ -1448,7 +2893,8 @@ def start_game(game: dict, sdl_pads) -> None:
     os.execv("/bin/sh", ["sh", "-c", script, "sh"] + args)
 
 
-def main(argv=None) -> int:
+def build(argv=None):
+    """Arguments and the menu, ready to draw (no window yet)."""
     ap = argparse.ArgumentParser(prog="screenbridge.console_ui")
     ap.add_argument("--window", action="store_true", help="windowed (development)")
     ap.add_argument("--screenshot", help="render one screen to PNG and exit (docs)")
@@ -1477,7 +2923,16 @@ def main(argv=None) -> int:
         name, _, appearance = args.theme.partition(":")
         app.st["ui"] = {"theme": name, "appearance": appearance or "dark"}
         use_theme(app.st["ui"])
-    canvas = Canvas(W, H)
+    return args, app
+
+
+def main(argv=None, disp=None, prepared=None) -> int:
+    """`disp` and `prepared` = (args, app, first frame) come from splash.boot()."""
+    if prepared:
+        args, app, canvas = prepared
+    else:
+        args, app = build(argv)
+        canvas = Canvas(W, H)
     if args.screenshot:
         app.screen, app.sel = args.screen, args.select
         app.tab = int(os.environ.get("SB_SHOT_TAB", "0"))
@@ -1498,12 +2953,16 @@ def main(argv=None) -> int:
         return 0
     from .display import SDLDisplay
     from .gamepad import Gamepads
-    try:
-        disp = SDLDisplay(W, H, windowed=args.window)
-    except Exception as e:  # noqa: BLE001
-        print(f"Não foi possível abrir a tela: {e}\nUse a linha de comando: python3 -m screenbridge.ctl --help")
-        return 1
+    if disp is None:
+        try:
+            disp = SDLDisplay(W, H, windowed=args.window)
+        except Exception as e:  # noqa: BLE001
+            print(f"Não foi possível abrir a tela: {e}\nUse a linha de comando: python3 -m screenbridge.ctl --help")
+            return 1
+    if prepared:
+        disp.show(canvas)  # the first frame was drawn while the logo animated
     pads = Gamepads()
+    app.start_friend_server()  # other consoles' friend requests and calls (port 8092)
     cover.update_async(app.st.get("ui"))  # Ports cover in the current theme (only rewritten if it changed)
     app.check_update()  # one small request to GitHub; the menu says if there is a new version
     if args.start and not app.st["running"]:
@@ -1514,19 +2973,34 @@ def main(argv=None) -> int:
     running = True
     try:
         while running:
-            actions = disp.poll() + pads.poll(0.03)
+            frame = time.monotonic()
+            hot = app.dirty or app.moving() or (app.toast[0] and time.monotonic() < app.toast[1] + 0.1)
+            if app.padmode is not None:   # this console is a friend's player 2
+                disp.poll()
+                pads.poll(0.0)            # drained: these presses go to the friend's game
+                app.padmode.pump(0.03)
+                app.check_padmode()
+                actions = []
+            else:
+                actions = disp.poll() + pads.poll(0.0 if hot else 0.03)
             app.poll_conn()
+            app.poll_friends()
             for a in actions:
-                if a == "quit" or not app.act(a):
+                if not app.act(a):
                     running = False
                     break
             if time.monotonic() - last_status > 2 and not app.busy:
                 last_status = time.monotonic()
                 threading.Thread(target=app.refresh, daemon=True).start()
-            if app.dirty or (app.toast[0] and time.monotonic() < app.toast[1] + 0.1):
+            if app.dirty or app.moving() or (app.toast[0] and time.monotonic() < app.toast[1] + 0.1):
                 app.dirty = False
                 app.draw(canvas)
                 disp.show(canvas)
+                spare = 0.016 - (time.monotonic() - frame)
+                if app.moving() and spare > 0.001:
+                    time.sleep(spare)
+            elif not actions and not hot:
+                app.prebake()  # one piece at a time, so a button press waits at most one paint
             if app.reopen:
                 running = False
     finally:

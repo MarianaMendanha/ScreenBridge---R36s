@@ -37,7 +37,7 @@
     el.textContent = (av && av.emoji) || ((nick || "?").trim()[0] || "?").toUpperCase();
   }
 
-  // Character grid + "Foto" button; the photo is cut to a 96x96 square and kept as a small JPEG.
+  // Character grid + "Foto". A photo opens the framer (drag + size) and is kept as a small JPEG.
   function buildPicker(box, onPick) {
     box.textContent = "";
     for (const ch of CHARS) {
@@ -53,18 +53,121 @@
   }
   function nextColor(ch) { return COLORS[(CHARS.indexOf(ch) + 2) % 4]; }
   let pickTarget = null;
+  const VIEW = 240;
+  let cropSrc = null, cropS = 1, cropX = 0, cropY = 0, cropMin = 1, cropMax = 1, cropDone = null;
+  const cropView = $("avatar-view");
+  const cropCtx = cropView.getContext("2d");
+
+  function cropCover() { return VIEW / Math.min(cropSrc.width, cropSrc.height); }
+  function cropContain() { return VIEW / Math.hypot(cropSrc.width, cropSrc.height); }
+  function cropSlider(scale) {
+    if (cropMax <= cropMin) return 0;
+    return Math.round((scale - cropMin) / (cropMax - cropMin) * 1000);
+  }
+  function cropClamp() {
+    const w = cropSrc.width * cropS, h = cropSrc.height * cropS;
+    cropX = Math.min(VIEW / 2, Math.max(VIEW / 2 - w, cropX));
+    cropY = Math.min(VIEW / 2, Math.max(VIEW / 2 - h, cropY));
+  }
+  function cropPaint() {
+    cropCtx.fillStyle = "#16161c";
+    cropCtx.fillRect(0, 0, VIEW, VIEW);
+    cropCtx.drawImage(cropSrc, cropX, cropY, cropSrc.width * cropS, cropSrc.height * cropS);
+  }
+  function cropScale(next) {
+    const cx = VIEW / 2, cy = VIEW / 2;
+    const ix = (cx - cropX) / cropS, iy = (cy - cropY) / cropS;
+    cropS = Math.min(cropMax, Math.max(cropMin, next));
+    cropX = cx - ix * cropS;
+    cropY = cy - iy * cropS;
+    cropClamp();
+    cropPaint();
+  }
+  function closeCrop() {
+    $("avatar-crop").classList.add("hidden");
+    cropSrc = null;
+    cropDone = null;
+  }
+  function openCrop(src, done) {
+    cropSrc = src;
+    cropDone = done;
+    cropMin = cropContain();
+    cropMax = Math.max(cropCover() * 3, cropMin);
+    cropS = Math.min(cropMax, Math.max(cropMin, cropCover()));
+    cropX = (VIEW - src.width * cropS) / 2;
+    cropY = (VIEW - src.height * cropS) / 2;
+    cropClamp();
+    $("avatar-zoom").value = String(cropSlider(cropS));
+    cropPaint();
+    $("avatar-crop").classList.remove("hidden");
+  }
+  function exportCrop() {
+    const out = document.createElement("canvas");
+    out.width = out.height = 96;
+    const ctx = out.getContext("2d");
+    const k = 96 / VIEW;
+    ctx.fillStyle = "#16161c";
+    ctx.fillRect(0, 0, 96, 96);
+    ctx.drawImage(cropSrc, cropX * k, cropY * k, cropSrc.width * cropS * k, cropSrc.height * cropS * k);
+    let q = 0.82, url = out.toDataURL("image/jpeg", q);
+    while (url.length > 20000 && q > 0.3) { q -= 0.12; url = out.toDataURL("image/jpeg", q); }
+    return url;
+  }
+
+  $("avatar-zoom").addEventListener("input", () => {
+    if (!cropSrc) return;
+    cropScale(cropMin + ($("avatar-zoom").value / 1000) * (cropMax - cropMin));
+  });
+  $("avatar-crop-cancel").addEventListener("click", closeCrop);
+  $("avatar-crop-ok").addEventListener("click", () => {
+    if (!cropSrc || !cropDone) { closeCrop(); return; }
+    const done = cropDone;
+    const url = exportCrop();
+    closeCrop();
+    done({ img: url });
+  });
+  $("avatar-crop").addEventListener("keydown", (e) => { if (e.key === "Escape") closeCrop(); });
+  {
+    const stage = $("avatar-stage");
+    let drag = null;
+    stage.addEventListener("pointerdown", (e) => {
+      if (!cropSrc || e.button) return;
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      stage.setPointerCapture(e.pointerId);
+    });
+    stage.addEventListener("pointermove", (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      cropX += e.clientX - drag.x;
+      cropY += e.clientY - drag.y;
+      drag.x = e.clientX;
+      drag.y = e.clientY;
+      cropClamp();
+      cropPaint();
+    });
+    const end = (e) => { if (drag && e.pointerId === drag.id) drag = null; };
+    stage.addEventListener("pointerup", end);
+    stage.addEventListener("pointercancel", end);
+    stage.addEventListener("wheel", (e) => {
+      if (!cropSrc) return;
+      e.preventDefault();
+      cropScale(cropS * (e.deltaY < 0 ? 1.08 : 1 / 1.08));
+      $("avatar-zoom").value = String(cropSlider(cropS));
+    }, { passive: false });
+  }
+
   $("avatar-file").addEventListener("change", async (e) => {
     const file = e.target.files && e.target.files[0];
     e.target.value = "";
     if (!file || !pickTarget) return;
     try {
       const bmp = await createImageBitmap(file);
-      const s = Math.min(bmp.width, bmp.height);
-      const c = document.createElement("canvas"); c.width = c.height = 96;
-      c.getContext("2d").drawImage(bmp, (bmp.width - s) / 2, (bmp.height - s) / 2, s, s, 0, 0, 96, 96);
-      let q = 0.82, url = c.toDataURL("image/jpeg", q);
-      while (url.length > 20000 && q > 0.3) { q -= 0.12; url = c.toDataURL("image/jpeg", q); }
-      pickTarget({ img: url });
+      const fit = Math.min(1, 900 / Math.max(bmp.width, bmp.height));
+      const src = document.createElement("canvas");
+      src.width = Math.max(1, Math.round(bmp.width * fit));
+      src.height = Math.max(1, Math.round(bmp.height * fit));
+      src.getContext("2d").drawImage(bmp, 0, 0, src.width, src.height);
+      if (bmp.close) bmp.close();
+      openCrop(src, pickTarget);
     } catch { SB.toast("Não deu para abrir essa imagem."); }
   });
 
@@ -292,9 +395,18 @@
     $("btn-chat").classList.remove("hidden");
     const box = $("room-people");
     box.textContent = "";
-    const guests = people.filter((p) => p.role === "guest").length;
-    $("room-count").textContent = String(guests);
-    $("room-count").classList.toggle("hidden", !guests);
+    const guests = people.filter((p) => p.role === "guest")
+      .sort((a, b) => (a.player || 99) - (b.player || 99) || (a.queue || 0) - (b.queue || 0));
+    const hosts = people.filter((p) => p.role !== "guest");
+    $("room-count").textContent = String(guests.length);
+    $("room-count").classList.toggle("hidden", !guests.length);
+    const mine = people.find((p) => p.id === st.me);
+    if (mine && mine.role === "guest" && (mine.player || 0) !== myPlayer && lastGuests !== null) {
+      myPlayer = mine.player || 0;
+      SB.toast(myPlayer ? `Sua vez na fila: você é o P${myPlayer}.` : "Você passou a assistir. O controle foi para outra pessoa.");
+    }
+    people = hosts.concat(guests);
+    guests.forEach((p, i) => { p._qi = i; });
     for (const p of people) {
       const row = document.createElement("div");
       row.className = "person" + (p.id === st.me ? " me" : "");
@@ -307,6 +419,22 @@
       row.append(av, who);
       if (p.role === "guest" && p.player) {
         const b = document.createElement("span"); b.className = "badge ready"; b.textContent = "P" + p.player; row.append(b);
+      }
+      if (st.owner && p.role === "guest" && guests.length > 1) {
+        const moves = document.createElement("span");
+        moves.className = "queue-move";
+        const up = document.createElement("button");
+        up.type = "button"; up.className = "btn small-btn"; up.textContent = "↑";
+        up.title = "Subir na fila"; up.setAttribute("aria-label", "Subir " + p.nick + " na fila");
+        up.disabled = p._qi === 0;
+        up.addEventListener("click", () => SB.send({ t: "room_order", id: p.id, dir: -1 }));
+        const down = document.createElement("button");
+        down.type = "button"; down.className = "btn small-btn"; down.textContent = "↓";
+        down.title = "Descer na fila"; down.setAttribute("aria-label", "Descer " + p.nick + " na fila");
+        down.disabled = p._qi === guests.length - 1;
+        down.addEventListener("click", () => SB.send({ t: "room_order", id: p.id, dir: 1 }));
+        moves.append(up, down);
+        row.append(moves);
       }
       if (st.owner && p.role === "guest") {
         const k = document.createElement("button");
@@ -323,7 +451,7 @@
         : st.in_game === false && st.guest_input !== "always"
           ? `Você é o P${myPlayer}. Seu controle funciona quando um jogo estiver aberto; no menu do console você só assiste.`
           : `Você é o P${myPlayer}. Use o controle, o teclado ou os botões na tela.`;
-    } else note.textContent = `${guests} de ${st.max_guests} convidados. Você e seus aparelhos não contam.`;
+    } else note.textContent = `${guests.length} de ${st.max_guests} convidados. A fila é a ordem dos controles: o primeiro é o P2, depois o P3 e o P4. Subir e descer muda a ordem. Quem passa do último controle fica assistindo.`;
     if (lastGuests !== null && st.owner) {
       const before = new Set(lastGuests), now = people.filter((p) => p.role === "guest");
       for (const p of now) if (!before.has(p.id)) SB.toast(`${p.nick} entrou na sala${p.player ? " como P" + p.player : ""}.`);

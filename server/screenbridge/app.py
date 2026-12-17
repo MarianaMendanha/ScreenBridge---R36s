@@ -79,7 +79,7 @@ def qr_rows(text: str) -> list:
 
 
 # Online room (room.py): what the owner's own pages may ask, and what a guest may send at all.
-ROOM_OWNER_MESSAGES = frozenset(("room_status", "room_open", "room_connect", "room_invite", "room_kick", "room_pin_new", "profile",
+ROOM_OWNER_MESSAGES = frozenset(("room_status", "room_open", "room_connect", "room_invite", "room_kick", "room_order", "room_pin_new", "profile",
                                  "chat"))
 CHAT_MAX = 300          # characters in one message
 CHAT_KEEP = 50          # messages a page gets when it joins
@@ -221,6 +221,7 @@ class Client:
         # online room (room.py): a guest came through the public link (guest port)
         self.guest = False
         self.gkey = ""          # the guest's key (typed the room PIN once)
+        self.friend = ""        # a friend's console that came with a play key (friends.py)
         self.player = 0         # the player a guest plays (2..4; 0 = watches only)
         self.nick = ""
         self.avatar: dict = {}
@@ -471,6 +472,8 @@ class App:
         self.audio = AudioPump(self._audio_packet, str(config_mod.PROJECT_ROOT / "config" / ".audio-muted"))
         self.pairing = Pairing(config_mod.PROJECT_ROOT / "config" / "pairing.json")
         self.room = room_mod.Room(config_mod.PROJECT_ROOT / "config" / "room.json")
+        from .friends import Friends
+        self.friends = Friends(config_mod.PROJECT_ROOT / "config" / "friends.json")
         self.guest_port = cfg.getint("room", "guest_port") if cfg.get("room", "guest_port") else 0
         self.funnel = room_mod.Funnel(self.guest_port, cfg.get("room", "tailscale"), cfg.get("room", "public_url"))
         self.funnel_state: dict = {}
@@ -478,6 +481,7 @@ class App:
         self.game_probe = room_mod.game_running
         self.chat_log = collections.deque(maxlen=CHAT_KEEP)
         self.chat_seq = 0
+        self.lobby_slot: dict[str, int] = {}  # guest key -> player the owner left them on (kept across a reconnect)
         self.priority = {}
         self.stop_event: asyncio.Event | None = None
         self.restart_requested = False
@@ -629,9 +633,29 @@ class App:
 
     def viewers(self) -> list:
         """PCs/iPads connected now (for the console's "Aparelhos" screen)."""
-        return [{"device": c.device or "Navegador", "ip": c.ip, "since": int(c.since), "watching": c.streaming,
-                 "pin": c.authed, "app": c.kind == "desktop"}
+        return [{"id": c.id, "device": c.device or "Navegador", "ip": c.ip, "since": int(c.since),
+                 "watching": c.streaming, "pin": c.authed, "app": c.kind == "desktop", "guest": bool(c.guest),
+                 "friend": bool(c.friend)}
                 for c in self.clients.values() if not c.local]
+
+    def disconnect_viewer(self, cid: str) -> bool:
+        """The console menu dropped this PC/iPad. The page is told, then the link is cut,
+        so it does not open itself again a moment later."""
+        c = self.clients.get(str(cid))
+        if c is None or c.local:
+            return False
+        if c.guest:
+            self.kick(c)
+            return True
+        try:
+            c.ws.send_text(json.dumps({"t": "bye", "why": "kicked"}))
+        except Exception:  # noqa: BLE001
+            pass
+        if self.loop is not None:
+            self.loop.call_later(0.3, self.drop, c, "desconectado no console")
+        else:
+            self.drop(c, "desconectado no console")
+        return True
 
     def pin_info(self, **extra) -> dict:
         """What a viewer that has not typed the PIN gets: enough to ask for it."""
@@ -844,24 +868,72 @@ class App:
             self.apply_profile(c, profile)
         if not c.nick:
             c.nick = (self.room.data["guests"].get(room_mod._hash(gkey)) or {}).get("nick") or "Convidado"
-        self.room.seen(gkey, c.nick)
+        if not gkey.startswith("friend:"):
+            self.room.seen(gkey, c.nick)
         self.assign_player(c)
         c.ws.send_text(json.dumps(self.guest_info(c)))
         self.broadcast_room()
         self.chat_history(c)
 
     def assign_player(self, c: Client):
-        """The first player no other guest plays, one nobody uses if there is such."""
+        """The slot the owner left this guest on, or the first player nobody else has."""
         top = self.input.max_players
         taken = {o.player for o in self.guests(c)}
-        free = [p for p in range(2, top + 1) if p not in taken]
-        if not free:
-            c.player = 0  # watches and chats
-            return
-        claimed = self.input.claimed()
-        c.player = ([p for p in free if p not in claimed] or free)[0]
+        want = self.lobby_slot.get(c.gkey, 0)
+        if not (2 <= want <= top and want not in taken):
+            free = [p for p in range(2, top + 1) if p not in taken]
+            if not free:
+                c.player = 0  # watches and chats
+                self.lobby_slot[c.gkey] = 0
+                return
+            claimed = self.input.claimed()
+            want = ([p for p in free if p not in claimed] or free)[0]
+        c.player = want
+        self.lobby_slot[c.gkey] = want
         self.input.players_msg(c.id, {"use": [c.player]}, label=c.nick or "Convidado")
         self.broadcast_json(self.input.players_state())
+
+    def guest_queue(self) -> list:
+        """Guests in lobby order: P2, then P3, then P4, then whoever is watching."""
+        def key(o: Client):
+            return (0 if o.player else 1, o.player or 99, o.joined or o.since)
+        return sorted(self.guests(), key=key)
+
+    def move_lobby(self, guest_id: str, direction: int) -> None:
+        """Move one guest up or down the queue. The first seats are P2, P3 and P4;
+        anyone past the last pad watches."""
+        if direction not in (-1, 1):
+            return
+        order = self.guest_queue()
+        ids = [o.id for o in order]
+        if guest_id not in ids:
+            return
+        i = ids.index(guest_id)
+        j = i + direction
+        if j < 0 or j >= len(order):
+            return
+        order[i], order[j] = order[j], order[i]
+        slots = list(range(2, self.input.max_players + 1))
+        changes = []
+        for n, o in enumerate(order):
+            new = slots[n] if n < len(slots) else 0
+            if o.player != new:
+                changes.append((o, new))
+        for o, _new in changes:
+            self.input.release_held(o.id)
+            self.input.players_msg(o.id, {"use": []}, label=o.nick or "Convidado")
+        for o, new in changes:
+            o.player = new
+            self.lobby_slot[o.gkey] = new
+            if new:
+                self.input.players_msg(o.id, {"use": [new]}, label=o.nick or "Convidado")
+            try:
+                o.ws.send_text(json.dumps({"t": "room_player", "player": new}))
+            except Exception:  # noqa: BLE001
+                pass
+        if changes:
+            self.broadcast_json(self.input.players_state())
+        self.broadcast_room()
 
     def guest_info(self, c: Client) -> dict:
         """The "hello" a guest gets: the picture and its own pad, nothing about the console's setup."""
@@ -889,7 +961,7 @@ class App:
 
     def set_profile(self, c: Client, msg: dict):
         self.apply_profile(c, msg)
-        if c.guest and c.gkey:
+        if c.guest and c.gkey and not c.friend:
             self.room.seen(c.gkey, c.nick)
             if c.player:
                 self.input.players_msg(c.id, {"use": [c.player]}, label=c.nick)
@@ -897,18 +969,23 @@ class App:
         self.broadcast_room()
 
     def room_people(self) -> list:
+        qpos = {o.id: i for i, o in enumerate(self.guest_queue())}
         out = []
-        for o in sorted(self.clients.values(), key=lambda o: (o.guest, o.joined or o.since)):
+        for o in sorted(self.clients.values(), key=lambda o: (o.guest, qpos.get(o.id, 0), o.joined or o.since)):
             if (o.local and not o.sid) or not o.authed or o.dropped:  # a page on the console itself still counts
                 continue
-            out.append({"id": o.id, "nick": o.nick or ("Convidado" if o.guest else o.device or "Navegador"),
-                        "avatar": o.avatar, "role": "guest" if o.guest else "host",
-                        "player": o.player if o.guest else 0, "since": int(o.joined or o.since)})
+            row = {"id": o.id, "nick": o.nick or ("Convidado" if o.guest else o.device or "Navegador"),
+                   "avatar": o.avatar, "role": "guest" if o.guest else "host",
+                   "player": o.player if o.guest else 0, "since": int(o.joined or o.since)}
+            if o.guest:
+                row["queue"] = qpos.get(o.id, 0)
+            out.append(row)
         return out
 
     def broadcast_room(self):
         people = self.room_people()
         base = {"t": "room", "people": people, "max_guests": self.cfg.getint("room", "max_guests"),
+                "max_players": self.input.max_players,
                 "in_game": self.in_game, "guest_input": self.cfg.get("room", "guest_input"),
                 "guests_here": sum(1 for p in people if p["role"] == "guest")}
         for c in list(self.clients.values()):
@@ -997,6 +1074,12 @@ class App:
             o = self.clients.get(str(msg.get("id", "")))
             if o is not None and o.guest:
                 self.kick(o)
+        elif t == "room_order":
+            try:
+                direction = int(msg.get("dir"))
+            except (TypeError, ValueError):
+                return
+            self.move_lobby(str(msg.get("id", "")), direction)
         elif t == "room_pin_new":
             self.room.change_pin()
             self.room_net(c)
@@ -1029,6 +1112,7 @@ class App:
     def kick(self, o: Client):
         log.info("guest %s (%s) disconnected by the owner", o.id, o.nick)
         self.room.revoke(o.gkey)
+        self.lobby_slot.pop(o.gkey, None)
         o.authed, o.player = False, 0
         self.input.release_held(o.id)
         try:
@@ -1299,6 +1383,17 @@ class App:
                 self._serve_static(writer, url.path, method == "HEAD")
             return
         self.saw_visitor(writer, "ws" if url.path == "/ws" else "http", headers.get("user-agent", ""))
+        if url.path.startswith("/friends/"):  # another console (friends.py): its own pass, not the owner's
+            await self.handle_friends(reader, writer, method, url.path, headers)
+            return
+        if url.path == "/ws" and query.get("play") and headers.get("upgrade", "").lower() == "websocket":
+            # a friend's console joining as player 2 with the key of a call (not the owner's token or PIN)
+            who = await asyncio.get_running_loop().run_in_executor(None, self.friends.use_key, query["play"][0])
+            if not who:
+                self._respond(writer, 403, b"invalid play key", "text/plain")
+                return
+            await self.handle_ws(reader, writer, headers, guest=True, play=who)
+            return
         if url.path == "/ws" and headers.get("upgrade", "").lower() == "websocket":
             if self.token and query.get("token", [""])[0] != self.token:
                 self._respond(writer, 403, b"invalid token", "text/plain")
@@ -1317,6 +1412,23 @@ class App:
             self._respond(writer, 200, json.dumps(body).encode(), "application/json")
             return
         self._serve_static(writer, url.path, method == "HEAD")
+
+    async def handle_friends(self, reader, writer, method, path, headers):
+        """friends.py routes for another console (see friends.Friends.handle)."""
+        if method != "POST":
+            return self._respond(writer, 405, b"method not allowed", "text/plain")
+        n = int(headers.get("content-length", "0") or 0)
+        if n > 4096:
+            return self._respond(writer, 400, b"{}", "application/json")
+        try:
+            raw = await asyncio.wait_for(reader.readexactly(n), 5) if n else b"{}"
+            body = json.loads(raw or b"{}")
+        except (ValueError, asyncio.IncompleteReadError, asyncio.TimeoutError):
+            return self._respond(writer, 400, b"{}", "application/json")
+        ip = str((writer.get_extra_info("peername") or ("",))[0])
+        status, reply = await asyncio.get_running_loop().run_in_executor(
+            None, self.friends.handle, path, body, ip)
+        self._respond(writer, status, json.dumps(reply).encode(), "application/json")
 
     # -- configuration API (used by the web UI's "Console" section) -------------
     async def handle_api(self, reader, writer, method, path, headers, query):
@@ -1406,6 +1518,9 @@ class App:
                 if not self.learn:
                     return reply({"ok": True, "state": "idle"})
                 return reply({"ok": True, **self.learn.status()})
+            if path == "/api/viewers/drop" and method == "POST":
+                ok = self.disconnect_viewer(str(body.get("id", "")))
+                return reply({"ok": ok, "viewers": self.viewers()}, 200 if ok else 404)
             if path == "/api/restart" and method == "POST":
                 self.schedule_restart()
                 return reply({"ok": True, "restart": True})
@@ -1590,7 +1705,8 @@ class App:
             ctype += "; charset=utf-8"
         self._respond(writer, 200, f.read_bytes(), ctype, head_only)
 
-    async def handle_ws(self, reader, writer, headers, device_key: str = "", guest: bool = False, gkey: str = ""):
+    async def handle_ws(self, reader, writer, headers, device_key: str = "", guest: bool = False, gkey: str = "",
+                        play: dict | None = None):
         key = headers.get("sec-websocket-key")
         if not key:
             self._respond(writer, 400, b"bad request", "text/plain")
@@ -1618,7 +1734,13 @@ class App:
                 c.ip = fwd[:45]  # Funnel tells who is on the other end
             self.clients[c.id] = c
             log.info("guest %s connected (%s)", c.id, c.ip)
-            if gkey and self.room.guest_ok(gkey) and len(self.guests(c)) < max(1, self.cfg.getint("room", "max_guests")):
+            if play:  # a friend's console: straight in, as player 2 (no room PIN, no guest limit)
+                c.friend = play["id"]
+                c.device = play["nick"] or "Amigo"
+                c.link = {"kind": "friend", "label": "Amigo"}
+                self.lobby_slot["friend:" + play["id"]] = 2
+                self.admit_guest(c, "friend:" + play["id"], {"nick": play["nick"]})
+            elif gkey and self.room.guest_ok(gkey) and len(self.guests(c)) < max(1, self.cfg.getint("room", "max_guests")):
                 self.admit_guest(c, gkey)
             else:
                 ws.send_text(json.dumps(self.join_info(**({"error": "full"} if gkey and self.room.guest_ok(gkey) else {}))))
