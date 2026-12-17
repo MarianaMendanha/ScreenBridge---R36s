@@ -35,6 +35,8 @@ log = logging.getLogger("screenbridge.room")
 
 PIN_DIGITS = 4
 MAX_INVITES = 16
+AUTO_OFF_CHOICES = (0, 1, 5, 15)   # minutes after the host leaves the game; 0 = never
+AUTO_OFF_DEFAULT = 5
 MAX_GUESTS_KEPT = 32
 FREE_TRIES = 5          # wrong PINs before a pause
 FIRST_PAUSE = 30.0      # seconds; doubles at every further wrong PIN, up to MAX_PAUSE
@@ -95,7 +97,7 @@ class Room:
 
     @staticmethod
     def _empty() -> dict:
-        return {"pin": "", "invites": {}, "guests": {}, "failures": []}
+        return {"pin": "", "invites": {}, "guests": {}, "failures": [], "auto_off": AUTO_OFF_DEFAULT}
 
     # -- file ----------------------------------------------------------------------
     def reload(self) -> bool:
@@ -116,6 +118,8 @@ class Room:
                     for k in ("invites", "guests"):
                         v = raw.get(k)
                         data[k] = {a: b for a, b in v.items() if isinstance(b, dict)} if isinstance(v, dict) else {}
+                    a = raw.get("auto_off", AUTO_OFF_DEFAULT)
+                    data["auto_off"] = a if a in AUTO_OFF_CHOICES else AUTO_OFF_DEFAULT
                     f = raw.get("failures")
                     data["failures"] = [x for x in f if isinstance(x, dict)][-MAX_FAILURES:] \
                         if isinstance(f, list) else []
@@ -145,6 +149,22 @@ class Room:
             self.data["pin"] = new_pin()
             self._save()
         return self.data["pin"]
+
+    @property
+    def auto_off(self) -> int:
+        """Minutes the room stays open after the host leaves the game (0 = never closes alone)."""
+        self.reload()
+        return self.data.get("auto_off", AUTO_OFF_DEFAULT)
+
+    def set_auto_off(self, minutes) -> int:
+        self.reload()
+        try:
+            minutes = int(minutes)
+        except (TypeError, ValueError):
+            minutes = AUTO_OFF_DEFAULT
+        self.data["auto_off"] = minutes if minutes in AUTO_OFF_CHOICES else AUTO_OFF_DEFAULT
+        self._save()
+        return self.data["auto_off"]
 
     def change_pin(self):
         """New PIN; old links stop working and everyone who joined has to join again."""
@@ -677,6 +697,50 @@ def _open_url(url: str, timeout: float = 120.0) -> bytes:
 
 
 # -- is a game running? ------------------------------------------------------------------
+class AutoOff:
+    """Closes the room when the host left the game: counts down while the room is open and no
+    game runs; a game that opens (or the room closing by hand) stops the count."""
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.deadline = None
+        self.minutes = None
+
+    def update(self, minutes: int, room_on: bool, in_game) -> str:
+        """"start", "cancel", "close" or "" (nothing new). in_game None = cannot tell: never closes."""
+        if minutes != self.minutes:
+            self.minutes = minutes
+            if self.deadline is not None:   # new time: count again from now
+                self.deadline = None
+                if minutes and room_on and in_game is False:
+                    self.deadline = self.clock() + minutes * 60
+                    return "start"
+                return "cancel"
+        if not minutes or not room_on or in_game is not False:
+            if self.deadline is not None:
+                self.deadline = None
+                return "cancel"
+            return ""
+        if self.deadline is None:
+            self.deadline = self.clock() + minutes * 60
+            return "start"
+        if self.clock() >= self.deadline:
+            self.deadline = None
+            return "close"
+        return ""
+
+    def left(self):
+        """Whole seconds until the room closes, None when not counting."""
+        if self.deadline is None:
+            return None
+        return max(0, int(self.deadline - self.clock() + 0.999))
+
+
+# What the console's menu reads to show the countdown (the server writes it)
+AUTO_OFF_FILE = os.path.join("/tmp" if os.path.isdir("/tmp") else os.path.expanduser("~"),
+                             "screenbridge-room-close.json")
+
+
 def game_running(proc: str = "/proc") -> bool | None:
     """True while a game runs, False in the console's menus (launcher, ScreenBridge's
     own menu), None where it cannot tell (not Linux).

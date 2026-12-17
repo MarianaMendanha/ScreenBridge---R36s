@@ -308,7 +308,8 @@
         a.textContent = " Liberar o Funnel na sua conta do Tailscale";
         box.append(" ", a);
       }
-    } else if (n.on) box.append(`Aberta em ${n.url.replace(/^https:\/\//, "").replace(/\/$/, "")}. Só entra quem tiver o link e o PIN.`);
+    } else if (n.closed) box.append(`${n.closed} O PIN mudou: ao ligar de novo, mande um convite novo.`);
+    else if (n.on) box.append(`Aberta em ${n.url.replace(/^https:\/\//, "").replace(/\/$/, "")}. Só entra quem tiver o link e o PIN.`);
     else box.append("Fechada: ninguém de fora consegue entrar. Ligue para convidar.");
   }
   $("room-open").addEventListener("change", () => {
@@ -316,6 +317,31 @@
     $("room-open").disabled = true;
     SB.send({ t: "room_open", on: $("room-open").checked });
   });
+  // -- the room closes by itself a while after the host leaves the game --------------------
+  let closingAt = 0, closingOwner = false, closingTimer = 0;
+  function renderClosing(st) {
+    if (st.owner) $("room-auto-off").value = String(st.auto_off ?? 5);
+    closingOwner = !!st.owner;
+    closingAt = st.closing_in == null ? 0 : Date.now() + st.closing_in * 1000;
+    tickClosing();
+    if (closingAt && !closingTimer) closingTimer = setInterval(tickClosing, 1000);
+  }
+  function tickClosing() {
+    const box = $("room-closing");
+    const left = closingAt ? Math.max(0, Math.round((closingAt - Date.now()) / 1000)) : 0;
+    if (!closingAt) {
+      box.classList.add("hidden");
+      if (closingTimer) { clearInterval(closingTimer); closingTimer = 0; }
+      return;
+    }
+    const mmss = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+    box.textContent = closingOwner
+      ? `Nenhum jogo aberto: a sala desliga em ${mmss} e o PIN muda. Abra um jogo para continuar.`
+      : `O anfitrião saiu do jogo: a sala fecha em ${mmss} se nenhum jogo abrir.`;
+    box.classList.remove("hidden");
+    if (!closingOwner) $("room-me-note").textContent = box.textContent;
+  }
+  $("room-auto-off").addEventListener("change", () => SB.send({ t: "room_auto_off", minutes: Number($("room-auto-off").value) }));
   $("room-pin-new").addEventListener("click", () => {
     if (!confirmTwice($("room-pin-new"), "Confirmar: links antigos param de valer")) return;
     SB.send({ t: "room_pin_new" });
@@ -619,7 +645,8 @@
       return;
     }
     if (msg.t === "chat_wait") { SB.toast(`Calma! Espere ${Math.ceil(msg.wait)} s para mandar outra mensagem.`); return; }
-    if (msg.t === "room") renderPeople(msg);
+    if (msg.t === "room") { renderPeople(msg); renderClosing(msg); }
+    else if (msg.t === "room_closed") { closingAt = 0; SB.toast(msg.text); $("room-me-note").textContent = msg.text; }
     else if (msg.t === "room_net") renderNet(msg);
     else if (msg.t === "room_invite") onInvite(msg);
   }

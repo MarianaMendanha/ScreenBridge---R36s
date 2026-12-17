@@ -107,6 +107,11 @@ class WSClient:
                 op = b0 & 0x0F
                 if op == 0x8:
                     break
+                if op == 0x1 and b'"room_full"' in payload[:200]:
+                    try:
+                        self.error = json.loads(payload).get("error") or "Sala cheia"
+                    except ValueError:
+                        self.error = "Sala cheia"
                 if op == 0x9:
                     self._send_ctrl(0xA, payload)
         except OSError:
@@ -155,8 +160,9 @@ class FriendPad:
         self.state = "playing"
         self._open_devices()
         self.ws.drain_forever()
+        full = getattr(self.ws, "error", "")
         if not self.done:
-            self.error = self.error or "a conexão com o outro console caiu"
+            self.error = full or self.error or "a conexão com o outro console caiu"
             self.state, self.done = "ended", True
 
     def send(self, msg: dict) -> None:

@@ -588,8 +588,51 @@ body.bar-msg-out .bar-msg, body.bar-msg-out .bar-menu { opacity: 0; transition: 
 @media (pointer: coarse) and (max-width: 600px) {
   #btn-full { display: none !important; }
 }
+/* phones in both orientations (set by app.js): no fullscreen button, no immersive mode */
+body.phone #btn-full { display: none !important; }
+body.phone.immersive #bar { display: flex; }
+/* Home Screen app (iPhone): no vh anywhere. The page is the whole screen (--app-h, set by
+   app.js from the screen's size), and the theme's wallpaper reaches every edge, so no band
+   of another colour is left under the home bar or the clock, whatever iOS reports for vh. */
+html:has(> body.pwa), body.pwa { background: var(--bg); min-height: 0; height: var(--app-h, 100dvh); bottom: auto; }
+/* the wallpaper reaches past every edge (no scrolling: html/body are fixed and clip), so a
+   band iOS leaves outside the reported size still gets the theme's colours; behind it, the
+   page's own colour is the wallpaper's bottom tone instead of near-black */
+body.pwa .wallpaper { top: -150px; bottom: -150px; left: -50px; right: -50px; height: auto; }
+html:has(> body.pwa), body.pwa { background: linear-gradient(var(--g2), var(--g2)) var(--bg); }
 /* the narrowest phones (Android 360 px): a little tighter so every button still fits */
 @media (pointer: coarse) and (max-width: 380px) {
   #bar { gap: 4px; }
   #bar .btn.icon, #btn-play { width: 33px; height: 33px; }
 }
+
+/* ---- phone held sideways: the bar folds into a button in the top-right corner ---------------
+   (logo + status dot); a tap opens a column of the same buttons, scrolling when it does not fit.
+   The picture and the on-screen pad get the whole height. */
+/* iOS reports the notch inset on both sides when sideways; the corner only needs a little
+   room, so the menu sits close to the edge */
+body.phone-land #bar { position: fixed; z-index: 30; margin: 0; top: 50%; transform: translateY(-50%);
+  right: max(6px, calc(env(safe-area-inset-right) - 36px)); flex-direction: column; align-items: stretch; gap: 6px;
+  padding: 5px; min-height: 0; border-radius: 18px; max-height: calc(100% - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow-y: auto; overscroll-behavior: contain; scroll-snap-type: y proximity; scrollbar-width: none;
+  touch-action: pan-y; -webkit-overflow-scrolling: touch; }
+body.phone-land #bar::-webkit-scrollbar { display: none; }
+body.phone-land #bar > * { scroll-snap-align: start; flex: none; }
+body.phone-land #bar .brand { position: relative; justify-content: center; width: 40px; height: 40px; cursor: pointer; }
+body.phone-land #bar .brand .title, body.phone-land #device-name, body.phone-land #bar .spacer,
+body.phone-land #bar .chips, body.phone-land #bar-msg, body.phone-land #bar-menu, body.phone-land #status-text { display: none !important; }
+body.phone-land #status { position: absolute; top: 5px; right: 5px; padding: 0; background: none; pointer-events: none; }
+body.phone-land #bar .btn.icon, body.phone-land #btn-play { width: 40px; height: 40px; padding: 0; justify-content: center; }
+body.phone-land #btn-play span { display: none; }
+body.phone-land:not(.bar-open) #bar > :not(.brand):not(#status) { display: none !important; }
+/* something new in the room or the chat: a dot on the folded button */
+body.phone-land:not(.bar-open) #bar:has(.count:not(.hidden)) .brand::after { content: ""; position: absolute;
+  bottom: 3px; right: 3px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--bg); }
+body.phone-land #stage { margin: 0; }
+
+/* a Bluetooth / USB controller is connected to this phone or PC */
+body.gp-on #status::after { content: "🎮"; margin-left: 2px; font-size: 11px; }
+body.phone-land.gp-on #status::after { content: none; }
+
+/* Home Screen app held upright: a little more room between the iPhone status bar and the bar */
+@media (orientation: portrait) { body.pwa.phone { padding-top: calc(env(safe-area-inset-top) + 12px); } }

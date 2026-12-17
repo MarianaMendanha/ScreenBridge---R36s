@@ -240,6 +240,7 @@ class PinServerTest(unittest.TestCase):
             key = (await next_json(ws, "paired"))["key"]
             hello = await next_json(ws, "hello")
             self.assertTrue(hello["pin_required"])
+            self.assertIn("room", hello)   # the hello right after pairing says if the Sala is on
             ws.send_text(json.dumps({"t": "start"}))
             op, _ = await asyncio.wait_for(ws.recv(), 5)
             while op != OP_BINARY:

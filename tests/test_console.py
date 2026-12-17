@@ -646,6 +646,43 @@ class TestMenu(unittest.TestCase):
         self.app.act("down")
         self.assertEqual(self.app.sel, 0)
 
+    def test_friends_through_the_hub_merge_and_quick_match_row(self):
+        app = menu.MenuApp(FakeCtl(), demo=True)
+
+        class Hub:
+            calls = []
+
+            def heartbeat(self, game):
+                return {"me": {"code": "HUB234"},
+                        "friends": [{"id": "c1", "nick": "Nuvem", "online": True, "game": ""}],
+                        "incoming": [{"id": "c2", "nick": "Pedro"}],
+                        "calls": [{"invite": "i1", "from": "c1", "nick": "Nuvem", "link": False}]}
+
+            def answer(self, fid, yes):
+                self.calls.append(("answer", fid, yes))
+        hub = Hub()
+        app.cloud = lambda: hub
+        with app.friends_store().edit() as d:   # only what the hub says (the demo has others)
+            d["friends"], d["incoming"] = {}, {}
+        while menu.TABS[app.tab][0] != "Amigos":
+            app.act("tab_next")
+        app.cloud_sync()
+        for _ in range(100):
+            if not app.f_cloud_busy:
+                break
+            time.sleep(0.02)
+        rows = {k: (label, v) for k, label, v in app.items()}
+        self.assertEqual(rows["friend:c1"], ("Nuvem", "online"))
+        self.assertIn("inc:c2", rows)
+        self.assertEqual(rows["call:c1"][0], "Nuvem quer jogar")
+        self.assertEqual(len(rows), 6)
+        self.assertEqual(rows["f_me"][1], "HUB234")                 # this console's code at the hub
+        self.assertEqual(list(rows)[-3:], ["f_add", "q", "f_me"])
+        self.assertTrue(app.friends_store().data["friends"]["c1"]["cloud"])
+        app.sel = [k for k, *_ in app.items()].index("q")
+        app.act("y")                                                  # Y: type a quick-match code
+        self.assertEqual((app.screen, app.f_mode), ("fedit", "match"))
+
     def test_friends_tab_rows_nick_and_code_editor(self):
         app = menu.MenuApp(FakeCtl(), demo=True)
         while menu.TABS[app.tab][0] != "Amigos":

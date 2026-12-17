@@ -173,10 +173,13 @@ class Friends:
             return d["incoming"].pop(fid, None)
 
     # -- calls -------------------------------------------------------------------------
-    def make_key(self, fid: str) -> str:
+    def make_key(self, fid: str, guest_nick: str = "") -> str:
+        """A play key for a friend, or (guest_nick) for someone from a quick-match code."""
         key = secrets.token_urlsafe(18)
         with self.edit() as d:
             d["keys"][key] = {"friend": fid, "exp": self.clock() + KEY_TTL, "uses": KEY_USES}
+            if guest_nick:
+                d["keys"][key]["nick"] = clean_nick(guest_nick, "Convidado")
         return key
 
     def use_key(self, key: str) -> dict | None:
@@ -185,10 +188,10 @@ class Friends:
             return None
         with self.edit() as d:
             k = d["keys"].get(key)
-            if not k or k.get("friend") not in d["friends"]:
+            if not k or (k.get("friend") not in d["friends"] and not k.get("nick")):
                 return None
             k["uses"] = int(k["uses"]) - 1
-            f = d["friends"][k["friend"]]
+            f = d["friends"].get(k["friend"]) or {"nick": k.get("nick", "Convidado")}
             return {"id": k["friend"], "nick": f["nick"]}
 
     def drop_call(self, fid: str) -> None:
@@ -343,10 +346,23 @@ def rom_sha256(path: str) -> str:
     return _SHA_CACHE[key]
 
 
+def rom_tags(file: str) -> str:
+    """Region and version from a ROM's file name, as No-Intro / GoodTools names write them:
+    "Pokemon - Crystal (USA, Europe) (Rev 1) [!].gbc" -> "USA, Europe · Rev 1 · [!]"."""
+    import re
+    stem = os.path.splitext(os.path.basename(file or ""))[0]
+    tags = [t.strip() for t in re.findall(r"\(([^)]*)\)", stem) if t.strip()]
+    tags += ["[" + t.strip() + "]" for t in re.findall(r"\[([^\]]*)\]", stem) if t.strip()]
+    return " · ".join(tags)[:80]
+
+
 def link_game(game: dict) -> dict:
-    """What a cable-link invite says about the game: name, system and the ROM's sha256."""
+    """What a cable-link invite says about the game: name, system, the ROM's sha256, and the
+    file's name (never its folder) with its region / version, so a friend can find the same copy."""
+    path = str(game.get("path", ""))
+    file = os.path.basename(path)[:120]
     return {"name": str(game.get("name", ""))[:80], "system": str(game.get("system", ""))[:20],
-            "sha256": rom_sha256(game.get("path", ""))}
+            "sha256": rom_sha256(path), "file": file, "tags": rom_tags(file)}
 
 
 def same_rom(wanted: dict, games: list, sha=rom_sha256) -> tuple:
