@@ -40,7 +40,7 @@ HERE = Path(__file__).resolve().parent
 WEB_CANDIDATES = [HERE / "web", HERE.parent / "web"]
 if getattr(sys, "_MEIPASS", None):  # PyInstaller build (web/ is in _internal/)
     WEB_CANDIDATES.insert(0, Path(sys._MEIPASS) / "web")
-VERSION = "0.2.26"
+VERSION = "0.2.27"
 REPO = "MarianaMendanha/ScreenBridge---R36s"
 MANIFEST_URL = f"https://github.com/{REPO}/releases/latest/download/latest.json"
 WINDOW: dict = {"proc": None}  # the app window (closed before an update restarts the launcher)
@@ -642,6 +642,31 @@ def start_update(install=install_update, check=None, stall_s: float | None = Non
     return True
 
 
+TOAST_PS = r"""
+$ErrorActionPreference = 'Stop'
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+$t = [Security.SecurityElement]::Escape($env:SB_TOAST_TITLE)
+$b = [Security.SecurityElement]::Escape($env:SB_TOAST_TEXT)
+$x = New-Object Windows.Data.Xml.Dom.XmlDocument
+$x.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$t</text><text>$b</text></binding></visual></toast>")
+$app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show([Windows.UI.Notifications.ToastNotification]::new($x))
+"""
+
+
+def windows_toast(title: str, text: str) -> bool:
+    """Windows 10/11's own notification, through PowerShell (nothing to install). The texts go
+    in environment variables, never into the script."""
+    env = dict(os.environ, SB_TOAST_TITLE=title, SB_TOAST_TEXT=text)
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", TOAST_PS], env=env,
+                           capture_output=True, timeout=20, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     server_version = "ScreenBridgeDesktop/" + VERSION
     # Fixed types: on Windows Python takes them from the registry, where .js/.svg
@@ -779,11 +804,30 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._json({"ok": False, "error": "já atualizando"}, 409)
         return self._json({"ok": True, "started": True})
 
+    def _notify(self):
+        """A Windows notification for a friend's invitation while the app's window is in the
+        background (client/web/invites.js). Only this app's own page may ask: JSON from its origin."""
+        origin = self.headers.get("Origin") or ""
+        if "application/json" not in (self.headers.get("Content-Type") or "") or (
+                origin and origin.split("//", 1)[-1] != self.headers.get("Host", "")):
+            return self._json({"ok": False}, 403)
+        try:
+            body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 4096)) or b"{}")
+        except ValueError:
+            body = {}
+        title, text = str(body.get("title") or "")[:80], str(body.get("text") or "")[:120]
+        if not title or os.name != "nt":
+            return self._json({"ok": False})
+        threading.Thread(target=windows_toast, args=(title, text), daemon=True).start()
+        return self._json({"ok": True})
+
     def do_POST(self):
         if self.path.split("?", 1)[0] == "/api/update":
             return self._update_post()
         if self.path.split("?", 1)[0].startswith(("/api/backup/", "/api/fs")):
             return self._backup("POST", self.path.split("?", 1)[0])
+        if self.path.split("?", 1)[0] == "/api/notify":
+            return self._notify()
         if self.path.split("?", 1)[0] != "/api/share":
             return self._json({"error": "not found"}, 404)
         try:

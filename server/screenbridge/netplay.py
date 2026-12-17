@@ -1,0 +1,157 @@
+"""RetroArch netplay between two consoles that have the same ROM (same sha256).
+
+Each console runs the game itself; only the buttons travel (RetroArch's own netplay, over
+the Tailscale address of the host). ArchR's runemu.sh already takes the netplay arguments
+(--host / --connect=IP / --port= / --nick=) and its setsettings.sh turns netplay on for that
+run only, so nothing in the user's own RetroArch settings changes.
+
+The ROM never travels: the consoles compare only sha256 (friends.same_rom)."""
+from __future__ import annotations
+
+import re
+import socket
+import time
+
+PORT = 55435
+
+
+def safe_nick(nick: str) -> str:
+    """runemu.sh accepts [A-Za-z0-9_. -]{1,32}; anything else would be dropped there."""
+    s = re.sub(r"[^A-Za-z0-9_. -]", "", nick or "").strip()[:32]
+    return s or "ScreenBridge"
+
+
+def host_args(nick: str, port: int = PORT) -> list:
+    return ["--host", f"--port={int(port)}", f"--nick={safe_nick(nick)}"]
+
+
+def client_args(host: str, nick: str, port: int = PORT) -> list:
+    if not re.fullmatch(r"[A-Za-z0-9.:-]+", host or ""):
+        raise ValueError("endereço inválido")
+    return [f"--connect={host}", f"--port={int(port)}", f"--nick={safe_nick(nick)}"]
+
+
+def port_open(host: str, port: int = PORT, timeout: float = 1.5) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def wait_for_host(host: str, port: int = PORT, limit: float = 600.0, stop=lambda: False,
+                  probe=port_open, sleep=time.sleep) -> bool:
+    """The guest waits until the host's RetroArch listens (the host starts from the lobby)."""
+    end = time.monotonic() + limit
+    while time.monotonic() < end:
+        if stop():
+            return False
+        if probe(host, port):
+            return True
+        sleep(2.0)
+    return False
+
+
+# ArchR's runemu.sh leaves two things behind after a netplay game (seen on the console,
+# ArchR with RetroArch 1.22.2): system.cfg keeps "netplay.mode=host|client", and
+# retroarch.cfg keeps savestate_auto_save = "false" (the append config lends that key twice,
+# so archr-retroarch-unappend takes RetroArch's saved value for the user's own). ScreenBridge
+# notes those lines before a netplay game and puts them back when its menu comes back.
+SYSTEM_CFG = "/storage/.config/system/configs/system.cfg"
+RA_CFG = "/storage/.config/retroarch/retroarch.cfg"
+KEEP = {SYSTEM_CFG: ("netplay.mode",),
+        RA_CFG: ("savestate_auto_save", "savestate_auto_load", "cheevos_hardcore_mode_enable",
+                 "netplay_input_latency_frames_min", "netplay_input_latency_frames_range")}
+
+# Heavy systems: a fixed input delay on both consoles, so RetroArch rolls back less often
+# (each rollback re-runs frames, which an RK3326 cannot afford on N64/PS1). Light systems
+# keep RetroArch's own setting.
+HEAVY = {"n64": 3, "psx": 2, "dreamcast": 3, "saturn": 3, "psp": 3, "nds": 2}
+NOTE = "/tmp/screenbridge-netplay-keys.json"
+
+
+def _key(line: str) -> str:
+    return line.split("=", 1)[0].strip()
+
+
+def note_settings(keep=None, note: str = NOTE) -> None:
+    import json
+    keep = KEEP if keep is None else keep
+    saved = {}
+    for path, keys in keep.items():
+        try:
+            with open(path, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+        except OSError:
+            continue
+        saved[path] = {k: next((ln for ln in lines if "=" in ln and _key(ln) == k), None) for k in keys}
+    with open(note, "w", encoding="utf-8") as f:
+        json.dump(saved, f)
+
+
+def set_delay(system: str, path: str = RA_CFG) -> int:
+    """The fixed delay for this system in retroarch.cfg (noted before, put back after)."""
+    frames = HEAVY.get(system, 0)
+    if not frames:
+        return 0
+    want = {"netplay_input_latency_frames_min": f'netplay_input_latency_frames_min = "{frames}"',
+            "netplay_input_latency_frames_range": 'netplay_input_latency_frames_range = "0"'}
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    out = [ln for ln in lines if not ("=" in ln and _key(ln) in want)] + list(want.values())
+    tmp = path + ".sb-tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("\n".join(out) + "\n")
+    import os
+    os.replace(tmp, path)
+    return frames
+
+
+def restore_settings(note: str = NOTE) -> bool:
+    """After a netplay game: each noted key gets its line back (or goes, when it had none)."""
+    import json
+    import os
+    try:
+        with open(note, encoding="utf-8") as f:
+            saved = json.load(f)
+    except (OSError, ValueError):
+        return False
+    for path, keys in saved.items():
+        try:
+            with open(path, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+        except OSError:
+            continue
+        out, put = [], set()
+        for ln in lines:
+            k = _key(ln) if "=" in ln else None
+            if k in keys:
+                if keys[k] is not None and k not in put:
+                    out.append(keys[k])
+                put.add(k)
+                continue
+            out.append(ln)
+        out += [v for k, v in keys.items() if v is not None and k not in put]
+        if out != lines:
+            tmp = path + ".sb-tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write("\n".join(out) + "\n")
+            os.replace(tmp, path)
+    os.remove(note)
+    return True
+
+
+# -- a line inside the game ----------------------------------------------------------------
+# RetroArch shows a message sent to its command port (SHOW_MSG, UDP 55355), only when
+# network_cmd_enable is on in retroarch.cfg. ScreenBridge never turns it on by itself: with it
+# on, any device on the network can send RetroArch commands. Off, this does nothing.
+RA_CMD_PORT = 55355
+
+
+def ra_message(text: str, port: int = RA_CMD_PORT) -> bool:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.sendto(b"SHOW_MSG " + text.replace("\n", " ")[:120].encode("utf-8"), ("127.0.0.1", port))
+        return True
+    except OSError:
+        return False

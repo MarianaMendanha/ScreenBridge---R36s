@@ -1290,7 +1290,7 @@
     chatKey: () => (pad && pad.keyboard && pad.chatKey ? window.SBPad.keyName(pad.chatKey) : ""),
     releaseKeys: () => { if (pad) pad.releaseAll(); } };
   window.SBapi = { url: apiUrl, headers: () => ({ "X-ScreenBridge-Token": token || "", "X-ScreenBridge-Key": pinKey() }),
-    launcher: () => launcher };
+    launcher: () => launcher, get: (p) => api(p), post: (p, b) => api(p, b) };
   function cfgStatus(msg) { $("cfg-status").textContent = msg || ""; }
   function fillSelect(sel, options, value, customLabel) {
     sel.innerHTML = "";
