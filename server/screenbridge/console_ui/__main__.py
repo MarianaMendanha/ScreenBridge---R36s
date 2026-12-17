@@ -396,6 +396,13 @@ def text_mid(c, x, cy, text, size, fg, bg, max_w=None, align="left") -> int:
     return c.text(x, int(round(cy - ink_mid(size, text))), text, size, fg, bg, max_w=max_w, align=align)
 
 
+def stamp_mid(c, x, cy, text, size, fg, bg, max_w=None, align="left") -> int:
+    """text_mid for a flat background: cached letters (stamps), much faster on the console."""
+    if max_w:
+        text = font(size).fit(text, max_w)
+    return c.stamp(int(x), int(round(cy - ink_mid(size, text))), text, size, fg, bg, align=align)
+
+
 class MenuApp:
     def __init__(self, ctl: Controller, demo: bool = False):
         self.ctl = ctl
@@ -2221,6 +2228,9 @@ class MenuApp:
         if getattr(self, "_rows_off", False):
             return  # painting the chrome snapshot: the rows come on top, every frame
         self._draw_game_rows(c, view)
+        self._draw_game_overlays(c, view)
+
+    def _draw_game_overlays(self, c: Canvas, view: list) -> None:
         n = len(view)
         if self.g_menu is not None:
             self._draw_game_menu(c, view[self.g_sel] if n else None)
@@ -2359,7 +2369,7 @@ class MenuApp:
         c.round_rect(cx - pw // 2, y + 4, pw, 32, ACCENT, 10)
         text_mid(c, cx, y + 20, label, 20, DARK, ACCENT, align="center")
 
-    def _draw_sys_pick(self, c: Canvas) -> None:
+    def _draw_sys_pick(self, c: Canvas, part: str = "all") -> None:
         """X: consoles with their game count, in the style of the Tema/Qualidade chooser."""
         rows = self.system_counts()
         self.g_sys_pick %= len(rows)
@@ -2367,9 +2377,12 @@ class MenuApp:
         bw = 400
         bh = 56 + rowh * min(shown, len(rows))
         bx, by = (W - bw) // 2, max(64, (H - 36 - bh) // 2 + 10)
-        c.round_rect(bx - 2, by - 2, bw + 4, bh + 4, LINE, 14)
-        c.round_rect(bx, by, bw, bh, PANEL, 12)
-        c.text(bx + bw // 2, by + 12, "Console", 20, TEXT, PANEL, align="center")
+        if part != "rows":  # the box (part="box" is cached while the dialog is open)
+            c.round_rect(bx - 2, by - 2, bw + 4, bh + 4, LINE, 14)
+            c.round_rect(bx, by, bw, bh, PANEL, 12)
+            c.stamp(bx + bw // 2, by + 12, "Console", 20, TEXT, PANEL, align="center")
+            if part == "box":
+                return
         top = max(0, min(self.g_sys_pick - shown // 2, len(rows) - shown))
         y = by + 48
         for i in range(top, min(len(rows), top + shown)):
@@ -2379,25 +2392,28 @@ class MenuApp:
             if sel:
                 c.round_rect(bx + 12, y, bw - 24, rowh - 4, ACCENT, 8)
             cy = y + (rowh - 4) / 2
-            text_mid(c, bx + 26, cy, label, 16, DARK if sel else (ACCENT if key == self.g_sys else TEXT), bg,
+            stamp_mid(c, bx + 26, cy, label, 16, DARK if sel else (ACCENT if key == self.g_sys else TEXT), bg,
                      max_w=bw - 120)
-            text_mid(c, bx + bw - 26, cy, str(count), 16, DARK if sel else MUTED, bg, align="right")
+            stamp_mid(c, bx + bw - 26, cy, str(count), 16, DARK if sel else MUTED, bg, align="right")
             y += rowh
         if top > 0:
             arrow(c, bx + bw - 30, by + 24, MUTED, up=True)
         if top + shown < len(rows):
             arrow(c, bx + bw - 30, by + bh - 10, MUTED, up=False)
 
-    def _draw_game_menu(self, c: Canvas, g):
+    def _draw_game_menu(self, c: Canvas, g, part: str = "all"):
         opts = self.game_options(g)
         self.g_menu %= len(opts)
         bw, rowh = 420, 40
         bh = 56 + rowh * len(opts)
         bx, by = (W - bw) // 2, max(64, (H - bh) // 2 - 10)
-        c.round_rect(bx - 2, by - 2, bw + 4, bh + 4, LINE, 14)
-        c.round_rect(bx, by, bw, bh, PANEL, 12)
-        title = g["name"] if g else "Opções"
-        c.text(bx + bw // 2, by + 12, title, 20, TEXT, PANEL, max_w=bw - 32, align="center")
+        if part != "rows":
+            c.round_rect(bx - 2, by - 2, bw + 4, bh + 4, LINE, 14)
+            c.round_rect(bx, by, bw, bh, PANEL, 12)
+            title = g["name"] if g else "Opções"
+            c.stamp(bx + bw // 2, by + 12, font(20).fit(title, bw - 32), 20, TEXT, PANEL, align="center")
+            if part == "box":
+                return
         y = by + 48
         for i, (key, label, value) in enumerate(opts):
             sel = i == self.g_menu
@@ -2405,11 +2421,11 @@ class MenuApp:
             if sel:
                 c.round_rect(bx + 12, y, bw - 24, rowh - 4, ACCENT, 8)
             cy = y + (rowh - 4) / 2
-            text_mid(c, bx + 26, cy, label, 20 if key == "play" else 16, DARK if sel else TEXT, bg,
+            stamp_mid(c, bx + 26, cy, label, 20 if key == "play" else 16, DARK if sel else TEXT, bg,
                      max_w=bw - 180)
             if value:
                 shown = ("< " + value + " >") if sel and key in ("players", "all") else value
-                text_mid(c, bx + bw - 26, cy, shown, 16, DARK if sel else ACCENT, bg, align="right")
+                stamp_mid(c, bx + bw - 26, cy, shown, 16, DARK if sel else ACCENT, bg, align="right")
             y += rowh
 
     def _diagnose(self):
@@ -2480,33 +2496,62 @@ class MenuApp:
         return not self.busy and not (msg and time.monotonic() < until)
 
     def _games_plain(self) -> bool:
-        """The Games list with nothing over it: no dialog, toast, letter or busy note."""
-        if self.screen != "games" or self.g_wait is not None or self.games is None or self.busy:
-            return False
-        if self.g_menu is not None or self.g_edit is not None or self.g_sys_pick is not None:
-            return False
-        msg, until, _col = self.toast
-        letter, luntil = self.g_jump
-        now = time.monotonic()
-        return not (msg and now < until) and not (letter and now < luntil)
+        """The Games list (dialogs, letters and toasts are drawn over the cached chrome)."""
+        return self.screen == "games" and self.g_wait is None and self.games is not None
 
     def _draw_games_fast(self, c: Canvas) -> None:
         """Header, filter chip and footer change only when the filter, the search or the theme
         does: they are painted once into a snapshot, and a frame is that copy plus the rows."""
         view = self.game_view()
-        key = (BG, PANEL, ACCENT, TEXT, bool(self.st.get("running")), self.g_filter, self.g_sys, self.g_all,
-               self.games_scanning, self.g_query, len(view), id(self.games))
-        snap = self.__dict__.get("_games_snap")
-        if snap is None or snap[0] != key:
-            self._rows_off = True
-            try:
-                self._draw_full(c)
-            finally:
-                self._rows_off = False
-            self._games_snap = (key, bytes(c.buf))
+        key = self._games_chrome_key(view)
+        snaps = self.__dict__.setdefault("_games_snaps", {})
+        snap = snaps.get(key)
+        if snap is None:
+            if len(snaps) > 16:
+                snaps.clear()
+            self._paint_games_chrome(c)
+            snaps[key] = bytes(c.buf)
         else:
-            c.buf[:] = snap[1]
-        self._draw_game_rows(c, view)
+            c.buf[:] = snap
+        n = len(view)
+        dialog = "menu" if self.g_menu is not None else "sys" if self.g_sys_pick is not None else None
+        if dialog:  # the rows and the dialog's box do not change while it is open: one copy
+            g = view[min(self.g_sel, n - 1)] if n else None
+            bkey = (key, dialog, self.g_top, self.g_sel, (g or {}).get("path"),
+                    len(self.game_options(g)) if dialog == "menu" else len(self.system_counts()))
+            base = self.__dict__.get("_games_dialog")
+            if base is None or base[0] != bkey:
+                self._draw_game_rows(c, view)
+                if dialog == "menu":
+                    self._draw_game_menu(c, g, "box")
+                else:
+                    self._draw_sys_pick(c, "box")
+                self._games_dialog = (bkey, bytes(c.buf))
+            else:
+                c.buf[:] = base[1]
+            if dialog == "menu":
+                self._draw_game_menu(c, g, "rows")
+            else:
+                self._draw_sys_pick(c, "rows")
+        else:
+            self._draw_game_rows(c, view)
+            self._draw_game_overlays(c, view)
+        self._draw_toast(c)
+
+    def _games_chrome_key(self, view: list) -> tuple:
+        return (BG, PANEL, ACCENT, TEXT, bool(self.st.get("running")), self.g_filter, self.g_sys, self.g_all,
+                self.games_scanning, self.g_query, len(view), id(self.games),
+                self.g_menu is not None, self.g_edit is not None, self.g_sys_pick is not None)  # footer hint
+
+    def _paint_games_chrome(self, c: Canvas) -> None:
+        """Everything of the Games screen but the rows, dialogs and toasts."""
+        saved = (self.toast, self.busy)
+        self._rows_off, self.toast, self.busy = True, ("", 0.0, None), False
+        try:
+            self._draw_full(c)
+        finally:
+            self._rows_off = False
+            self.toast, self.busy = saved
 
     def _can_fast(self) -> bool:
         """The moving menu can be copied instead of repainted. A toast still needs the full draw."""
@@ -2628,6 +2673,9 @@ class MenuApp:
                     "done": "Não desligue o console"}.get(self.upd["state"], "A verificar de novo   B voltar")
         draw_hint(c, hint, H - foot // 2, PANEL, MUTED, gap=10 if self.screen == "games" else 18,
                   small=self.screen == "games")
+        self._draw_toast(c)
+
+    def _draw_toast(self, c: Canvas) -> None:
         msg, until, col = self.toast
         if self.busy:
             msg, until, col = "Aguarde…", time.monotonic() + 1, ACCENT
@@ -2828,10 +2876,73 @@ class MenuApp:
         if self.games is None or self.g_wait is not None or self.busy:
             return False
         from .render import _text_rows
+        if self.g_menu is None and self.g_edit is None and self.g_sys_pick is None:
+            snaps = self.__dict__.setdefault("_games_snaps", {})
+            here = self.g_filter
+            for f in ((here + 1) % len(GAME_FILTERS), (here - 1) % len(GAME_FILTERS)):
+                self.g_filter = f
+                try:
+                    v = self.game_view()
+                    key = self._games_chrome_key(v)
+                    if key not in snaps:
+                        t = Canvas(W, H)
+                        self._paint_games_chrome(t)
+                        snaps[key] = bytes(t.buf)
+                        return True
+                    if self._bake_rows(v, 0, min(len(v), GAME_ROWS)):
+                        return True
+                finally:
+                    self.g_filter = here
+            # the footers of the A and X dialogs, so they open without painting the chrome
+            for attr in ("g_menu", "g_sys_pick"):
+                setattr(self, attr, 0)
+                try:
+                    key = self._games_chrome_key(self.game_view())
+                    if key not in snaps:
+                        t = Canvas(W, H)
+                        self._paint_games_chrome(t)
+                        snaps[key] = bytes(t.buf)
+                        return True
+                finally:
+                    setattr(self, attr, None)
+            # the letters of the A dialog of the chosen game, one choice per call
+            view = self.game_view()
+            if view:
+                g = view[min(self.g_sel, len(view) - 1)]
+                baked = self.__dict__.setdefault("_menu_baked", set())
+                for m in range(len(self.game_options(g))):
+                    k = (g.get("path"), m, BG, ACCENT)
+                    if k in baked:
+                        continue
+                    if len(baked) > 400:
+                        baked.clear()
+                    self.g_menu = m
+                    try:
+                        self._draw_game_menu(Canvas(W, H), g, "rows")
+                    finally:
+                        self.g_menu = None
+                    baked.add(k)
+                    return True
+                rows = self.system_counts()
+                for m in range(min(len(rows), 12)):
+                    k = ("sys", tuple(rows), m, BG, ACCENT)
+                    if k in baked:
+                        continue
+                    self.g_sys_pick = m
+                    try:
+                        self._draw_sys_pick(Canvas(W, H), "all")
+                    finally:
+                        self.g_sys_pick = None
+                    baked.add(k)
+                    return True
         view = self.game_view()
+        return self._bake_rows(view, max(0, self.g_top - GAME_ROWS), min(len(view), self.g_top + 2 * GAME_ROWS))
+
+    def _bake_rows(self, view: list, lo: int, hi: int) -> bool:
+        """Make the letters of one not yet made row in view[lo:hi]. True if it made one."""
+        from .render import _text_rows
         f20, f16 = font(20), font(16)
         x = 30 + COVER_W + 14
-        lo, hi = max(0, self.g_top - GAME_ROWS), min(len(view), self.g_top + 2 * GAME_ROWS)
         done = self.__dict__.setdefault("_baked", set())
         if len(done) > 4000:
             done.clear()

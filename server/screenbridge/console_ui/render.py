@@ -91,7 +91,7 @@ def _wallpaper(w: int, h: int, bg: tuple, accent: tuple) -> bytes:
     return bytes(buf)
 
 
-@lru_cache(maxsize=512)
+@lru_cache(maxsize=1024)
 def _text_rows(text: str, size: int, fg: tuple, bg: tuple):
     f = font(size)
     pal = [px(tuple(round(bg[i] + (fg[i] - bg[i]) * a / 255) for i in range(3))) for a in range(256)]
