@@ -140,6 +140,17 @@ class TestFriends(unittest.TestCase):
         self.clock.t += fr.CALL_TTL + 1
         self.assertEqual(self.b.reload()["calls"], {})
 
+    def test_the_invited_friend_answers(self):
+        self.befriend()
+        st, _ = self.send("100.64.0.1", "/friends/hangup", {"id": self.b.me["id"]})
+        self.assertEqual(st, 200)
+        r = self.a.reload()["replies"][self.b.me["id"]]
+        self.assertFalse(r["ok"])
+        self.send("100.64.0.1", "/friends/reply", {"id": self.b.me["id"], "ok": True})
+        self.assertTrue(self.a.reload()["replies"][self.b.me["id"]]["ok"])
+        st, _ = self.send("100.64.0.1", "/friends/reply", {"id": "stranger0000000", "ok": True})
+        self.assertEqual(st, 403)
+
     def test_peers_from_status(self):
         st = {"Peer": {"k1": {"TailscaleIPs": ["100.64.0.9", "fd7a::9"], "HostName": "r36s", "Online": True},
                        "k2": {"TailscaleIPs": [], "HostName": "x"}}}

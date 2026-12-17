@@ -645,10 +645,10 @@
       return;
     }
     if (msg.t === "chat_wait") { SB.toast(`Calma! Espere ${Math.ceil(msg.wait)} s para mandar outra mensagem.`); return; }
-    if (msg.t === "room") { renderPeople(msg); renderClosing(msg); }
+    if (msg.t === "room") { renderPeople(msg); renderClosing(msg); if (window.SBlobby) window.SBlobby.render(msg); }
     else if (msg.t === "room_closed") { closingAt = 0; SB.toast(msg.text); $("room-me-note").textContent = msg.text; }
     else if (msg.t === "room_net") renderNet(msg);
     else if (msg.t === "room_invite") onInvite(msg);
   }
-  window.SBroom = { showJoin, onHello, onMessage, typeChat };
+  window.SBroom = { showJoin, onHello, onMessage, typeChat, paintAvatar };
 })();

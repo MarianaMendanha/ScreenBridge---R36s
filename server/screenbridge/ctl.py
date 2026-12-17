@@ -65,6 +65,8 @@ class Controller:
             "visitors": (info or {}).get("visitors") or [],
             "viewers": (info or {}).get("viewers") or [],
             "alt_port": (info or {}).get("alt_port") or 0,
+            "room_on": (info or {}).get("room_on"),
+            "room_players": (info or {}).get("room_players") or [],
         }
 
     def start(self):
@@ -142,6 +144,34 @@ class Controller:
 
     def set_autostart(self, enabled: bool):
         return self.platform.set_autostart(enabled)
+
+    def _get(self, path: str, timeout: float = 2, raw: bool = False):
+        cfg = config_mod.load()
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}",
+                                     headers={"X-ScreenBridge-Token": cfg.get("server", "token")})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                data = r.read()
+                return data if raw else json.loads(data)
+        except Exception:  # noqa: BLE001 - server not running, or nothing there
+            return None
+
+    # -- the lobby before a game for several players --------------------------------------
+    def prepare_players(self, count: int):
+        """Virtual pads P2..Pcount exist before the game opens (RetroArch sees only those)."""
+        return self._post("/api/players/prepare", {"count": int(count)})
+
+    def lobby_open(self, game: dict | None, need: int = 2, top: int = 2):
+        body = {"game": None} if not game else {"game": game.get("name"), "system": game.get("system"),
+                                                 "min": need, "max": top}
+        return self._post("/api/lobby", body)
+
+    def lobby(self, take: bool = False):
+        return self._get("/api/lobby" + ("?take=1" if take else ""))
+
+    def lobby_avatar(self, cid: str):
+        from urllib.parse import quote
+        return self._get("/api/lobby/avatar?id=" + quote(cid), raw=True)
 
     def drop_viewer(self, vid: str):
         """Disconnect one PC/iPad that is on the console now."""

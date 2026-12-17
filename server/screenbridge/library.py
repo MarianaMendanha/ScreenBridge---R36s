@@ -165,6 +165,22 @@ def load_overrides(path: Path = OVERRIDES_FILE) -> dict:
         return {}
 
 
+def _int(v) -> int:
+    try:
+        return max(0, int(v))
+    except (TypeError, ValueError):
+        return 0
+
+
+def lobby_min(game: dict) -> int:
+    """How many players the lobby waits for: 2 by default (it is the screen for playing
+    together), or the game's own "min_players" in config/games.json; never more than the
+    game takes, never less than 1."""
+    top = _int(game.get("players")) or 2
+    want = _int(game.get("min_players")) or 2
+    return max(1, min(want, top))
+
+
 def save_override(path_key: str, players: int | None = None, hidden: bool | None = None,
                   file: Path = OVERRIDES_FILE) -> dict:
     """Remember the user's choice for one game (players 0 = back to automatic)."""
@@ -346,6 +362,7 @@ def scan(roots=ROOTS, db: dict | None = None, extra: dict | None = None, overrid
                 if not image or not os.path.isfile(image):
                     image = find_image(s.path, stem)
                 games.append({"path": path, "system": system, "name": name, "players": players,
+                              "min_players": _int(ov.get("min_players")),
                               "source": source, "image": image, "hidden": bool(ov.get("hidden")),
                               "link": system in LINK})
                 if len(games) >= MAX_GAMES:
@@ -436,6 +453,94 @@ def launch_args(game: dict, pads=()) -> list[str]:
 
 def can_launch() -> bool:
     return os.access(RUNEMU, os.X_OK)
+
+
+def _proc_args(raw: bytes) -> list[str]:
+    return [a.decode("utf-8", "replace") for a in raw.split(b"\0") if a]
+
+
+def game_kind(raw: bytes) -> str | None:
+    """What this process is, when it has to go so only one game stays.
+
+    emulator: RetroArch. launcher: runemu.sh on a ROM. menu: the ScreenBridge menu
+    or the shell that comes back to it. The ScreenBridge port itself is neither:
+    closing it would drop the session that is about to open the menu."""
+    args = _proc_args(raw)
+    if not args:
+        return None
+    base = os.path.basename(args[0])
+    if base in ("retroarch", "retroarch32"):
+        return "emulator"
+    if any("screenbridge.console_ui" in a for a in args):
+        return "menu"
+    if any(os.path.basename(a) == "runemu.sh" for a in args[:3]):
+        if any(os.path.basename(a).lower() == "screenbridge.sh" for a in args):
+            return None
+        return "launcher"
+    return None
+
+
+def _read_processes() -> list[tuple[int, bytes]]:
+    try:
+        pids = os.listdir("/proc")
+    except OSError:
+        return []
+    out = []
+    for pid in pids:
+        if not pid.isdigit():
+            continue
+        try:
+            raw = open(f"/proc/{pid}/cmdline", "rb").read()
+        except OSError:
+            continue
+        out.append((int(pid), raw))
+    return out
+
+
+def _keep_pids() -> set[int]:
+    """This process and the port script that started it stay. Everything else may close."""
+    keep = {os.getpid()}
+    pid = os.getppid()
+    seen: set[int] = set()
+    while pid > 1 and pid not in seen:
+        seen.add(pid)
+        keep.add(pid)
+        try:
+            stat = open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace").read()
+            pid = int(stat.rsplit(")", 1)[1].split()[1])
+        except (OSError, IndexError, ValueError):
+            break
+    return keep
+
+
+def _stop_and_kill(pids: list[int]) -> None:
+    """Freeze them first, so a launcher cannot open the menu again while it dies."""
+    import signal
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGSTOP)
+        except OSError:
+            pass
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def close_other_games(processes=None, kill=None, keep=None) -> list[int]:
+    """One game on the screen. The previous emulator, and a menu left behind by a
+    crash, are closed before the next one opens."""
+    if processes is None:
+        processes = _read_processes()
+    if keep is None:
+        keep = _keep_pids()
+    victims = [pid for pid, raw in processes if pid not in keep and game_kind(raw)]
+    if victims and kill is not None:
+        kill(victims)
+    elif victims:
+        _stop_and_kill(victims)
+    return victims
 
 
 def main(argv=None) -> int:

@@ -208,6 +208,32 @@ class TestLaunch(unittest.TestCase):
                          " -p2index 1 -p2guid 030000005e0400008e02000014010000 ")
         self.assertEqual(L.controllers_arg([(i, "g") for i in range(6)]).count("index"), 4)
 
+    def test_lobby_waits_for_two_or_the_games_own_minimum(self):
+        self.assertEqual(L.lobby_min({"players": 4}), 2)
+        self.assertEqual(L.lobby_min({"players": 4, "min_players": 3}), 3)
+        self.assertEqual(L.lobby_min({"players": 2, "min_players": 5}), 2)   # never above the game's max
+        self.assertEqual(L.lobby_min({"players": 4, "min_players": 1}), 1)
+        self.assertEqual(L.lobby_min({}), 2)
+
+    def test_close_other_games_keeps_the_port_and_drops_the_previous(self):
+        port = (4, b"/bin/bash\0/usr/bin/runemu.sh\0/storage/roms/ports/ScreenBridge.sh\0")
+        procs = [
+            (3, b"/usr/bin/retroarch\0-L\0/tmp/cores/nestopia_libretro.so\0"),
+            (5, b"/usr/bin/retroarch32\0-L\0/tmp/cores/gpsp_libretro.so\0"),
+            (6, b"/bin/bash\0/usr/bin/runemu.sh\0/storage/games-external/nes/021 Contra.nes\0"),
+            (7, b"sh\0-c\0exec\0screenbridge.console_ui\0/usr/bin/runemu.sh\0/rom.nes\0"),
+            (8, b"/usr/bin/python3\0-m\0screenbridge.console_ui\0--open\0games\0"),
+            (9, b"/usr/bin/python3\0-m\0screenbridge\0"),
+            port,
+        ]
+        killed = []
+        victims = L.close_other_games(processes=procs, kill=killed.append, keep={4, 8})
+        self.assertEqual(sorted(victims), [3, 5, 6, 7])
+        self.assertEqual(killed, [[3, 5, 6, 7]])
+        self.assertIsNone(L.game_kind(port[1]))
+        self.assertEqual(L.game_kind(procs[0][1]), "emulator")
+        self.assertEqual(L.game_kind(procs[2][1]), "launcher")
+
     def test_launch_args(self):
         g = {"path": "/storage/roms/nes/Contra (USA).nes", "system": "nes"}
         self.assertEqual(L.launch_args(g, [(0, "aa")]),
@@ -217,8 +243,11 @@ class TestLaunch(unittest.TestCase):
 
     def test_start_game_execs_a_shell_that_returns_to_the_list(self):
         g = {"path": "/storage/roms/nes/Contra (USA).nes", "system": "nes"}
-        with mock.patch.object(menu.os, "execv") as ex:
+        # never the real close_other_games(): on a console it would close the game on screen
+        with mock.patch.object(menu.os, "execv") as ex, \
+                mock.patch.object(menu.library, "close_other_games") as close:
             menu.start_game(g, [(0, "aa")])
+        close.assert_called_once_with()
         prog, argv = ex.call_args[0]
         self.assertEqual(prog, "/bin/sh")
         self.assertEqual(argv[:2], ["sh", "-c"])
@@ -335,9 +364,33 @@ class TestMenuScreen(unittest.TestCase):
         self.assertTrue(a.act("ok"))
         self.assertIsNone(a.launch)
 
-    def test_play_on_archr_closes_the_menu_with_the_game(self):
+    def test_play_on_archr_opens_the_lobby_then_the_host_starts(self):
         a = self.app()
         a.demo = False
+        a.ctl.lobby.return_value = None
+        a.st.update(running=True, room_on=True)
+        with mock.patch.object(menu.library, "can_launch", return_value=True):
+            a.act("ok")
+            self.assertTrue(a.act("ok"))  # 2P with the room open: the lobby, not the game yet
+        self.assertIsNone(a.launch)
+        self.assertEqual(a.g_wait.game["name"], "Contra")
+        a.draw(Canvas(menu.W, menu.H))
+        self.assertTrue(a.act("ok"))      # alone: A does nothing
+        self.assertIsNone(a.launch)
+        a.act("back")
+        self.assertIsNone(a.g_wait)
+        self.assertEqual(a.screen, "games")
+        with mock.patch.object(menu.library, "can_launch", return_value=True):
+            a.act("ok")
+            a.act("ok")
+            a.g_wait.seated = 2           # a guest took P2
+            self.assertFalse(a.act("ok"))
+        self.assertEqual(a.launch["name"], "Contra")
+
+    def test_play_with_the_room_closed_opens_the_game_at_once(self):
+        a = self.app()
+        a.demo = False
+        a.st.update(running=True, room_on=False)
         with mock.patch.object(menu.library, "can_launch", return_value=True):
             a.act("ok")
             self.assertFalse(a.act("ok"))
@@ -346,13 +399,93 @@ class TestMenuScreen(unittest.TestCase):
     def test_main_menu_lists_the_games_entry(self):
         a = menu.MenuApp(controller(), demo=True)
         keys = [k for k, _, _ in a.items()]
-        self.assertEqual(keys[1], "games")
-        self.assertEqual(a.items()[1][2], "7 jogos")
-        a.sel = 1
+        self.assertEqual(keys[1:3], ["together", "games"])
+        self.assertEqual(a.items()[2][2], "7 jogos")
+        a.sel = 2
         with mock.patch.object(a, "scan_games") as scan:
             a.act("ok")
         self.assertEqual(a.screen, "games")
         scan.assert_called_once()
+
+
+class TestJogarJunto(unittest.TestCase):
+    def app(self):
+        a = menu.MenuApp(controller(), demo=True)
+        a.friends_store()  # the demo friends (a temporary file), before demo is turned off
+        a.demo = False
+        a.st.update(running=True, room_on=False)
+        return a
+
+    def test_three_cards_then_the_games_then_back(self):
+        a = self.app()
+        a.sel = 1
+        a.act("ok")
+        self.assertEqual(a.screen, "together")
+        c = Canvas(menu.W, menu.H)
+        a.draw(c)
+        a.act("down")
+        self.assertEqual(a.j_sel, 1)
+        a.draw(c)
+        with mock.patch.object(a, "scan_games"):
+            a.act("ok")
+        self.assertEqual((a.screen, a.j_mode), ("games", "link"))
+        a.act("back")
+        self.assertEqual(a.screen, "together")
+        a.act("back")
+        self.assertEqual((a.screen, a.j_mode), ("main", None))
+
+    def test_y_enters_a_code(self):
+        a = self.app()
+        a.screen = "together"
+        a.act("y")
+        self.assertEqual((a.screen, a.f_mode), ("fedit", "match"))
+
+    def test_link_needs_the_room_and_code_opens_the_lobby(self):
+        a = self.app()
+        g = {"name": "Contra", "system": "nes", "players": 2}
+        a.j_mode = "link"
+        with mock.patch.object(a, "open_lobby") as lob:
+            self.assertFalse(a.try_launch(g))
+            lob.assert_not_called()  # the room is off: the link has nowhere to go
+            a.st["room_on"] = True
+            self.assertFalse(a.try_launch(g))
+            lob.assert_called_once_with(g, 2)
+        a.j_mode = "code"
+        with mock.patch.object(a, "open_lobby") as lob, mock.patch.object(a, "run_bg") as bg:
+            self.assertFalse(a.try_launch(g))
+            lob.assert_called_once()
+            bg.assert_called_once()
+        with mock.patch.object(a, "open_lobby") as lob:
+            self.assertFalse(a.try_launch(dict(g, players=1)))
+            lob.assert_not_called()
+
+    def test_friends_marked_get_called_and_hold_a_seat(self):
+        a = self.app()
+        g = {"name": "Bomberman", "system": "snes", "players": 4}
+        a.j_mode = "friends"
+        with mock.patch.object(menu.threading, "Thread"):
+            self.assertFalse(a.try_launch(g))
+        self.assertEqual(a.screen, "jpick")
+        rows = a.online_friends()
+        self.assertTrue(rows)
+        a.act("y")  # nobody marked
+        self.assertEqual(a.screen, "jpick")
+        a.act("ok")
+        self.assertEqual(a.j_marks, {rows[0][0]})
+        with mock.patch.object(a, "ctl"), mock.patch.object(menu.threading, "Thread") as th:
+            a.act("y")
+        self.assertEqual(a.screen, "games")
+        self.assertEqual([i["nick"] for i in a.g_wait.invited], [rows[0][1]])
+        self.assertEqual(a.g_wait.invite_seats(), {2: a.g_wait.invited[0]})
+        self.assertTrue(any(c[1].get("target") == a._invite_friend for c in th.call_args_list))
+        c = Canvas(menu.W, menu.H)
+        a.g_wait.draw(c, menu.draw_hint, menu.draw_button, menu.text_mid)
+        # the friend answers no: the seat is free again
+        fid = rows[0][0]
+        with mock.patch.object(a.friends_store(), "reload",
+                               return_value={"replies": {fid: {"ok": False, "t": a.g_wait.invited[0]["t"]}}}):
+            a.invite_tick()
+        self.assertEqual(a.g_wait.invited, [])
 
 
 def controller():

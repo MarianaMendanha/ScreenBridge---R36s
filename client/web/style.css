@@ -636,3 +636,37 @@ body.phone-land.gp-on #status::after { content: none; }
 
 /* Home Screen app held upright: a little more room between the iPhone status bar and the bar */
 @media (orientation: portrait) { body.pwa.phone { padding-top: calc(env(safe-area-inset-top) + 12px); } }
+
+/* -- lobby of a game for several players (lobby.js) ------------------------------------- */
+.lobby { position: fixed; z-index: 30; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: min(560px, calc(100vw - 24px)); max-height: calc(100% - 24px); overflow: auto;
+  padding: 16px; border-radius: 22px; color: var(--text);
+  background: linear-gradient(160deg, var(--g2), rgba(12, 12, 18, .92));
+  border: 1px solid rgba(255, 255, 255, .12); box-shadow: 0 18px 50px rgba(0, 0, 0, .5);
+  backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }
+.lobby.hidden { display: none; }
+.lobby header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.lobby header b { display: block; font-size: 1.15rem; }
+.lobby header small { color: var(--muted); }
+.lb-seats { display: flex; gap: 10px; justify-content: center; }
+.lb-seat { flex: 1 1 0; max-width: 128px; min-height: 168px; position: relative; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 6px; padding: 30px 6px 12px; border-radius: 16px;
+  background: rgba(255, 255, 255, .06); border: 2px solid var(--pc); text-align: center; }
+.lb-seat.free { border-style: dashed; border-color: color-mix(in srgb, var(--pc) 55%, transparent); background: rgba(255, 255, 255, .03); }
+.lb-seat.me { box-shadow: 0 0 0 3px color-mix(in srgb, var(--pc) 35%, transparent); }
+.lb-seat b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lb-seat small { color: var(--muted); }
+.lb-tag { position: absolute; top: 8px; left: 8px; padding: 1px 8px; border-radius: 10px; background: var(--pc);
+  color: #fff; font-size: .75rem; font-weight: 700; }
+.lb-av { will-change: transform; }
+.lb-av.big { width: 64px; height: 64px; font-size: 28px; box-shadow: 0 0 0 3px var(--pc); }
+.lb-free { width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; font-size: 28px;
+  color: var(--muted); background: rgba(255, 255, 255, .07); }
+.lb-wait::after { content: ""; animation: lb-dots 1.2s steps(4) infinite; }
+@keyframes lb-dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
+.lb-watch { margin-top: 18px; text-align: center; }
+.lb-watch small { color: var(--muted); }
+.lb-strip { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 8px; min-height: 36px; }
+.lb-strip .lb-av { width: 34px; height: 34px; font-size: 16px; }
+.lobby footer { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 16px; }
+.lb-start:disabled { opacity: .5; }

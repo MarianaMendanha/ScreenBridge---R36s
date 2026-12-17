@@ -763,8 +763,11 @@ def game_running(proc: str = "/proc") -> bool | None:
             continue
         if not args:
             continue
-        joined = " ".join(args)
-        if "screenbridge.console_ui" in joined:
+        # Only a live Python menu counts. The shell that opened the game from this menu
+        # keeps the text "screenbridge.console_ui" in its command (it reopens the menu
+        # when the game ends) while the game is on screen.
+        if (os.path.basename(args[0]).startswith("python")
+                and any("screenbridge.console_ui" in a for a in args)):
             menu = True
         elif any(os.path.basename(a) == "runemu.sh" for a in args[:2]):
             rest = [a for a in args if not a.startswith("-") and os.path.basename(a) not in ("runemu.sh", "sh", "bash")]

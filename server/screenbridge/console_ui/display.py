@@ -121,6 +121,12 @@ class SDLDisplay:
             s.SDL_JoystickGetDeviceGUID.restype = _GUID
             s.SDL_JoystickGetDeviceGUID.argtypes = [ctypes.c_int]
             s.SDL_JoystickGetGUIDString.argtypes = [_GUID, ctypes.c_char_p, ctypes.c_int]
+            # The virtual pad is created while this menu waits. Ask SDL to look again
+            # before the game is told which controllers exist.
+            try:
+                s.SDL_JoystickUpdate()
+            except AttributeError:
+                pass
             for i in range(max(0, s.SDL_NumJoysticks())):
                 buf = ctypes.create_string_buffer(33)
                 s.SDL_JoystickGetGUIDString(s.SDL_JoystickGetDeviceGUID(i), buf, 33)

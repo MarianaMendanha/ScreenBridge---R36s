@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import os
 import sys
@@ -30,6 +31,8 @@ from . import theme as themes
 from .qr import QrCode
 from .render import Canvas, font, mix
 from .thumbs import Loader
+from . import lobby as lobby_mod
+from . import together
 
 W, H = 640, 480
 DEV_ROWS, DEV_ROWH = 11, 30  # "Aparelhos" screen
@@ -303,7 +306,7 @@ UPD_DEMO = {"state": "available", "msg": "", "stage": "", "frac": 0.0,
                      "latest": ".".join(__version__.split(".")[:2] + [str(int(__version__.split(".")[2]) + 1)])
                      if __version__.count(".") == 2 and __version__.split(".")[2].isdigit() else "0.9.0"}}
 # Main menu tabs (side rail, L1/R1): a few items each instead of one long list.
-TABS = (("Início", ("power", "games", "qr", "quit")),
+TABS = (("Início", ("power", "together", "games", "qr", "quit")),
         ("Conexão", ("conn", "pin", "devices", "auto")),
         ("Imagem", ("preset", "theme")),
         ("Sistema", ("update", "diag")),
@@ -452,6 +455,14 @@ class MenuApp:
         self.init_friends()
         self.g_jump = ("", 0.0)  # letter shown big after L1/R1, until
         self.launch = None  # the game to start when the menu closes
+        self.g_wait = None  # the lobby (lobby.Lobby) of a game for several players, while it is open
+        self.lobby_busy = False
+        self.lobby_go = False  # the owner's page asked to start (taken by the main loop)
+        self.j_sel = 0         # "Jogar junto": the chosen card
+        self.j_mode = None     # how the next game is shared: None / friends / link / code
+        self.j_game = None     # friends: the game whose invitations are being marked
+        self.j_marks = set()   # friends: who gets an invitation
+        self.j_psel = 0
         self.thumbs = Loader(COVER_W, COVER_H, on_ready=self._redraw)
 
     @staticmethod
@@ -490,6 +501,7 @@ class MenuApp:
         st = self.st
         return [
             ("power", "Transmissão", "LIGADA" if st["running"] else "DESLIGADA"),
+            ("together", "Jogar junto", ""),
             ("games", "Jogos multiplayer", self.games_value()),
             ("preset", "Qualidade", SHORT.get(st["profile"]["preset"], st["profile"]["preset"])),
             ("conn", "Conexão", CONN_LABELS.get((st.get("connection") or {}).get("mode", "wifi"), "Wi-Fi")),
@@ -890,7 +902,7 @@ class MenuApp:
             return True, f"{found['nick']} já era seu amigo"
         return True, f"Pedido enviado. Confirme no console de {found['nick']} (Amigos > A)"
 
-    def _call_friend(self, fid: str):
+    def _call_friend(self, fid: str, game: dict | None = None):
         fr = self.friends_store()
         f = fr.data["friends"].get(fid)
         if not f:
@@ -900,7 +912,10 @@ class MenuApp:
             if not ok:
                 return False, msg
         key = fr.make_key(fid)
-        st, r = friends_post(f["host"], "/friends/call", {"id": fr.me["id"], "key": key, "port": 8090})
+        body = {"id": fr.me["id"], "key": key, "port": 8090}
+        if game:
+            body["game"] = game
+        st, r = friends_post(f["host"], "/friends/call", body)
         if st == 200 and r.get("ok"):
             return True, f"Chamando {f['nick']}… quando entrar, abra o jogo neste console"
         return False, f"{f['nick']} não respondeu: o ScreenBridge dele está desligado ou fora do Tailscale"
@@ -914,6 +929,9 @@ class MenuApp:
             self.notify("Esse convite expirou", BAD)
             return
         fr.drop_call(fid)
+        me_id = fr.me["id"]
+        threading.Thread(target=lambda: friends_post(f["host"], "/friends/reply", {"id": me_id, "ok": True}),
+                         daemon=True).start()
         self.padmode = FriendPad(f.get("nick", "Amigo"), f["host"], int(cl.get("port") or 8090), cl.get("key", ""))
         self.padmode.start()
         self.pad_state = None
@@ -1515,6 +1533,14 @@ class MenuApp:
             return True
         if self.screen == "games":
             return self.act_games(action)
+        if self.screen == "together":
+            self._act_together(action)
+            self.dirty = True
+            return True
+        if self.screen == "jpick":
+            self._act_jpick(action)
+            self.dirty = True
+            return True
         if self.screen == "update":
             if self.upd["state"] in ("running", "done"):
                 return True  # nothing interrupts an update
@@ -1611,7 +1637,10 @@ class MenuApp:
             elif key in ("preset", "theme"):
                 self._open_pick(key)
             elif key == "games" and action == "ok":
+                self.j_mode = None
                 self.open_games()
+            elif key == "together" and action == "ok":
+                self.screen, self.j_sel, self.dirty = "together", 0, True
             elif key == "conn" and action == "ok":
                 self.screen = "conn"
                 self.conn_sel = 0
@@ -1763,8 +1792,17 @@ class MenuApp:
         return sorted(out, key=lambda g: (plain(g["name"]), g["system"]))
 
     def game_view(self) -> list:
+        """The list on screen. Sorting 500+ games takes ~20 ms on the console: kept until the
+        games, the filter, the console, the search or a game's own choice change."""
+        key = (id(self.games), len(self.games or ()), self.g_filter, self.g_sys, self.g_all, self.g_query,
+               self.__dict__.get("_games_rev", 0))
+        memo = self.__dict__.get("_view_memo")
+        if memo and memo[0] == key:
+            return memo[1]
         name, keep = GAME_FILTERS[self.g_filter % len(GAME_FILTERS)]
-        return [g for g in self._games_base() if keep(g)]
+        view = [g for g in self._games_base() if keep(g)]
+        self._view_memo = (key, view)
+        return view
 
     def filter_count(self, i: int) -> int:
         keep = GAME_FILTERS[i % len(GAME_FILTERS)][1]
@@ -1831,7 +1869,123 @@ class MenuApp:
         opts.append(("rescan", "Procurar jogos de novo", ""))
         return opts
 
+    def room_players(self) -> list:
+        """Guests already seated on P2–P4. Their virtual pad exists, so a game can open."""
+        out = []
+        for p in self.st.get("room_players") or []:
+            try:
+                n = int(p.get("player") or 0)
+            except (TypeError, ValueError):
+                n = 0
+            if n >= 2:
+                out.append(p)
+        return out
+
+    def try_launch(self, g) -> bool:
+        """Start g, or open its lobby first. True = close the menu and open the game.
+
+        A game for several players with the room open goes through the lobby: the virtual
+        pads P2..Pn are made now (RetroArch only sees a pad that exists when it opens, so
+        whoever joins later, even with the game running, lands on one the game knows) and
+        the host starts when enough players are in. A game already on the screen is closed
+        by start_game, so this never refuses."""
+        top = min(int(g.get("players") or 0), 4)
+        mode = self.j_mode
+        if mode and not self.demo:
+            if top < 2:
+                self.notify("Esse jogo é de 1 jogador. Escolha um de 2 ou mais.", BAD)
+                return False
+            if not self.st.get("running"):
+                ok, msg = self.ctl.start()
+                if not ok:
+                    self.notify(msg, BAD)
+                    return False
+            if mode == "friends":
+                self.j_game, self.j_marks, self.j_psel = g, set(), 0
+                self.screen = "jpick"
+                self.g_menu = None
+                threading.Thread(target=self._presence, daemon=True).start()
+                return False
+            if mode == "link" and not self.st.get("room_on"):
+                self.notify("Ligue a Sala na sua página e mande o link + PIN de lá", BAD)
+                return False
+            self.open_lobby(g, top)
+            if mode == "code":
+                self.run_bg(self._quick_host)
+            return False
+        if top >= 2 and self.st.get("running") and self.st.get("room_on") and not self.demo:
+            self.open_lobby(g, top)
+            return False
+        self.g_wait = None
+        self.launch = g
+        return True
+
+    def open_lobby(self, g, top: int) -> None:
+        need = library.lobby_min(g)
+        fr = self.friends_store()
+        host = {"nick": ((fr.me if fr else {}) or {}).get("nick") or self.st.get("name") or "Console"}
+        av = lobby_mod.Avatars(self.ctl.lobby_avatar, on_ready=self._lobby_dirty)
+        pal = {k: globals()[k] for k in ("BG", "PANEL", "LINE", "TEXT", "MUTED", "ACCENT", "OK", "BAD")}
+        self.g_wait = lobby_mod.Lobby(g, need, top, host, av, pal)
+        self.g_menu = None
+
+        def work():
+            self.ctl.prepare_players(top)
+            self.ctl.lobby_open(g, need, top)
+            self.poll_lobby()
+        threading.Thread(target=work, daemon=True).start()
+
+    def _lobby_dirty(self) -> None:
+        lb = self.g_wait
+        if lb is not None:
+            lb.snap_key = None
+            lb.av.cache.clear()
+        self.dirty = True
+
+    def poll_lobby(self, take: bool = False) -> None:
+        """The lobby's people, chat and the owner page's "start" (background thread)."""
+        lb = self.g_wait
+        if lb is None or self.lobby_busy:
+            return
+        self.lobby_busy = True
+        try:
+            st = self.ctl.lobby(take=take)
+            if st and self.g_wait is lb:
+                if lb.update(st):
+                    self.dirty = True
+                if st.get("go") and lb.can_start():
+                    self.lobby_go = True
+        finally:
+            self.lobby_busy = False
+
+    def close_lobby(self, start: bool) -> bool:
+        lb, self.g_wait = self.g_wait, None
+        self.lobby_go = False
+        if lb is None:
+            return False
+        try:
+            self.ctl.lobby_open(None)  # the pages stop showing the lobby
+        except Exception:  # noqa: BLE001
+            pass
+        if start:
+            self.launch = lb.game
+            self.j_mode = None
+            return True
+        self.dirty = True
+        return False
+
     def act_games(self, action: str) -> bool:
+        if self.g_wait is not None:
+            if action == "back":
+                threading.Thread(target=self.close_lobby, args=(False,), daemon=True).start()
+                self.g_wait, self.dirty = None, True
+            elif action == "ok" and self.g_wait.can_start():  # only the host starts
+                return not self.close_lobby(True)
+            elif action == "ok":
+                miss = lobby_mod.seats_needed(self.g_wait.seated, self.g_wait.need)
+                self.notify(lobby_mod.lobby_missing(miss), BAD)
+            self.dirty = True
+            return True
         view = self.game_view()
         n = len(view)
         self.g_sel = min(self.g_sel, max(0, n - 1))
@@ -1872,8 +2026,7 @@ class MenuApp:
             elif action == "ok" and key == "play":
                 if self.demo or not library.can_launch():
                     self.notify("Abrir jogos daqui só funciona no ArchR", BAD)
-                else:
-                    self.launch = g
+                elif self.try_launch(g):
                     return False
             elif action == "ok" and key == "hide":
                 self.set_game(g, hidden=not g["hidden"])
@@ -1915,11 +2068,113 @@ class MenuApp:
                 self.g_query = ""
                 self.g_sel = self.g_top = 0
             else:
-                self.screen = "main"
+                self.screen = "together" if self.j_mode else "main"
         return True
+
+    # -- "Jogar junto" ------------------------------------------------------------------------
+    def _act_together(self, action: str) -> None:
+        n = len(together.CARDS)
+        if action == "up":
+            self.j_sel = (self.j_sel - 1) % n
+        elif action == "down":
+            self.j_sel = (self.j_sel + 1) % n
+        elif action == "back":
+            self.screen, self.j_mode = "main", None
+        elif action == "y":
+            self._open_fedit("match", "")
+        elif action == "ok":
+            self.j_mode = together.CARDS[self.j_sel]["key"]
+            self.open_games()
+            self.notify("Escolha o jogo", ACCENT)
+
+    def online_friends(self) -> list:
+        """[(id, nick, presence)] online first: whom the host can invite."""
+        fr = self.friends_store()
+        if not fr:
+            return []
+        rows = [(fid, f.get("nick", "Amigo"), self.f_pres.get(fid, "?")) for fid, f in fr.data["friends"].items()]
+        return sorted(rows, key=lambda r: (r[2] != "online", r[1].lower()))
+
+    def _act_jpick(self, action: str) -> None:
+        rows = self.online_friends()
+        n = len(rows)
+        if action == "up" and n:
+            self.j_psel = (self.j_psel - 1) % n
+        elif action == "down" and n:
+            self.j_psel = (self.j_psel + 1) % n
+        elif action == "back":
+            self.screen = "games"
+        elif action == "ok" and n:
+            fid = rows[self.j_psel % n][0]
+            self.j_marks.symmetric_difference_update({fid})
+        elif action == "y":
+            if not self.j_marks:
+                self.notify("Marque pelo menos um amigo com A", BAD)
+                return
+            g, top = self.j_game, min(int(self.j_game.get("players") or 2), 4)
+            nicks = {fid: nick for fid, nick, _p in rows}
+            marks = [fid for fid in nicks if fid in self.j_marks][:top - 1]
+            self.screen = "games"
+            self.open_lobby(g, top)
+            now = time.time()
+            self.g_wait.invited = [{"fid": fid, "nick": nicks[fid], "t": now, "state": "convidado…"}
+                                   for fid in marks]
+            fr = self.friends_store()
+            with fr.edit() as d:  # answers from an earlier invitation do not count
+                for fid in marks:
+                    d.setdefault("replies", {}).pop(fid, None)
+            game = {"name": g.get("name"), "system": g.get("system")}
+            for fid in marks:
+                threading.Thread(target=self._invite_friend, args=(fid, game), daemon=True).start()
+
+    def _invite_friend(self, fid: str, game: dict) -> None:
+        ok, msg = self._call_friend(fid, game)
+        if not ok:
+            self.notify(msg, BAD)
+            self._set_invite(fid, None)
+
+    def _set_invite(self, fid: str, state) -> None:
+        lb = self.g_wait
+        if lb is None:
+            return
+        keep = []
+        for inv in lb.invited:
+            if inv["fid"] == fid:
+                if state is None:
+                    continue
+                inv["state"] = state
+            keep.append(inv)
+        lb.invited = keep
+        lb.snap_key = None
+        self.dirty = True
+
+    def invite_tick(self) -> None:
+        """Invited friends: accepted, refused (seat freed), arrived (now a person) or expired."""
+        lb = self.g_wait
+        if lb is None or not lb.invited:
+            return
+        fr = self.friends_store()
+        try:
+            replies = (fr.reload() if fr else {}).get("replies", {})
+        except OSError:
+            return
+        here = {(p.get("nick") or "").lower() for p in lb.people}
+        now = time.time()
+        for inv in list(lb.invited):
+            r = replies.get(inv["fid"])
+            if inv["nick"].lower() in here or now - inv["t"] > 600:
+                self._set_invite(inv["fid"], None)
+            elif r and r.get("t", 0) >= inv["t"] - 5:
+                if r.get("ok"):
+                    if inv["state"] != "aceitou, abrindo…":
+                        self._set_invite(inv["fid"], "aceitou, abrindo…")
+                else:
+                    self._set_invite(inv["fid"], None)
+                    self.notify(f"{inv['nick']} recusou", MUTED)
 
     def set_game(self, g, players=None, hidden=None):
         """The user's own choice for one game, kept in config/games.json."""
+        self._games_rev = self.__dict__.get("_games_rev", 0) + 1
         if not self.demo:
             try:
                 library.save_override(g["path"], players=players, hidden=hidden)
@@ -1963,45 +2218,10 @@ class MenuApp:
                 lines[0] = "Nenhum jogo neste filtro. Esq/Dir troca o filtro."
             for i, line in enumerate(lines):
                 c.text(W // 2, 190 + i * 26, line, 16, MUTED if i else TEXT, BG, max_w=W - 40, align="center")
+        if getattr(self, "_rows_off", False):
+            return  # painting the chrome snapshot: the rows come on top, every frame
+        self._draw_game_rows(c, view)
         n = len(view)
-        self.g_sel = min(self.g_sel, max(0, n - 1))
-        if self.g_sel < self.g_top:
-            self.g_top = self.g_sel
-        elif self.g_sel >= self.g_top + GAME_ROWS:
-            self.g_top = self.g_sel - GAME_ROWS + 1
-        y = GAME_Y0
-        for i in range(self.g_top, min(n, self.g_top + GAME_ROWS)):
-            g = view[i]
-            sel = i == self.g_sel
-            bg = PANEL if sel else BG
-            c.round_rect(16, y, W - 32, GAME_ROWH - 4, bg, 10)
-            if sel:
-                c.round_rect(16, y, 5, GAME_ROWH - 4, ACCENT, 2)
-            cy = y + (GAME_ROWH - 4 - COVER_H) // 2
-            t = self.thumbs.get(g.get("image") or "", bg)
-            if t:
-                c.blit(30, cy, t.rows)
-            else:
-                c.round_rect(30, cy, COVER_W, COVER_H, LINE, 6)
-                c.text(30 + COVER_W // 2, cy + COVER_H // 2 - 10, (g["name"][:1] or "?").upper(), 20, MUTED, LINE,
-                       align="center")
-            x = 30 + COVER_W + 14
-            badge = (f"{g['players']}P" if g["players"] else "?") + (" · outro console" if g["link"] else "")
-            bw = font(16).width(badge) + 16
-            c.text(x, y + 5, g["name"], 20, TEXT if not g["hidden"] else MUTED, bg, max_w=W - x - bw - 44)
-            sub = SYSTEM_LABELS.get(g["system"], g["system"].upper()) + "  ·  " + SOURCE_LABELS.get(g["source"], "")
-            if g["hidden"]:
-                sub += "  ·  fora da lista"
-            c.text(x, y + 30, sub, 16, MUTED, bg, max_w=W - x - bw - 44)
-            pill = ACCENT if g["players"] >= 2 else LINE
-            c.round_rect(W - 32 - bw, y + 14, bw, 26, pill, 13)
-            text_mid(c, W - 32 - bw // 2, y + 27, badge, 16,
-                     DARK if g["players"] >= 2 else MUTED, pill, align="center")
-            y += GAME_ROWH
-        if self.g_top > 0:
-            arrow(c, W // 2, GAME_Y0 - 8, MUTED, up=True)
-        if self.g_top + GAME_ROWS < n:
-            arrow(c, W - 22, GAME_Y0 + GAME_ROWS * GAME_ROWH - 2, MUTED, up=False)
         if self.g_menu is not None:
             self._draw_game_menu(c, view[self.g_sel] if n else None)
         if self.g_edit is not None:
@@ -2012,6 +2232,111 @@ class MenuApp:
         if letter and time.monotonic() < until:
             c.round_rect(W // 2 - 44, H // 2 - 50, 88, 88, ACCENT, 18)
             text_mid(c, W // 2, H // 2 - 6, letter, 30, DARK, ACCENT, align="center")
+
+    def _draw_game_rows(self, c: Canvas, view: list) -> None:
+        n = len(view)
+        self.g_sel = min(self.g_sel, max(0, n - 1))
+        if self.g_sel < self.g_top:
+            self.g_top = self.g_sel
+        elif self.g_sel >= self.g_top + GAME_ROWS:
+            self.g_top = self.g_sel - GAME_ROWS + 1
+        y = GAME_Y0
+        f20, f16 = font(20), font(16)
+        for slot, i in enumerate(range(self.g_top, min(n, self.g_top + GAME_ROWS))):
+            g = view[i]
+            sel = i == self.g_sel
+            bg = PANEL if sel else BG
+            # 0.2.25: the row's card, its pill and its letters are cached pieces copied in
+            # (stamps on a flat colour), so moving the selection costs a few slices, not
+            # thousands of blended pixels
+            c.blit(0, y, self._game_row_bg(slot, sel))
+            cy = y + (GAME_ROWH - 4 - COVER_H) // 2
+            t = self.thumbs.get(g.get("image") or "", bg)
+            if t:
+                c.blit(30, cy, t.rows)
+            else:
+                c.blit(30, cy, self._game_row_piece("cover", LINE, bg, COVER_W, COVER_H, 6))
+                c.stamp(30 + COVER_W // 2, cy + COVER_H // 2 - 10, (g["name"][:1] or "?").upper(), 20, MUTED, LINE,
+                        align="center")
+            x = 30 + COVER_W + 14
+            badge = (f"{g['players']}P" if g["players"] else "?") + (" · outro console" if g["link"] else "")
+            bw = f16.width(badge) + 16
+            room = W - x - bw - 44
+            c.stamp(x, y + 5, f20.fit(g["name"], room), 20, TEXT if not g["hidden"] else MUTED, bg)
+            sub = SYSTEM_LABELS.get(g["system"], g["system"].upper()) + "  ·  " + SOURCE_LABELS.get(g["source"], "")
+            if g["hidden"]:
+                sub += "  ·  fora da lista"
+            c.stamp(x, y + 30, f16.fit(sub, room), 16, MUTED, bg)
+            pill = ACCENT if g["players"] >= 2 else LINE
+            c.blit(W - 32 - bw, y + 14, self._game_row_piece(badge, pill, bg, bw, 26, 13,
+                                                             DARK if g["players"] >= 2 else MUTED))
+            y += GAME_ROWH
+        if self.g_top > 0:
+            arrow(c, W // 2, GAME_Y0 - 8, MUTED, up=True)
+        if self.g_top + GAME_ROWS < n:
+            arrow(c, W - 22, GAME_Y0 + GAME_ROWS * GAME_ROWH - 2, MUTED, up=False)
+
+    def _game_row_bg(self, slot: int, sel: bool) -> list:
+        """The rounded card of one row of the list, on the wallpaper, as rows to copy."""
+        key = ("row", slot, sel, BG, PANEL, ACCENT)
+        cache = self.__dict__.setdefault("_row_cache", {})
+        rows = cache.get(key)
+        if rows is None:
+            if len(cache) > 64:
+                cache.clear()
+            t = Canvas(W, H)
+            t.wallpaper(BG, ACCENT)
+            y = GAME_Y0 + slot * GAME_ROWH
+            t.round_rect(16, y, W - 32, GAME_ROWH - 4, PANEL if sel else BG, 10)
+            if sel:
+                t.round_rect(16, y, 5, GAME_ROWH - 4, ACCENT, 2)
+            rows = [bytes(t.buf[(y + r) * t.pitch:(y + r + 1) * t.pitch]) for r in range(GAME_ROWH - 4)]
+            cache[key] = rows
+        return rows
+
+    def _game_row_piece(self, label: str, fill, bg, w: int, h: int, r: int, fg=None) -> list:
+        """A pill (or the empty cover) with its label, on the row's flat colour."""
+        key = ("piece", label, fill, bg, w, h, r, fg)
+        cache = self.__dict__.setdefault("_row_cache", {})
+        rows = cache.get(key)
+        if rows is None:
+            if len(cache) > 64:
+                cache.clear()
+            t = Canvas(w, h)
+            t.fill(bg)
+            t.round_rect(0, 0, w, h, fill, r)
+            if fg is not None:
+                text_mid(t, w // 2, h // 2, label, 16, fg, fill, align="center")
+            rows = [bytes(t.buf[y * t.pitch:(y + 1) * t.pitch]) for y in range(h)]
+            cache[key] = rows
+        return rows
+
+    def _draw_jpick(self, c: Canvas) -> None:
+        g = self.j_game or {}
+        c.text(24, 62, "Convidar amigos", 20, TEXT, BG)
+        top = min(int(g.get("players") or 2), 4)
+        c.text(24, 90, f"{g.get('name', 'Jogo')} · até {top - 1} amigo" + ("s" if top > 2 else "")
+               + " · marque e aperte Y", 14, MUTED, BG, max_w=W - 48)
+        rows = self.online_friends()
+        if not rows:
+            c.text(W // 2, 200, "Você ainda não tem amigos no ScreenBridge.", 16, MUTED, BG, align="center")
+            c.text(W // 2, 226, "Adicione em Amigos com o código deles.", 14, MUTED, BG, align="center")
+            return
+        y = 120
+        for i, (fid, nick, pres) in enumerate(rows[:7]):
+            sel = i == self.j_psel % len(rows)
+            bg = PANEL if sel else BG
+            c.round_rect(16, y, W - 32, 40, bg, 10)
+            if sel:
+                c.round_rect(16, y, 5, 40, together.PINK, 2)
+            box = OK if fid in self.j_marks else LINE
+            c.round_rect(32, y + 10, 20, 20, box, 5)
+            if fid in self.j_marks:
+                text_mid(c, 42, y + 20, "✓", 16, DARK, box, align="center")
+            c.text(64, y + 8, nick, 16, TEXT, bg, max_w=360)
+            label = {"online": "online", "away": "fora agora", "off": "desligado"}.get(pres, "…")
+            c.text(W - 32, y + 10, label, 14, OK if pres == "online" else MUTED, bg, align="right")
+            y += 44
 
     def _draw_letters(self, c: Canvas, y: int, idx: int | None = None) -> None:
         """The letter strip of the editor: the chosen one in a pill, its neighbours around."""
@@ -2118,12 +2443,70 @@ class MenuApp:
 
     # -- drawing ---------------------------------------------------------------------
     def draw(self, c: Canvas):
+        if self.screen == "games" and self.g_wait is not None:
+            self.g_wait.draw(c, draw_hint, draw_button, text_mid)
+            msg, until, col = self.toast
+            if msg and time.monotonic() < until:
+                f = font(16)
+                w = f.width(msg) + 32
+                c.round_rect((W - w) // 2, H - 92, w, 34, TOAST, 17)
+                text_mid(c, W // 2, H - 75, msg, 16, col, TOAST, align="center")
+            return
+        if self._games_plain():
+            self._draw_games_fast(c)
+            return
+        if self.screen == "together" and self._quiet():
+            # three cards that only change with the choice: one painted frame per card, then copies
+            key = self._jj_key(self.j_sel)
+            cache = self.__dict__.setdefault("_jj_frames", {})
+            if key not in cache:
+                if len(cache) > 6:
+                    cache.clear()
+                self._draw_full(c)
+                cache[key] = bytes(c.buf)
+            else:
+                c.buf[:] = cache[key]
+            return
         if self._can_fast():
             self._draw_fast(c)
         else:
             self._draw_full(c)
         if self.moving():
             self.dirty = True  # keep painting until the pill and the page settle
+
+    def _quiet(self) -> bool:
+        """No toast and no busy note over the screen."""
+        msg, until, _col = self.toast
+        return not self.busy and not (msg and time.monotonic() < until)
+
+    def _games_plain(self) -> bool:
+        """The Games list with nothing over it: no dialog, toast, letter or busy note."""
+        if self.screen != "games" or self.g_wait is not None or self.games is None or self.busy:
+            return False
+        if self.g_menu is not None or self.g_edit is not None or self.g_sys_pick is not None:
+            return False
+        msg, until, _col = self.toast
+        letter, luntil = self.g_jump
+        now = time.monotonic()
+        return not (msg and now < until) and not (letter and now < luntil)
+
+    def _draw_games_fast(self, c: Canvas) -> None:
+        """Header, filter chip and footer change only when the filter, the search or the theme
+        does: they are painted once into a snapshot, and a frame is that copy plus the rows."""
+        view = self.game_view()
+        key = (BG, PANEL, ACCENT, TEXT, bool(self.st.get("running")), self.g_filter, self.g_sys, self.g_all,
+               self.games_scanning, self.g_query, len(view), id(self.games))
+        snap = self.__dict__.get("_games_snap")
+        if snap is None or snap[0] != key:
+            self._rows_off = True
+            try:
+                self._draw_full(c)
+            finally:
+                self._rows_off = False
+            self._games_snap = (key, bytes(c.buf))
+        else:
+            c.buf[:] = snap[1]
+        self._draw_game_rows(c, view)
 
     def _can_fast(self) -> bool:
         """The moving menu can be copied instead of repainted. A toast still needs the full draw."""
@@ -2162,6 +2545,11 @@ class MenuApp:
             self._draw_devices(c)
         elif self.screen == "games":
             self._draw_games(c)
+        elif self.screen == "together":
+            together.draw(c, self.j_sel, {k: globals()[k] for k in ("BG", "PANEL", "LINE", "TEXT", "MUTED")},
+                          draw_button)
+        elif self.screen == "jpick":
+            self._draw_jpick(c)
         elif self.screen == "pick":
             self._draw_pick(c)
         elif self.screen == "fedit":
@@ -2231,6 +2619,10 @@ class MenuApp:
                 hint = "Cima/Baixo escolher   Esq/Dir mudar   A usar   B fechar"
             else:
                 hint = "Cima/Baixo jogo   Esq/Dir filtro   L1/R1 letra   X console   Y buscar   A jogar   B voltar"
+        if self.screen == "together":
+            hint = "Cima/Baixo escolher   A continuar   B voltar"
+        elif self.screen == "jpick":
+            hint = "Cima/Baixo amigo   A marcar   Y convidar   B voltar"
         if self.screen == "update":
             hint = {"available": "A atualizar agora   B voltar", "running": "Não desligue o console",
                     "done": "Não desligue o console"}.get(self.upd["state"], "A verificar de novo   B voltar")
@@ -2260,7 +2652,9 @@ class MenuApp:
         return origin + (target - origin) * e
 
     def moving(self) -> bool:
-        """A pill or a page slide still has frames left. Only the main menu animates."""
+        """A pill or a page slide still has frames left. The main menu and the lobby animate."""
+        if self.screen == "games" and self.g_wait is not None:
+            return self.g_wait.moving()
         if self.screen != "main":
             return False
         if self._ease(self.tab_t0) < 1 or self._ease(self.sel_t0) < 1:
@@ -2428,10 +2822,44 @@ class MenuApp:
         self._chromes[key] = c
         return c
 
+    def _prebake_games(self) -> bool:
+        """Games list: make the letters of the rows a step away (a page up and down, both as
+        the chosen row and not), one row per call, so moving there only copies them."""
+        if self.games is None or self.g_wait is not None or self.busy:
+            return False
+        from .render import _text_rows
+        view = self.game_view()
+        f20, f16 = font(20), font(16)
+        x = 30 + COVER_W + 14
+        lo, hi = max(0, self.g_top - GAME_ROWS), min(len(view), self.g_top + 2 * GAME_ROWS)
+        done = self.__dict__.setdefault("_baked", set())
+        if len(done) > 4000:
+            done.clear()
+        for i in range(lo, hi):
+            g = view[i]
+            k = (g["path"], g["hidden"], g["players"], BG, PANEL)
+            if k in done:
+                continue
+            badge = (f"{g['players']}P" if g["players"] else "?") + (" · outro console" if g["link"] else "")
+            room = W - x - (f16.width(badge) + 16) - 44
+            sub = SYSTEM_LABELS.get(g["system"], g["system"].upper()) + "  ·  " + SOURCE_LABELS.get(g["source"], "")
+            if g["hidden"]:
+                sub += "  ·  fora da lista"
+            for bg in (PANEL, BG):
+                _text_rows(f20.fit(g["name"], room), 20, tuple(TEXT if not g["hidden"] else MUTED), tuple(bg))
+                _text_rows(f16.fit(sub, room), 16, tuple(MUTED), tuple(bg))
+            done.add(k)
+            return True
+        return False
+
     def prebake(self) -> bool:
         """While nothing moves, paint ONE piece the next L1/R1 or up/down will need
         (chrome of this tab and its neighbours, their pages), so the animation is only
         copies. Returns True if it painted something (the main loop then polls again)."""
+        if self.screen == "games":
+            return self._prebake_games()
+        if self.screen == "together" and self._quiet():
+            return self._prebake_jj(range(len(together.CARDS)))
         if self.screen != "main" or self.moving() or self.busy or self.slide:
             return False
         _sx, _sy, _sw, _sh, _ix, _iy, iw, ih, _clip = self._sheet_geom()
@@ -2458,6 +2886,27 @@ class MenuApp:
             if (self._sheet_sig(tab), iw, ih) not in self._static_sheets:
                 self._static_sheet(tab, iw, ih)
                 return True
+        # the first card of "Jogar junto" (its icons take ~2 s to draw on the console)
+        return self._prebake_jj((0,)) if self.tab == 0 and self._quiet() else False
+
+    def _jj_key(self, sel: int) -> tuple:
+        return (sel, BG, PANEL, ACCENT, TEXT, bool(self.st.get("running")))
+
+    def _prebake_jj(self, sels) -> bool:
+        """Paint one missing frame of "Jogar junto" into its cache. True if it painted."""
+        cache = self.__dict__.setdefault("_jj_frames", {})
+        for sel in sels:
+            if self._jj_key(sel) in cache:
+                continue
+            saved = (self.screen, self.j_sel)
+            try:
+                self.screen, self.j_sel = "together", sel
+                t = Canvas(W, H)
+                self._draw_full(t)
+                cache[self._jj_key(sel)] = bytes(t.buf)
+            finally:
+                self.screen, self.j_sel = saved
+            return True
         return False
 
     def _bake_slide(self, sl=None) -> None:
@@ -3283,6 +3732,7 @@ def start_game(game: dict, sdl_pads) -> None:
     is replaced by a small shell while the game runs, so it holds no memory meanwhile."""
     from .. import config as config_mod
     server_dir = str(config_mod.PROJECT_ROOT / "server")
+    library.close_other_games()  # the previous game goes before this one opens
     args = library.launch_args(game, sdl_pads)
     print("ScreenBridge: abrindo", " ".join(args), flush=True)
     script = ('"$@"; cd "$SB_SERVER_DIR" && PYTHONPATH="$SB_SERVER_DIR" '
@@ -3332,6 +3782,8 @@ def main(argv=None, disp=None, prepared=None) -> int:
     else:
         args, app = build(argv)
         canvas = Canvas(W, H)
+    if not args.screenshot and not args.demo:
+        library.close_other_games()  # a crash or a second port must not leave a game behind
     if args.screenshot:
         app.screen, app.sel = args.screen, args.select
         app.tab = int(os.environ.get("SB_SHOT_TAB", "0"))
@@ -3369,6 +3821,7 @@ def main(argv=None, disp=None, prepared=None) -> int:
     if args.open == "games":
         app.open_games()
     last_status = time.monotonic()
+    last_lobby = last_dots = 0.0
     running = True
     try:
         while running:
@@ -3393,6 +3846,16 @@ def main(argv=None, disp=None, prepared=None) -> int:
             if time.monotonic() - last_status > 2 and not app.busy:
                 last_status = time.monotonic()
                 threading.Thread(target=app.refresh, daemon=True).start()
+            if app.g_wait is not None:
+                if time.monotonic() - last_lobby > 0.5:
+                    last_lobby = time.monotonic()
+                    threading.Thread(target=app.poll_lobby, args=(True,), daemon=True).start()
+                    app.invite_tick()
+                if time.monotonic() - last_dots > 0.33:  # the "esperando..." dots
+                    last_dots, app.dirty = time.monotonic(), True
+                if app.lobby_go and app.close_lobby(True):  # the owner's page pressed "start"
+                    running = False
+                    break
             if app.dirty or app.moving() or (app.toast[0] and time.monotonic() < app.toast[1] + 0.1):
                 app.dirty = False
                 app.draw(canvas)
