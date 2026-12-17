@@ -85,6 +85,118 @@ def use_theme(ui: dict | None) -> None:
 
 use_theme(None)
 
+# -- button icons (footer hints, tab rail): look like the console's own buttons ------------
+FACE = {"A": (214, 48, 58), "B": (236, 182, 30), "X": (52, 112, 224), "Y": (46, 160, 84)}
+KEY_BG = (72, 72, 84)
+
+
+_ICON_CACHE: dict = {}
+
+
+def icon_rows(name: str, bg):
+    """The button picture blended over bg, as BGRA rows for Canvas.blit (cached)."""
+    key = (name, tuple(bg))
+    if key not in _ICON_CACHE:
+        import base64
+        import zlib
+        from .button_data import HEIGHT, ICONS
+        w, data = ICONS[name]
+        raw = zlib.decompress(base64.b64decode(data))
+        br, bgc, bb = bg
+        rows = []
+        for y in range(HEIGHT):
+            row = bytearray(w * 4)
+            for x in range(w):
+                o = (y * w + x) * 4
+                r, g, b, a = raw[o], raw[o + 1], raw[o + 2], raw[o + 3]
+                row[x * 4:x * 4 + 4] = bytes(((b * a + bb * (255 - a)) // 255, (g * a + bgc * (255 - a)) // 255,
+                                              (r * a + br * (255 - a)) // 255, 255))
+            rows.append(bytes(row))
+        _ICON_CACHE[key] = (w, rows)
+    return _ICON_CACHE[key]
+
+
+def draw_button(c, cx: int, cy: int, name: str, bg) -> int:
+    """One button centred at cx, cy (pictures of the console's buttons); returns its width.
+    up-down / left-right: a d-pad with those arms lit."""
+    from .button_data import HEIGHT, ICONS
+    if name in ICONS:
+        w, rows = icon_rows(name, bg)
+        c.blit(cx - w // 2, cy - HEIGHT // 2, rows)
+        return w
+    if name in ("updown", "leftright", "dpad"):
+        s, t = 22, 8
+        c.rect(cx - t // 2, cy - s // 2, t, s, KEY_BG)
+        c.rect(cx - s // 2, cy - t // 2, s, t, KEY_BG)
+        hi = (240, 240, 246)
+        if name == "updown":
+            c.rect(cx - t // 2 + 1, cy - s // 2, t - 2, 6, hi)
+            c.rect(cx - t // 2 + 1, cy + s // 2 - 6, t - 2, 6, hi)
+        elif name == "leftright":
+            c.rect(cx - s // 2, cy - t // 2 + 1, 6, t - 2, hi)
+            c.rect(cx + s // 2 - 6, cy - t // 2 + 1, 6, t - 2, hi)
+        return s
+    w = font(16).width(name) + (18 if len(name) > 2 else 14)
+    h = 22
+    c.round_rect(cx - w // 2, cy - h // 2, w, h, KEY_BG, h // 2 if len(name) > 2 else 6)
+    c.text(cx, cy - 11, name, 16, (255, 255, 255), KEY_BG, align="center")
+    return w
+
+
+HINT_WORDS = {"Cima/Baixo": "updown", "↑↓": "updown", "Esq/Dir": "leftright", "←→": "leftright",
+              "A": "A", "B": "B", "SELECT": "SELECT", "START": "START", "L1/R1": "L1/R1"}
+
+
+def hint_parts(hint: str) -> list:
+    """'Cima/Baixo escolher   A usar   SELECT voltar' -> [(["updown"], "escolher"), (["A"], "usar"), ...].
+    Pieces with no button stay plain text."""
+    parts = []
+    for piece in [p.strip() for p in hint.split("   ") if p.strip()]:
+        head, _, rest = piece.partition(" ")
+        if head.rstrip(":") in HINT_WORDS and rest:
+            if rest.startswith("ou "):   # "A ou SELECT: voltar"
+                other, _, label = rest[3:].partition(" ")
+                parts.append(([HINT_WORDS[head], HINT_WORDS.get(other.rstrip(":"), other)], label))
+            else:
+                parts.append(([HINT_WORDS[head.rstrip(":")]], rest))
+        else:
+            parts.append(([], piece))
+    return parts
+
+
+def draw_hint(c, hint: str, y: int, bg, fg) -> None:
+    """The footer: button icons followed by what they do, centred."""
+    from .render import font
+    f = font(16)
+    gap, pad = 18, 6
+
+    from .button_data import ICONS
+
+    def bw(b):
+        if b == "L1/R1":
+            return bw("L1") + 4 + bw("R1")
+        if b in ICONS:
+            return ICONS[b][0]
+        return 22
+    items = []
+    for buttons, label in hint_parts(hint):
+        w = sum(bw(b) for b in buttons) + 4 * max(0, len(buttons) - 1) + (pad if buttons else 0) + f.width(label)
+        items.append((buttons, label, w))
+    total = sum(w for *_, w in items) + gap * max(0, len(items) - 1)
+    x = (W - total) // 2
+    for buttons, label, w in items:
+        for b in buttons:
+            if b == "L1/R1":
+                x += draw_button(c, x + bw("L1") // 2, y, "L1", bg) + 4
+                x += draw_button(c, x + bw("R1") // 2, y, "R1", bg) + 4
+                continue
+            draw_button(c, x + bw(b) // 2, y, b, bg)
+            x += bw(b) + 4
+        if buttons:
+            x += pad - 4
+        x += c.text(x, y - 11, label, 16, fg, bg) + gap
+
+
 PRESET_ORDER = list(PRESETS)
 SHORT = {"equilibrado": "Equilibrado", "fluido": "Fluido (60 fps)", "latencia": "Latência mínima", "economia": "Economia",
          "qualidade": "Qualidade máx.", "personalizado": "Personalizado"}
@@ -92,6 +204,11 @@ UPD_DEMO = {"state": "available", "msg": "", "stage": "", "frac": 0.0,
             "info": {"current": __version__, "newer": True, "size": 7300000,
                      "latest": ".".join(__version__.split(".")[:2] + [str(int(__version__.split(".")[2]) + 1)])
                      if __version__.count(".") == 2 and __version__.split(".")[2].isdigit() else "0.9.0"}}
+# Main menu tabs (side rail, L1/R1): a few items each instead of one long list.
+TABS = (("Início", ("power", "games", "qr", "quit")),
+        ("Conexão", ("conn", "pin", "devices", "auto")),
+        ("Imagem", ("preset", "theme")),
+        ("Sistema", ("update", "diag")))
 CONN_LABELS = {"wifi": "Wi-Fi", "ethernet": "Cabo de rede", "usb": "Cabo USB", "hotspot": "Rede do console"}
 BADGES = {"active": "EM USO", "chosen": "ESCOLHIDO", "ready": "PRONTO", "possible": "POSSÍVEL", "unavailable": "INDISPONÍVEL"}
 CONN_DEMO = {"mode": "wifi", "message": "", "peers": [], "options": [
@@ -103,6 +220,9 @@ CONN_DEMO = {"mode": "wifi", "message": "", "peers": [], "options": [
      "detail": "Ligue um adaptador USB-Ethernet (Realtek RTL8152/8153 ou ASIX) na porta OTG."},
     {"id": "usb", "label": "Cabo USB", "state": "possible",
      "detail": "Experimental: o sistema permite, mas depende da placa e de um cabo de dados."}]}
+
+
+ROOM_PAGE = "Sala online"
 
 
 def arrow(c: Canvas, x: int, y: int, rgb, up: bool, size: int = 6) -> None:
@@ -135,6 +255,7 @@ class MenuApp:
         self.ctl = ctl
         self.demo = demo
         self.sel = 0
+        self.tab = 0
         self.screen = "main"
         self.toast = ("", 0.0, TEXT)
         self.st = self._demo_status() if demo else ctl.status()
@@ -159,6 +280,8 @@ class MenuApp:
             from .. import config as config_mod
             self.pairing = Pairing(config_mod.PROJECT_ROOT / "config" / "pairing.json")
         self.pin_sel = 0
+        self.qr_page = 0  # "QR code e endereço": 0 = home network, 1 = Tailscale (from anywhere), room
+        self.funnel_st = {"available": True, "on": False, "url": "https://r36s.tail1a2b3.ts.net/"} if demo else None
         self.dev_top = 0  # first line shown on the "Aparelhos" screen
         # "Jogos multiplayer": the cards' games (library.py), the list's cursor and its options
         self.games = list(GAMES_DEMO) if demo else (library.load_cache()[1] or None)
@@ -173,6 +296,7 @@ class MenuApp:
     def _demo_status():
         return {"version": __version__, "running": True, "clients": 1, "capture": "drm",
                 "urls": ["http://192.168.1.50:8090/"], "hostname": "r36s", "autostart": False,
+                "tailscale_urls": ["http://100.101.102.103:8090/"],
                 "profile": {"preset": "equilibrado", "stylus": "off"}, "platform": "Arch R", "capture_error": None,
                 "ui": {"theme": "ametista", "appearance": "dark"}, "connection": {"mode": "wifi"},
                 "alt_port": 80, "visitors": [{"ip": "192.168.1.23", "kind": "ws", "device": "iPad", "ago": 4}],
@@ -186,6 +310,19 @@ class MenuApp:
 
     # -- items -------------------------------------------------------------------
     def items(self):
+        """The current tab's rows (key, label, value)."""
+        keys = TABS[self.tab % len(TABS)][1]
+        rows = {it[0]: it for it in self.all_items()}
+        return [rows[k] for k in keys if k in rows]
+
+    def select_key(self, key: str):
+        for i, (_name, keys) in enumerate(TABS):
+            if key in keys:
+                self.tab = i
+                self.sel = [k for k, *_ in self.items()].index(key)
+                return
+
+    def all_items(self):
         st = self.st
         return [
             ("power", "Transmissão", "LIGADA" if st["running"] else "DESLIGADA"),
@@ -434,10 +571,23 @@ class MenuApp:
                 self.screen = "main"
             self.dirty = True
             return True
+        if self.screen == "qr" and action == "ok" and len(self.qr_pages()) > 1 \
+                and self.qr_pages()[self.qr_page % len(self.qr_pages())][0] == ROOM_PAGE:
+            self.toggle_funnel()
+            return True
+        if self.screen == "qr" and action in ("left", "right", "up", "down") and len(self.qr_pages()) > 1:
+            self.qr_page = (self.qr_page + (1 if action in ("right", "down") else -1)) % len(self.qr_pages())
+            self.dirty = True
+            return True
         if self.screen != "main":
             if action in ("ok", "back"):
                 self.screen = "main"
                 self.dirty = True
+            return True
+        if action in ("tab_prev", "tab_next"):
+            self.tab = (self.tab + (1 if action == "tab_next" else -1)) % len(TABS)
+            self.sel = 0
+            self.dirty = True
             return True
         items = self.items()
         if action == "up":
@@ -492,6 +642,7 @@ class MenuApp:
                 self.dev_top = 0
             elif key == "qr" and action == "ok":
                 self.screen = "qr"
+                self.check_funnel()
             elif key == "diag" and action == "ok":
                 self.screen = "diag"
                 self.diag_lines = ["Verificando…"]
@@ -763,9 +914,17 @@ class MenuApp:
             self._draw_main(c)
         # footer
         c.rect(0, H - 36, W, 36, PANEL)
-        hint = "↑↓ escolher   ←→ mudar   A selecionar   SELECT sair" if self.screen == "main" else "A ou SELECT: voltar"
+        hint = "A ou SELECT voltar"
+        if self.screen == "main":
+            change = any(k in ("preset", "theme") for k, *_ in self.items())
+            hint = "Cima/Baixo escolher   " + ("Esq/Dir mudar   " if change else "") + "A abrir   L1/R1 abas   SELECT sair"
         if self.screen in ("conn", "pin"):
             hint = "Cima/Baixo escolher   A usar   SELECT voltar"
+        if self.screen == "qr" and len(self.qr_pages()) > 1:
+            on_room = self.qr_pages()[self.qr_page % len(self.qr_pages())][0] == ROOM_PAGE
+            ready = (self.funnel_st or {}).get("state", "ready") == "ready"
+            hint = ("Cima/Baixo escolher   A " + ("ligar/desligar" if ready else "conectar") + "   SELECT voltar"
+                    if on_room else "Cima/Baixo escolher   SELECT voltar")
         if self.screen == "devices":
             hint = ("Cima/Baixo rolar   A apagar tentativas   SELECT voltar" if self.pairing.failures
                     else "Cima/Baixo rolar   SELECT voltar")
@@ -775,8 +934,7 @@ class MenuApp:
         if self.screen == "update":
             hint = {"available": "A atualizar agora   SELECT voltar", "running": "Não desligue o console",
                     "done": "Não desligue o console"}.get(self.upd["state"], "A verificar de novo   SELECT voltar")
-        c.text(W // 2, H - 29, hint.replace("↑↓", "Cima/Baixo").replace("←→", "Esq/Dir"), 16, MUTED, PANEL,
-               align="center")
+        draw_hint(c, hint, H - 18, PANEL, MUTED)
         msg, until, col = self.toast
         if self.busy:
             msg, until, col = "Aguarde…", time.monotonic() + 1, ACCENT
@@ -784,26 +942,50 @@ class MenuApp:
             c.round_rect(40, H - 84, W - 80, 38, TOAST, 10)
             c.text(W // 2, H - 75, msg, 16, col, TOAST, max_w=W - 100, align="center")
 
+    def _draw_tabs(self, c: Canvas):
+        """Side rail: the main menu's tabs, L1 above and R1 below to switch."""
+        x0, w, top, bottom = 12, 116, 66, 432
+        c.round_rect(x0, top, w, bottom - top, PANEL, 14)
+        cx = x0 + w // 2
+        draw_button(c, cx, top + 20, "L1", PANEL)
+        for i, (name, _keys) in enumerate(TABS):
+            y = top + 44 + i * 52
+            on = i == self.tab % len(TABS)
+            if on:
+                c.round_rect(x0 + 8, y, w - 16, 44, ACCENT, 12)
+            c.text(cx, y + 8, name, 20, DARK if on else MUTED, ACCENT if on else PANEL, max_w=w - 20, align="center")
+        draw_button(c, cx, bottom - 22, "R1", PANEL)
+
     def _draw_main(self, c: Canvas):
-        y0, rowh, x0, wmenu = 62, 31, 16, 370
+        self._draw_tabs(c)
+        home = TABS[self.tab % len(TABS)][0] == "Início"
+        x0, y0 = 140, 66
+        wmenu = 252 if home else W - 12 - x0
+        rowh = 52
         for i, (key, label, value) in enumerate(self.items()):
-            y = y0 + i * rowh
+            y = y0 + i * (rowh + 6)
             selected = i == self.sel
-            bg = ACCENT if selected else BG
+            bg = ACCENT if selected else PANEL
             fg = DARK if selected else TEXT
-            if selected:
-                c.round_rect(x0, y, wmenu, rowh - 1, ACCENT, 8)
-            c.text(x0 + 14, y + 1, label, 20, fg, bg, max_w=200)
+            c.round_rect(x0, y, wmenu, rowh, bg, 12)
+            vw = 0
             if value:
                 vcol = DARK if selected else (OK if value in ("LIGADA", "Sim") else ACCENT if key != "power" else MUTED)
                 if key == "update" and self.upd["state"] == "available" and not selected:
                     vcol = OK
                 if key == "devices" and self.pairing.failures and not selected:
                     vcol = BAD
-                c.text(x0 + wmenu - 14, y + 5, value, 16, vcol, bg, max_w=150, align="right")
+                if home:   # narrow column next to the QR: the value goes under the name
+                    c.text(x0 + 14, y + 28, value, 16, vcol, bg, max_w=wmenu - 28)
+                else:
+                    vw = c.text(x0 + wmenu - 14, y + 16, value, 16, vcol, bg, max_w=wmenu // 2 - 10, align="right")
+            ly = y + (3 if home and value else 12)
+            c.text(x0 + 14, ly, label, 20, fg, bg, max_w=wmenu - 28 - (vw + 10 if vw else 0))
+        if not home:
+            return
         # right panel
         px0, pw = 402, 222
-        c.round_rect(px0, 70, pw, 330, PANEL, 12)
+        c.round_rect(px0, 66, pw, 366, PANEL, 14)
         st = self.st
         hs = self.hotspot()
         if st["running"] and hs:
@@ -829,27 +1011,230 @@ class MenuApp:
                 c.text(px0 + pw // 2, 180 + i * 26, line, 20 if i == 0 else 16, TEXT if i == 0 else MUTED, PANEL,
                        align="center")
 
+    def qr_pages(self) -> list:
+        """[(label, urls)]: the home network, Tailscale when the console has it, and the
+        online room's public address (Tailscale Funnel) with its on/off switch."""
+        pages = [("Rede de casa", self.st.get("urls") or [])]
+        if self.st.get("tailscale_urls"):
+            pages.append(("Tailscale", self.st["tailscale_urls"]))
+        fs = self.funnel_st
+        if fs and fs.get("available"):
+            pages.append((ROOM_PAGE, [fs["url"]] if fs.get("on") and fs.get("url") else []))
+        return pages
+
+    def funnel(self):
+        from .. import config as config_mod
+        from ..room import Funnel
+        cfg = config_mod.load()
+        port = cfg.getint("room", "guest_port") if cfg.get("room", "guest_port") else 0
+        return Funnel(port, cfg.get("room", "tailscale"), cfg.get("room", "public_url")) if port else None
+
+    def check_funnel(self):
+        """Is the room open to the internet? (a few tailscale commands: off the UI loop)"""
+        if self.demo:
+            return
+
+        def work():
+            f = self.funnel()
+            self.funnel_st = f.status() if f else None
+            self.dirty = True
+        threading.Thread(target=work, daemon=True).start()
+
+    def toggle_funnel(self):
+        fs = self.funnel_st or {}
+        on = not fs.get("on")
+        if fs.get("state") in ("missing", "off", "login"):
+            self.connect_tailscale()
+            return
+
+        def work():
+            if self.demo:
+                self.funnel_st = dict(fs, on=on)
+                return True, "Sala aberta na internet" if on else "Sala fechada"
+            f = self.funnel()
+            st = f.set(on) if f else {"error": "Sala desligada na configuração"}
+            self.funnel_st = st
+            if st.get("on") == on:
+                return True, "Sala aberta na internet" if on else "Sala fechada: ninguém de fora entra"
+            if st.get("approve"):
+                return False, "Libere o Funnel na sua conta Tailscale (link na página, aba Sala)"
+            return False, (st.get("error") or "O Tailscale não aceitou").splitlines()[0][:80]
+        self.run_bg(work)
+
+    def connect_tailscale(self):
+        """A on the room page while Tailscale is not ready: install / start / sign in."""
+        def work():
+            if self.demo:
+                self.funnel_st = dict(self.funnel_st or {}, state="login", error="",
+                                      login="https://login.tailscale.com/a/1a2b3c4d5e6f")
+                return True, "Leia o QR com o celular para entrar no Tailscale"
+            f = self.funnel()
+            if not f:
+                return False, "Sala desligada na configuração"
+
+            def say(t):
+                self.funnel_st = dict(self.funnel_st or {}, busy=t)
+                self.dirty = True
+            st = f.connect(say)
+            self.funnel_st = st
+            if st.get("state") == "ready":
+                return True, "Tailscale conectado. A liga a sala"
+            if st.get("login"):
+                return True, "Leia o QR com o celular para entrar no Tailscale"
+            return False, (st.get("error") or "O Tailscale não respondeu")[:80]
+        self.run_bg(work)
+
     def _draw_qr_screen(self, c: Canvas):
         st = self.st
         hs = self.hotspot()
         if hs:
             self._draw_hotspot_qr(c, hs)
             return
-        if not st["urls"]:
-            c.text(W // 2, 200, "Sem rede — conecte o Wi-Fi", 20, BAD, BG, align="center")
-            return
-        url = st["urls"][0]
-        c.qr(W // 2 - 152, 64, 304, QrCode(url).modules)
-        alt = st.get("alt_port")
-        shown = url + (f"   ou   http://{url.split('//', 1)[1].split(':', 1)[0]}/" if alt == 80 else "")
-        c.text(W // 2, 374, shown, 20, ACCENT, BG, max_w=W - 24, align="center")
+        pages = self.qr_pages()
+        page = self.qr_page % len(pages)
+        label, urls = pages[page]
         if not st["running"]:
             line, col = "Ligue a transmissão no menu para abrir no iPad/PC", MUTED
         else:
             line, col = self.visitor_line()
         if self.pairing.enabled:
             line, col = f"PIN {self.pairing.pin}   ·   " + line, col
+        if len(pages) > 1:
+            self._draw_qr_split(c, pages, page, line, col)
+            return
+        if not urls:
+            c.text(W // 2, 200, "Sem rede — conecte o Wi-Fi", 20, BAD, BG, align="center")
+            return
+        url = urls[0]
+        c.qr(W // 2 - 152, 64, 304, QrCode(url).modules)
+        alt = st.get("alt_port")
+        shown = url + (f"   ou   http://{url.split('//', 1)[1].split(':', 1)[0]}/" if alt == 80 else "")
+        c.text(W // 2, 374, shown, 20, ACCENT, BG, max_w=W - 24, align="center")
         c.text(W // 2, 404, line, 16, col, BG, max_w=W - 32, align="center")
+
+    def _draw_room_card(self, c: Canvas, qx: int, qw: int, top: int, h: int):
+        """The online room's switch: big on/off pill, the public address, what A does."""
+        fs = self.funnel_st or {}
+        on = bool(fs.get("on"))
+        cx = qx + qw // 2
+        if fs.get("state") in ("missing", "off", "login"):
+            self._draw_ts_card(c, fs, cx, qw, top, h)
+            return
+        c.text(cx, top + 34, "Sala na internet", 20, TEXT, PANEL, align="center")
+        pw, ph = 200, 54
+        px0, py0 = cx - pw // 2, top + 76
+        c.round_rect(px0, py0, pw, ph, PILL_ON if on else PILL_OFF, ph // 2)
+        knob = px0 + pw - ph + 5 if on else px0 + 5
+        c.round_rect(knob, py0 + 5, ph - 10, ph - 10, OK if on else MUTED, (ph - 10) // 2)
+        label_x = px0 + (pw - ph) // 2 + (0 if on else ph)
+        c.text(label_x + 6, py0 + 14, "LIGADA" if on else "DESLIGADA", 20, OK if on else MUTED,
+               PILL_ON if on else PILL_OFF, align="center")
+        lines = (["Aberta em", (fs.get("url") or "").replace("https://", "").rstrip("/")] if on
+                 else ["Fechada: ninguém de fora", "consegue entrar."])
+        for i, t in enumerate(lines):
+            c.text(cx, py0 + ph + 30 + i * 26, t, 20 if (on and i == 1) else 16, ACCENT if (on and i == 1) else MUTED,
+                   PANEL, max_w=qw - 24, align="center")
+        if fs.get("error"):
+            for i, t in enumerate(wrap(fs["error"].splitlines()[0], 16, qw - 32, 2)):
+                c.text(cx, top + h - 92 + i * 22, t, 16, BAD, PANEL, align="center")
+        c.text(cx, top + h - 40, "A: " + ("desligar" if on else "ligar") + "   ·   convite na página, aba Sala", 16,
+               MUTED, PANEL, max_w=qw - 24, align="center")
+
+    def _draw_ts_card(self, c: Canvas, fs: dict, cx: int, qw: int, top: int, h: int):
+        """Tailscale not ready yet: what is missing and what A does; the sign-in QR once there is one."""
+        state, login = fs.get("state"), fs.get("login")
+        now = time.monotonic()
+        if state == "login" and not self.busy and now - getattr(self, "_ts_poll", 0) > 3:
+            self._ts_poll = now   # notice the sign-in done on the phone
+            self.check_funnel()
+        if login:
+            c.text(cx, top + 16, "Entre na sua conta Tailscale", 20, TEXT, PANEL, align="center")
+            size = 200
+            x0, y0 = cx - size // 2, top + 62
+            c.round_rect(x0 - 10, y0 - 10, size + 20, size + 20, (255, 255, 255), 14)
+            c.qr(x0, y0, size, QrCode(login).modules)
+            for i, t in enumerate(wrap("Aponte a câmera do celular e faça login. A sala fica pronta sozinha.",
+                                       16, qw - 40, 2)):
+                c.text(cx, y0 + size + 22 + i * 22, t, 16, MUTED, PANEL, align="center")
+            return
+        title = {"missing": "Tailscale não instalado", "off": "Tailscale desligado"}.get(state, "Tailscale sem login")
+        c.text(cx, top + 40, title, 20, TEXT, PANEL, align="center")
+        what = {"missing": "O ScreenBridge baixa e instala o Tailscale (uns 30 MB) e depois mostra o QR de login.",
+                "off": "O ScreenBridge liga o Tailscale e mostra o QR para você entrar na sua conta.",
+                }.get(state, "O ScreenBridge mostra um QR para você entrar na sua conta Tailscale.")
+        y = top + 92
+        for t in wrap(what, 16, qw - 40, 4):
+            c.text(cx, y, t, 16, MUTED, PANEL, align="center")
+            y += 24
+        busy = fs.get("busy") if self.busy else ""
+        if busy:
+            c.text(cx, y + 24, busy, 20, ACCENT, PANEL, align="center")
+        else:
+            label = "A: instalar e conectar" if state == "missing" else "A: conectar"
+            bw = 260
+            c.round_rect(cx - bw // 2, y + 10, bw, 46, ACCENT, 23)
+            c.text(cx, y + 22, label, 20, DARK, ACCENT, align="center")
+        if fs.get("error") and not busy and state != "missing":
+            for i, t in enumerate(wrap(fs["error"], 16, qw - 32, 2)):
+                c.text(cx, top + h - 64 + i * 22, t, 16, BAD, PANEL, align="center")
+
+    def _draw_qr_split(self, c: Canvas, pages: list, page: int, line: str, col):
+        """Two addresses: a side menu card (which one) and a QR card, same top and bottom."""
+        top, bottom = 68, 432
+        h = bottom - top
+        # -- side menu -------------------------------------------------------------------
+        lx, lw = 16, 208
+        c.round_rect(lx, top, lw, h, PANEL, 14)
+        c.text(lx + 16, top + 12, "ENDEREÇO", 16, MUTED, PANEL)
+        notes = {ROOM_PAGE: "Amigos entram pelo convite, com o PIN da sala. Desligada, ninguém de fora entra.",
+                 "Rede de casa": "No mesmo Wi-Fi ou cabo do console. Funciona em qualquer aparelho.",
+                 "Tailscale": "De qualquer lugar, nos seus aparelhos com o app Tailscale. Amigos entram pelo "
+                              "convite da aba Sala."}
+        ry = top + 40
+        for i, (name, urls) in enumerate(pages):
+            on = i == page
+            if on:
+                c.round_rect(lx + 8, ry, lw - 16, 40, ACCENT, 12)
+            bg = ACCENT if on else PANEL
+            c.round_rect(lx + 20, ry + 15, 10, 10, (DARK if on else OK) if urls else MUTED, 5)  # has an address / is open?
+            c.text(lx + 40, ry + 8, name, 20, DARK if on else TEXT, bg, max_w=lw - 52)
+            ry += 44
+        c.rect(lx + 16, ry + 6, lw - 32, 1, LINE)
+        for i, t in enumerate(wrap(notes.get(pages[page][0], ""), 16, lw - 32, 5)):
+            c.text(lx + 16, ry + 20 + i * 22, t, 16, MUTED, PANEL)
+        # -- QR card ---------------------------------------------------------------------
+        qx, qw = lx + lw + 12, W - 16 - (lx + lw + 12)
+        c.round_rect(qx, top, qw, h, PANEL, 14)
+        cx = qx + qw // 2
+        name, urls = pages[page]
+        if name == ROOM_PAGE:
+            self._draw_room_card(c, qx, qw, top, h)
+            return
+        if not urls:
+            c.text(cx, top + h // 2 - 12, "Sem endereço agora", 20, BAD, PANEL, align="center")
+            sub = "Ligue o Tailscale no console" if name == "Tailscale" else "Conecte o Wi-Fi"
+            c.text(cx, top + h // 2 + 16, sub, 16, MUTED, PANEL, align="center")
+            return
+        if name == "Tailscale":
+            line, col = "Aponte a câmera de um aparelho seu", MUTED
+        # QR + address + status as one block, centred in the card; long text wraps instead of being cut
+        addr = wrap(urls[0].replace("http://", "").rstrip("/"), 20, qw - 32, 2)
+        status = wrap(line, 16, qw - 40, 2)
+        if len(status) > 1 and "·" in line:  # break at the dot, not in the middle of a phrase
+            status = [p.strip() for p in line.rsplit("·", 1)]
+        size = 220 if len(addr) + len(status) > 2 else 236
+        block = size + 12 + 14 + len(addr) * 26 + 6 + len(status) * 22
+        qy = top + (h - block) // 2 + 6
+        c.round_rect(cx - size // 2 - 8, qy - 8, size + 16, size + 16, (255, 255, 255), 14)
+        c.qr(cx - size // 2, qy, size, QrCode(urls[0]).modules)
+        y = qy + size + 6 + 14
+        for t in addr:
+            c.text(cx, y, t, 20, ACCENT, PANEL, max_w=qw - 24, align="center")
+            y += 26
+        y += 6
+        for t in status:
+            c.text(cx, y, t, 16, col, PANEL, max_w=qw - 28, align="center")
+            y += 22
 
     # -- "Aparelhos": who is connected, who paired, wrong PINs -------------------------------
     def devices_value(self) -> str:
@@ -1090,9 +1475,15 @@ def main(argv=None) -> int:
     canvas = Canvas(W, H)
     if args.screenshot:
         app.screen, app.sel = args.screen, args.select
+        app.tab = int(os.environ.get("SB_SHOT_TAB", "0"))
         if args.screen == "games":
             app.g_sel = args.select
             app.g_menu = 0 if os.environ.get("SB_SHOT_MENU") else None
+        if args.screen == "qr" and os.environ.get("SB_SHOT_TS"):   # docs: the room page, Tailscale not ready
+            ts = os.environ["SB_SHOT_TS"]
+            app.funnel_st = {"available": True, "state": ts, "on": False, "url": "", "error": "",
+                             "login": "https://login.tailscale.com/a/7f3k2m9q" if ts == "login" else ""}
+            app.qr_page = len(app.qr_pages()) - 1
         if args.screen == "diag":
             app.diag_lines = ["✓ Codificador JPEG: turbojpeg", "✓ Toque/mouse virtuais: ok",
                               "✓ Servidor ligado — captura: drm", f"• Sistema: Arch R · ScreenBridge {__version__}",

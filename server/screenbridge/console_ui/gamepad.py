@@ -15,13 +15,16 @@ from ..input import uinput as ui
 
 KEY_ESC, KEY_BACKSPACE, KEY_ENTER, KEY_SPACE = 1, 14, 28, 57
 KEY_UP, KEY_LEFT, KEY_RIGHT, KEY_DOWN = 103, 105, 106, 108
+KEY_PAGEUP, KEY_PAGEDOWN = 104, 109
 BTN_DPAD_UP, BTN_DPAD_DOWN, BTN_DPAD_LEFT, BTN_DPAD_RIGHT = 0x220, 0x221, 0x222, 0x223
 
 BUTTONS = {
     BTN_DPAD_UP: "up", BTN_DPAD_DOWN: "down", BTN_DPAD_LEFT: "left", BTN_DPAD_RIGHT: "right",
     KEY_UP: "up", KEY_DOWN: "down", KEY_LEFT: "left", KEY_RIGHT: "right",
-    ui.BTN_SOUTH: "ok", ui.BTN_EAST: "ok", KEY_ENTER: "ok", KEY_SPACE: "ok",
+    ui.BTN_EAST: "ok",  # A only: B, X, Y and START do nothing in the menu
+    KEY_ENTER: "ok", KEY_SPACE: "ok",
     ui.BTN_SELECT: "back", KEY_ESC: "back", KEY_BACKSPACE: "back", ui.BTN_MODE: "back",
+    ui.BTN_TL: "tab_prev", ui.BTN_TR: "tab_next", KEY_PAGEUP: "tab_prev", KEY_PAGEDOWN: "tab_next",
 }
 REPEAT_DELAY, REPEAT_RATE = 0.4, 0.12
 

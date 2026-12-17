@@ -156,7 +156,7 @@ class DeviceListTest(unittest.TestCase):
         texts = [l[1] for l in lines]
         self.assertIn("iPad · 192.168.1.23", texts)
         self.assertIn(("bad", "Android · 192.168.1.77"), [(l[0], l[1]) for l in lines])
-        self.assertEqual(dict((k, v) for k, _, v in app.items())["devices"], "1 PIN errado")
+        self.assertEqual(dict((k, v) for k, _, v in app.all_items())["devices"], "1 PIN errado")
         app.screen = "devices"
         app.act("ok")  # A: clear the wrong tries
         self.assertEqual(self.p.failures, [])
