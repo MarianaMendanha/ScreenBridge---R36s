@@ -478,6 +478,9 @@ class App:
         from .friends import Friends
         self.friends = Friends(config_mod.PROJECT_ROOT / "config" / "friends.json")
         self.start_presence(cfg)
+        if sys.platform.startswith("linux"):  # "Convites dentro do jogo": the port's rule again after a reboot
+            from . import ingame
+            threading.Thread(target=ingame.boot, daemon=True).start()
         self.guest_port = cfg.getint("room", "guest_port") if cfg.get("room", "guest_port") else 0
         self.funnel = room_mod.Funnel(self.guest_port, cfg.get("room", "tailscale"), cfg.get("room", "public_url"))
         self.funnel_state: dict = {}
@@ -1656,9 +1659,9 @@ class App:
         self._respond(writer, status, json.dumps(reply).encode(), "application/json")
         if path == "/friends/call" and status == 200:
             # a game may be open: one line inside it (when RetroArch's command port is on)
-            from .netplay import ra_message
+            from .ingame import notify
             cl = (self.friends.data.get("calls") or {}).get(str(body.get("id", ""))) or {}
-            ra_message(f"{cl.get('nick') or 'Um amigo'} chamou para jogar. Saia do jogo para responder.")
+            notify(f"{cl.get('nick') or 'Um amigo'} chamou para jogar. Saia do jogo para responder.")
 
     # -- configuration API (used by the web UI's "Console" section) -------------
     async def handle_api(self, reader, writer, method, path, headers, query):

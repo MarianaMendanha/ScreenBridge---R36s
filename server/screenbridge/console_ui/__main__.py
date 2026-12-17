@@ -476,7 +476,9 @@ class MenuApp:
         self.np_wait = None     # guest: {fid, nick, host, game} while waiting for the host to start
         self.np_go = False      # guest: the host's game is up, open ours (taken by the main loop)
         self.banner = None      # an invitation sliding in at the top of any screen: A entra, B agora não
-        self.o_sel = 0          # "Avisos e privacidade": the row chosen
+        self.o_sel = 0          # "Você e seus avisos": the row chosen
+        self.screen_asked_ingame = False
+        self._ig_supported = None
         self.thumbs = Loader(COVER_W, COVER_H, on_ready=self._redraw)
 
     @staticmethod
@@ -630,10 +632,28 @@ class MenuApp:
         rows = [("f_nick", "Meu apelido", fr.me.get("nick", ""), "Como você aparece para os amigos."),
                 ("f_show", "Mostrar o que estou jogando", "Sim" if fr.me.get("show_game") else "Não",
                  "Seus amigos veem o nome e o console do jogo aberto.")]
+        ig = self.ingame_state()
+        if ig.get("on") or ig.get("supported"):
+            rows.append(("f_ingame", "Convites dentro do jogo", "Sim" if ig.get("on") else "Não",
+                         "Uma linha no jogo do RetroArch quando um amigo chama."))
         if self.f_tg[0]:
             rows.append(("f_tg", "Avisos no Telegram", "Ligados" if self.f_tg[1] else "Desligados",
                          "Convites com Aceitar ou Agora não no seu Telegram."))
         return rows
+
+    def ingame_state(self) -> dict:
+        from .. import ingame
+        if self.demo:
+            return {}
+        if self._ig_supported is None:
+            self._ig_supported = ingame.supported()
+        return dict(ingame.load(), supported=self._ig_supported)
+
+    def _toggle_ingame(self, on: bool) -> None:
+        from .. import ingame
+        if self.demo:
+            return
+        self.run_bg(lambda: ingame.enable() if on else ingame.disable())
 
     def _draw_fopts(self, c: Canvas) -> None:
         c.text(24, 62, "Você e seus avisos", 20, TEXT, BG)
@@ -1193,6 +1213,13 @@ class MenuApp:
                                "until": time.monotonic() + BANNER_S,
                                "text": f"chamou para jogar {game}" if game else "quer jogar com você"}
                 self.dirty = True
+        if self.on_friends_tab() and not self.screen_asked_ingame and d["me"].get("show_game") is not None:
+            self.screen_asked_ingame = True  # once per run; the file says if it was ever answered
+            from .. import ingame
+            st = ingame.load()
+            if not st.get("asked") and ingame.supported():
+                self.screen = "ingameask"
+                self.dirty = True
         pa = d.get("page_accept")
         if pa:  # "Aceitar" on the owner's page (PC app, phone): the same as A on the banner
             with fr.edit() as e:
@@ -1672,12 +1699,23 @@ class MenuApp:
                 key = rows[self.o_sel][0]
                 if key == "f_show":
                     self.set_show_game(not self.friends_store().me.get("show_game"))
+                elif key == "f_ingame":
+                    self._toggle_ingame(not self.ingame_state().get("on"))
                 elif key == "f_nick":
                     self._open_fedit("nick", self.friends_store().me.get("nick", ""))
                 else:
                     self.screen = "main"
                     self._act_friends(key, "ok")
             self.dirty = True
+            return True
+        if self.screen == "ingameask":
+            if action in ("ok", "back"):
+                self.screen = "main"
+                if action == "ok":
+                    self._toggle_ingame(True)
+                elif not self.demo:
+                    from .. import ingame
+                    ingame.save(dict(ingame.load(), asked=True))
             return True
         if self.screen == "showask":
             if action in ("ok", "back"):
@@ -2552,6 +2590,14 @@ class MenuApp:
             cache[key] = rows
         return rows
 
+    def _draw_ingameask(self, c: Canvas) -> None:
+        c.text(W // 2, 150, "Mostrar convites dentro do jogo?", 20, TEXT, BG, max_w=W - 40, align="center")
+        c.text(W // 2, 196, "Num jogo do RetroArch, aparece uma linha quando um amigo chama.", 16, MUTED, BG,
+               max_w=W - 40, align="center")
+        c.text(W // 2, 222, "A porta que o RetroArch usa fica fechada para os outros aparelhos.", 16, MUTED, BG,
+               max_w=W - 40, align="center")
+        c.text(W // 2, 260, "Dá para desligar depois em Amigos.", 16, MUTED, BG, max_w=W - 40, align="center")
+
     def _draw_showask(self, c: Canvas) -> None:
         c.text(W // 2, 160, "Mostrar o que você está jogando?", 20, TEXT, BG, max_w=W - 40, align="center")
         c.text(W // 2, 210, "Seus amigos veem o nome e o console do jogo aberto,", 16, MUTED, BG,
@@ -2887,6 +2933,8 @@ class MenuApp:
             self._draw_npwait(c)
         elif self.screen == "showask":
             self._draw_showask(c)
+        elif self.screen == "ingameask":
+            self._draw_ingameask(c)
         elif self.screen == "fopts":
             self._draw_fopts(c)
         elif self.screen == "pick":
@@ -2966,7 +3014,7 @@ class MenuApp:
             hint = "B voltar"
         elif self.screen == "npwait":
             hint = "B desistir"
-        elif self.screen == "showask":
+        elif self.screen in ("showask", "ingameask"):
             hint = "A sim   B não"
         elif self.screen == "fopts":
             hint = "A mudar   B voltar"

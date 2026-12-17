@@ -4,6 +4,7 @@
 if [ "$(id -u)" != 0 ] && command -v sudo >/dev/null 2>&1; then exec sudo bash "$0" "$@"; fi
 PREFIX="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
 export PYTHONPATH="$PREFIX/server"
+python3 -m screenbridge.ingame off >/dev/null 2>&1  # RetroArch's command port back as it was, rule removed
 python3 -m screenbridge.ctl stop >/dev/null 2>&1
 python3 -m screenbridge.ctl autostart off 2>/dev/null
 python3 -m screenbridge.cover remove 2>/dev/null
