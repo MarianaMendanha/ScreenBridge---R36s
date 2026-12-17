@@ -670,3 +670,17 @@ body.phone-land.gp-on #status::after { content: none; }
 .lb-strip .lb-av { width: 34px; height: 34px; font-size: 16px; }
 .lobby footer { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 16px; }
 .lb-start:disabled { opacity: .5; }
+
+/* ---------- a friend's invitation (invites.js): bottom right, a click opens it ---------- */
+.invite { position: fixed; right: 16px; bottom: 16px; z-index: 30; width: min(320px, calc(100% - 32px));
+  border-radius: 14px; padding: 4px; transform: translateY(140%); opacity: 0; transition: transform .28s ease, opacity .28s ease; }
+.invite.in { transform: none; opacity: 1; }
+.invite.out { transform: translateY(140%); opacity: 0; pointer-events: none; }
+.invite-head { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 10px 12px;
+  background: none; border: 0; color: inherit; text-align: left; cursor: pointer; font: inherit; }
+.invite-head b { font-size: 14px; }
+.invite-head span { font-size: 13px; opacity: .75; }
+.invite-acts, .invite small { display: none; }
+.invite.open .invite-acts { display: flex; gap: 8px; padding: 0 12px 6px; }
+.invite.open small { display: block; padding: 0 12px 10px; font-size: 11px; opacity: .6; }
+.invite-acts button { flex: 1; }

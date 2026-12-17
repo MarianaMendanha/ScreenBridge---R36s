@@ -79,7 +79,7 @@ class Friends:
     @staticmethod
     def _empty() -> dict:
         return {"me": {}, "friends": {}, "incoming": {}, "outgoing": {}, "calls": {}, "keys": {},
-                "replies": {}}
+                "replies": {}, "page_accept": {}}
 
     def _load(self) -> dict:
         d = self._empty()

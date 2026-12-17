@@ -148,5 +148,39 @@ class TestBanner(unittest.TestCase):
         self.assertFalse(self.a.banner_on())
 
 
+class TestPageAnswer(unittest.TestCase):
+    """Aceitar / Agora não on the owner's page (client/web/invites.js)."""
+    def setUp(self):
+        import tempfile
+        from screenbridge import app as app_mod
+        from screenbridge.friends import Friends
+        self.app_mod = app_mod
+        self.fr = Friends(os.path.join(tempfile.mkdtemp(), "friends.json"))
+        with self.fr.edit() as d:
+            d["friends"]["f1"] = {"nick": "Lia", "host": "100.64.0.2"}
+            d["calls"]["f1"] = {"nick": "Lia", "t": int(time.time()), "game": {"name": "Contra"}}
+        self.t = int(time.time())
+        self.srv = mock.Mock(friends=self.fr)
+
+    def test_lists_and_says_no(self):
+        S = self.app_mod.App
+        self.assertEqual(S.friend_calls(self.srv), [{"fid": "f1", "nick": "Lia", "t": self.t, "link": False, "game": "Contra"}])
+        with mock.patch("screenbridge.friends.post") as post:
+            self.assertTrue(S.answer_call(self.srv, "f1", False))
+        self.assertEqual(post.call_args[0][:2], ("100.64.0.2", "/friends/hangup"))
+        self.assertEqual(S.friend_calls(self.srv), [])
+        self.assertFalse(S.answer_call(self.srv, "f1", True))
+
+    def test_yes_is_taken_by_the_menu(self):
+        self.assertTrue(self.app_mod.App.answer_call(self.srv, "f1", True))
+        a = app()
+        a.friends_store = lambda: self.fr
+        a.f_next_poll = 0
+        with mock.patch.object(a, "accept_call") as acc, mock.patch.object(menu.threading, "Thread"):
+            a.poll_friends()
+        acc.assert_called_once_with("f1")
+        self.assertFalse(self.fr.reload().get("page_accept"))
+
+
 if __name__ == "__main__":
     unittest.main()

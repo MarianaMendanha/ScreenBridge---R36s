@@ -1145,6 +1145,13 @@ class MenuApp:
                                "until": time.monotonic() + BANNER_S,
                                "text": f"chamou para jogar {game}" if game else "quer jogar com você"}
                 self.dirty = True
+        pa = d.get("page_accept")
+        if pa:  # "Aceitar" on the owner's page (PC app, phone): the same as A on the banner
+            with fr.edit() as e:
+                e.pop("page_accept", None)
+            if time.time() - pa.get("t", 0) < 60 and pa.get("fid") in d.get("calls", {}):
+                self.banner = None
+                self.accept_call(pa["fid"])
         for fid, rq in d.get("incoming", {}).items():
             if ("inc", fid, rq.get("t")) not in self.f_known:
                 self.f_known.add(("inc", fid, rq.get("t")))

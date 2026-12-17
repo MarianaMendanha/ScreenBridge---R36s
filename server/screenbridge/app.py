@@ -984,6 +984,36 @@ class App:
         self.broadcast_json(self.input.players_state())
         self.broadcast_room()
 
+    # -- a friend's invitation, answered from the owner's page (client/web/invites.js) -------
+    def friend_calls(self) -> list:
+        try:
+            d = self.friends.reload()
+        except OSError:
+            return []
+        return [{"fid": fid, "nick": c.get("nick", "Amigo"), "t": c.get("t", 0), "link": bool(c.get("link")),
+                 "game": (c.get("game") or {}).get("name", "")}
+                for fid, c in (d.get("calls") or {}).items()]
+
+    def answer_call(self, fid: str, yes: bool) -> bool:
+        """Yes: the menu takes the call (the same as A on its banner). No: the call goes and the
+        friend's console hears it at once."""
+        from .friends import post
+        try:
+            d = self.friends.reload()
+        except OSError:
+            return False
+        if fid not in (d.get("calls") or {}):
+            return False
+        if yes:
+            with self.friends.edit() as e:
+                e["page_accept"] = {"fid": fid, "t": time.time()}
+            return True
+        host = ((d.get("friends") or {}).get(fid) or {}).get("host")
+        self.friends.drop_call(fid)
+        if host:
+            post(host, "/friends/hangup", {"id": self.friends.me["id"]})
+        return True
+
     # -- the console's lobby: who is in, the last chat lines, the host's "start" --------------
     def lobby_seated(self) -> int:
         """Players in the lobby: the console (P1) and every guest on a pad."""
@@ -1706,6 +1736,13 @@ class App:
                 if method == "POST":
                     return reply(self.set_lobby(body))
                 return reply(self.lobby_state(consume_go=query.get("take", [""])[0] == "1"))
+            if path == "/api/friends/calls":
+                return reply({"ok": True, "calls": await asyncio.get_running_loop().run_in_executor(
+                    None, self.friend_calls)})
+            if path == "/api/friends/answer" and method == "POST":
+                ok = await asyncio.get_running_loop().run_in_executor(
+                    None, self.answer_call, str(body.get("fid", "")), bool(body.get("ok")))
+                return reply({"ok": ok}, 200 if ok else 404)
             if path == "/api/lobby/avatar":
                 data, kind = self.lobby_avatar(query.get("id", [""])[0])
                 if not data:
