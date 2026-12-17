@@ -397,6 +397,7 @@ class TestTailscaleAddress(unittest.TestCase):
         from screenbridge.console_ui.__main__ import Canvas, Controller, H, MenuApp, W
         app = MenuApp(Controller(), demo=True)
         app.screen = "qr"
+        app.funnel_st = None  # the room switch has its own test
         self.assertEqual([p[0] for p in app.qr_pages()], ["Rede de casa", "Tailscale"])
         app.act("right")
         self.assertEqual(app.qr_page, 1)

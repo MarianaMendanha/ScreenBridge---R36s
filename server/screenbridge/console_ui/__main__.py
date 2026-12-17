@@ -989,14 +989,26 @@ class MenuApp:
             sub = "Ligue o Tailscale no console" if name == "Tailscale" else "Conecte o Wi-Fi"
             c.text(cx, top + h // 2 + 16, sub, 16, MUTED, PANEL, align="center")
             return
-        size = 236
-        qy = top + 16
-        c.round_rect(cx - size // 2 - 6, qy - 6, size + 12, size + 12, (255, 255, 255), 14)
-        c.qr(cx - size // 2, qy, size, QrCode(urls[0]).modules)
-        c.text(cx, qy + size + 20, urls[0].replace("http://", ""), 20, ACCENT, PANEL, max_w=qw - 24, align="center")
         if name == "Tailscale":
             line, col = "Aponte a câmera de um aparelho seu", MUTED
-        c.text(cx, qy + size + 52, line, 16, col, PANEL, max_w=qw - 28, align="center")
+        # QR + address + status as one block, centred in the card; long text wraps instead of being cut
+        addr = wrap(urls[0].replace("http://", "").rstrip("/"), 20, qw - 32, 2)
+        status = wrap(line, 16, qw - 40, 2)
+        if len(status) > 1 and "·" in line:  # break at the dot, not in the middle of a phrase
+            status = [p.strip() for p in line.rsplit("·", 1)]
+        size = 220 if len(addr) + len(status) > 2 else 236
+        block = size + 12 + 14 + len(addr) * 26 + 6 + len(status) * 22
+        qy = top + (h - block) // 2 + 6
+        c.round_rect(cx - size // 2 - 6, qy - 6, size + 12, size + 12, (255, 255, 255), 14)
+        c.qr(cx - size // 2, qy, size, QrCode(urls[0]).modules)
+        y = qy + size + 6 + 14
+        for t in addr:
+            c.text(cx, y, t, 20, ACCENT, PANEL, max_w=qw - 24, align="center")
+            y += 26
+        y += 6
+        for t in status:
+            c.text(cx, y, t, 16, col, PANEL, max_w=qw - 28, align="center")
+            y += 22
 
     # -- "Aparelhos": who is connected, who paired, wrong PINs -------------------------------
     def devices_value(self) -> str:
