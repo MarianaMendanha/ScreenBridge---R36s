@@ -115,6 +115,21 @@ DEFAULTS: dict[str, dict[str, str]] = {
         # lower latency); restored when nobody watches. false = never touch it.
         "wifi_powersave_off": "true",
     },
+    "room": {
+        # Online room: friends join from a link (Tailscale Funnel -> this port,
+        # 127.0.0.1 only; everything arriving here is a guest). 0 = no room.
+        "guest_port": "8091",
+        # guests at once (the owner's own PCs/phones do not count)
+        "max_guests": "3",
+        # how long an invite link works
+        "invite_hours": "24",
+        # guests' buttons reach the game: game (only while a game runs) | always
+        "guest_input": "game",
+        # public address made some other way (another tunnel); empty = Tailscale Funnel
+        "public_url": "",
+        # path of the tailscale command; empty = look for it
+        "tailscale": "",
+    },
     "ui": {
         # Theme of the console menu and default theme of the PC/iPad page.
         # theme: grafite | rubi | ametista | safira | esmeralda   appearance: dark | light

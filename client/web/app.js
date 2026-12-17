@@ -284,12 +284,16 @@
     const q = [];
     if (token) q.push("token=" + encodeURIComponent(token));
     if (pinKey()) q.push("key=" + encodeURIComponent(pinKey()));
+    if (guestKey()) q.push("gkey=" + encodeURIComponent(guestKey()));
     return `${proto}//${host}/ws` + (q.length ? "?" + q.join("&") : "");
   }
 
   // ---- PIN: the console may ask for it; typed once per device, then a key is kept --------------
   let askingPin = false;
   function pinKey() { return host ? store.get("pinkey:" + host, "") : ""; }
+  // Online room (room.js): a guest's key, kept once the room PIN was typed
+  function guestKey() { return host ? store.get("gkey:" + host, "") : ""; }
+  let guest = false, leftRoom = false;
   function deviceName() {
     const ua = navigator.userAgent;
     if (/iPad|Macintosh/.test(ua) && navigator.maxTouchPoints > 1) return "iPad";
@@ -308,7 +312,7 @@
     $("pin-in").value = "";
     $("pin-in").focus();
   }
-  function hidePin() { askingPin = false; $("pin").classList.add("hidden"); }
+  function hidePin() { askingPin = false; $("pin").classList.add("hidden"); $("join").classList.add("hidden"); }
   $("pin-form").addEventListener("submit", (e) => {
     e.preventDefault();
     const pin = $("pin-in").value.replace(/\D/g, "");
@@ -350,10 +354,21 @@
     sock.onclose = () => {
       if (ws !== sock) return;
       ws = null; setPlaying(false); rtcClose(); if (pad) pad.releaseAll();
+      if (leftRoom) { setStatus("bad", "Fora da sala"); return; }  // disconnected by the owner, or left: no reconnecting
       setStatus("bad", "Desconectado");
       overlay("Conexão perdida", "Tentando reconectar…");
       scheduleReconnect();
     };
+  }
+  // A guest sees the picture and plays its own pad; the console's setup is not theirs to touch.
+  function setGuest(on) {
+    guest = on;
+    document.body.classList.toggle("guest", on);
+    if (on) {
+      prefs.input = false; syncTouch();  // touch = the console's screen: the owner's
+      for (const id of ["btn-touch", "btn-saves"]) $(id).classList.add("hidden");
+      for (const id of ["sec-console", "sec-devices", "pad-players"]) $(id).classList.add("hidden");
+    }
   }
   function scheduleReconnect() {
     clearTimeout(reconnectTimer);
@@ -385,10 +400,25 @@
 
   function onJson(m) {
     if (m.t === "pin") { showPin(m); return; }
+    if (m.t === "room_join") {  // a guest (public link) has to type the room PIN, nickname and picture
+      askingPin = true; setPlaying(false); setStatus("wait", "Entrar na sala");
+      if (window.SBroom) window.SBroom.showJoin(m);
+      return;
+    }
+    if (m.t === "room_joined") { store.set("gkey:" + host, m.key); return; }
+    if (m.t === "room_bye") {
+      leftRoom = true; wantPlay = false; store.set("gkey:" + host, "");
+      overlay(m.why === "kicked" ? "Você foi desconectado da sala" : "Você saiu da sala", "Para voltar, abra o link do convite de novo.");
+      if (window.SBroom) window.SBroom.onMessage(m);
+      return;
+    }
+    if (m.t === "room" || m.t === "room_net" || m.t === "room_invite") { if (window.SBroom) window.SBroom.onMessage(m); return; }
     if (m.t === "paired") { store.set("pinkey:" + host, m.key); return; }
     if (m.t === "hello") {
       if (askingPin) { hidePin(); setStatus("ok", "Conectado"); if (wantPlay) start(); else overlay("Conectado", "Toque em Iniciar para ver a tela do console."); }
       info = m;
+      setGuest(m.role === "guest");
+      if (window.SBroom) window.SBroom.onHello(m);
       $("device-name").textContent = `${m.name} · ${m.capture && m.capture.backend ? m.capture.backend : "aguardando"}${m.link ? " · " + m.link.label : ""}`;
       $("conn-link").textContent = m.link ? `Esta tela está ligada por: ${m.link.label}` : "";
       $("version").textContent = `Servidor ScreenBridge ${m.version} em ${m.hostname}`;
@@ -406,7 +436,7 @@
       if (m.capture_error) overlay("Erro de captura", m.capture_error);
       applyRotation();
       $("ipad-hint").textContent = m.urls && m.urls.length ? `No iPad, abra no Safari: ${m.urls[0]}` : "";
-      loadConfig();
+      if (!guest) loadConfig();
       onConsoleUi(m.ui);
     } else if (m.t === "ui") {
       onConsoleUi(m);
@@ -1141,6 +1171,9 @@
     if (!j.ok) throw new Error(j.error || j.message || r.status);
     return j;
   }
+  window.SB = { send, store, host: () => host, isGuest: () => guest, leave() { leftRoom = true; },
+    openPanel(name) { setTab(name); $("panel").classList.remove("hidden"); $("saves-panel").classList.add("hidden"); },
+    toast: (t) => toast(t), name: () => (info && info.name) || "R36S" };
   window.SBapi = { url: apiUrl, headers: () => ({ "X-ScreenBridge-Token": token || "", "X-ScreenBridge-Key": pinKey() }),
     launcher: () => launcher };
   function cfgStatus(msg) { $("cfg-status").textContent = msg || ""; }

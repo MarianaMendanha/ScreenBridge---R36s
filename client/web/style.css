@@ -458,3 +458,48 @@ body.adjusting .mini, body.adjusting .hud, body.adjusting .overlay { display: no
 .save-row .btn.save-send { font-size: 12px; padding: 5px 10px; }
 .ctl-box { display: grid; gap: 12px; text-align: center; max-width: 440px; }
 .ctl-box h2 { margin: 0; font-size: 18px; }
+
+/* ---------- online room ---------- */
+#btn-room { position: relative; }
+#btn-room .count { position: absolute; top: -4px; right: -4px; min-width: 17px; height: 17px; padding: 0 4px; box-sizing: border-box;
+  border-radius: 999px; background: var(--accent); color: var(--on-accent); font: 700 11px/17px system-ui, sans-serif; text-align: center; }
+.avatar { --av: #7c3aed; width: 40px; height: 40px; flex: none; border-radius: 50%; border: 0; padding: 0; display: inline-flex;
+  align-items: center; justify-content: center; font: 600 20px/1 system-ui, "Apple Color Emoji", "Segoe UI Emoji", sans-serif; color: #fff;
+  background: radial-gradient(circle at 30% 25%, color-mix(in srgb, var(--av) 70%, #fff), var(--av)); background-size: cover; background-position: center;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25); cursor: default; }
+button.avatar { cursor: pointer; }
+.avatar.photo { background-color: var(--field); }
+.avatar.big { width: 64px; height: 64px; font-size: 32px; }
+.avatar[data-color="ametista"] { --av: #7c3aed; } .avatar[data-color="rubi"] { --av: #e11d48; }
+.avatar[data-color="safira"] { --av: #1d5be0; } .avatar[data-color="esmeralda"] { --av: #059669; }
+.avatar[data-color="ambar"] { --av: #d97706; } .avatar[data-color="grafite"] { --av: #52525b; }
+.avatar.photo-btn { --av: #52525b; font-size: 12px; font-weight: 700; }
+.avatar-picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 8px; justify-items: center; margin: 4px 0 8px; }
+.avatar-picker.hidden { display: none; }
+.me-row { display: flex; gap: 14px; align-items: center; margin-top: 10px; }
+.me-nick { flex: 1; margin: 0; }
+.me-nick input { width: 100%; box-sizing: border-box; }
+.room-pin { display: flex; align-items: baseline; gap: 10px; margin: 6px 0; }
+.room-pin b { font: 700 24px/1.2 ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: .3em; }
+.room-pin .link { margin-left: auto; padding: 0; }
+#room-invite, #room-leave { justify-content: center; }
+.share-row .btn { flex: 1; text-decoration: none; }
+.room-msg { white-space: pre-wrap; font: 12px/1.45 system-ui, sans-serif; background: var(--field-2); border-radius: 12px; padding: 10px 12px;
+  margin: 4px 0 10px; color: var(--text); -webkit-user-select: all; user-select: all; overflow-wrap: anywhere; }
+.people { display: grid; gap: 6px; margin: 10px 0 4px; }
+.person { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 14px; }
+.person.me { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.person .who { flex: 1; min-width: 0; display: grid; }
+.person .who b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.person .who small { color: var(--muted); font-size: 12px; }
+.small-btn { padding: 5px 10px; font-size: 12px; border-radius: 10px; }
+.join-box { gap: 12px; justify-items: center; width: min(100%, 360px); }
+.join-box > input, .join-box > .btn { width: 100%; box-sizing: border-box; }
+.join-logo { width: 44px; height: 44px; }
+#join-title { font-size: 18px; font-weight: 700; }
+#join-nick { padding: 10px 12px; border-radius: 12px; font: inherit; font-size: 16px; text-align: center; }
+#join-pin { box-sizing: border-box; font: 600 26px/1.2 ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: .45em; text-indent: .45em;
+  text-align: center; padding: 8px; border-radius: 12px; border: 1px solid var(--glass-border); background: transparent; color: inherit; }
+#join-pin::placeholder { letter-spacing: .1em; font-size: 16px; }
+#join-err { min-height: 1.2em; margin: 0; color: var(--bad, #e5484d); }
+#join .avatar-picker { width: 100%; }

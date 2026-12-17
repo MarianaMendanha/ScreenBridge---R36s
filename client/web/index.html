@@ -53,6 +53,7 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M15.5 15.5l4 4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
   <symbol id="i-touch" viewBox="0 0 24 24"><path d="M9.5 12.5V5.8a1.6 1.6 0 0 1 3.2 0v5.4m0-1.4a1.6 1.6 0 0 1 3.2 0v1.6m0-.6a1.6 1.6 0 0 1 3.1.4v3.6a5.6 5.6 0 0 1-5.6 5.6h-.7a5 5 0 0 1-3.9-1.9l-3-3.8a1.6 1.6 0 0 1 2.4-2.1l1.3 1.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-pad" viewBox="0 0 24 24"><path d="M7.2 7.5h9.6a4.6 4.6 0 0 1 4.5 3.7l.9 4.6a2.6 2.6 0 0 1-4.5 2.2l-2-2.3H8.3l-2 2.3a2.6 2.6 0 0 1-4.5-2.2l.9-4.6a4.6 4.6 0 0 1 4.5-3.7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M7.5 10.2v3M6 11.7h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="15.6" cy="10.9" r="1.1" fill="currentColor"/><circle cx="17.6" cy="12.9" r="1.1" fill="currentColor"/></symbol>
+  <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3 19.2c.6-3.3 3-5.2 6-5.2s5.4 1.9 6 5.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M15.6 5.6a3 3 0 0 1 0 5.8M17.6 14.3c1.8.6 3 2.2 3.4 4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
   <symbol id="i-touch-off" viewBox="0 0 24 24"><path d="M9.5 12.5V5.8a1.6 1.6 0 0 1 3.2 0v5.4m0-1.4a1.6 1.6 0 0 1 3.2 0v1.6m0-.6a1.6 1.6 0 0 1 3.1.4v3.6a5.6 5.6 0 0 1-5.6 5.6h-.7a5 5 0 0 1-3.9-1.9l-3-3.8a1.6 1.6 0 0 1 2.4-2.1l1.3 1.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" opacity=".55"/><path d="M4 4l16 16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
 </svg>
 
@@ -70,6 +71,7 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
   <button id="btn-touch" class="btn icon" title="Toque no console" aria-label="Ligar ou desligar o toque no console"><svg><use href="#i-touch"/></svg></button>
   <button id="btn-pad" class="btn icon hidden" title="Botões na tela" aria-label="Mostrar ou esconder os botões do console na tela"><svg><use href="#i-pad"/></svg></button>
   <button id="btn-play" class="btn primary" title="Iniciar/parar transmissão"><svg><use href="#i-play"/></svg><span>Iniciar</span></button>
+  <button id="btn-room" class="btn icon hidden" title="Sala online: convidar e ver quem está aqui" aria-label="Sala online"><svg><use href="#i-people"/></svg><b id="room-count" class="count hidden">0</b></button>
   <button id="btn-saves" class="btn icon hidden" title="Saves dos jogos: copiar para cá e mandar para o console" aria-label="Saves dos jogos"><svg><use href="#i-save"/></svg></button>
   <button id="btn-settings" class="btn icon" title="Configurações (S)" aria-label="Configurações"><svg><use href="#i-gear"/></svg></button>
   <button id="btn-adjust" class="btn icon" title="Ajustar imagem: tamanho, posição e rotação" aria-label="Ajustar imagem"><svg><use href="#i-adjust"/></svg></button>
@@ -184,6 +186,7 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
   <div id="panel-tabs" class="tabs" role="tablist" aria-label="Seções das configurações">
     <button role="tab" data-tab="tela" class="tab">Tela</button>
     <button role="tab" data-tab="controles" class="tab">Controles</button>
+    <button role="tab" data-tab="sala" class="tab">Sala</button>
     <button role="tab" data-tab="console" class="tab">Console</button>
     <button role="tab" data-tab="desempenho" class="tab">Desempenho</button>
   </div>
@@ -332,6 +335,45 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
     </div>
   </section>
 
+  <section id="sec-room-me" class="hidden" data-tab="sala">
+    <h3>Seu perfil</h3>
+    <div class="group">
+      <div class="me-row">
+        <button id="me-avatar" class="avatar big" type="button" title="Trocar foto ou personagem" aria-label="Trocar foto ou personagem"></button>
+        <label class="field me-nick"><span>Apelido</span><input id="me-nick" type="text" maxlength="20" placeholder="Como te chamam" autocomplete="nickname"></label>
+      </div>
+      <div id="me-picker" class="avatar-picker hidden"></div>
+      <p class="hint">Fica salvo neste aparelho. Aparece para todo mundo na sala.</p>
+    </div>
+  </section>
+
+  <section id="sec-room-host" class="hidden" data-tab="sala">
+    <h3>Convidar</h3>
+    <div class="group">
+      <label class="check"><span>Sala aberta na internet</span><input id="room-open" type="checkbox" class="switch"></label>
+      <p class="hint" id="room-net">Ligada, quem tiver o link e o PIN entra de qualquer lugar, sem instalar nada.</p>
+      <div class="room-pin"><span class="muted small">PIN da sala</span><b id="room-pin">····</b><button id="room-pin-new" class="link" type="button">Trocar PIN</button></div>
+      <label class="check"><span>Mandar o PIN junto com o link</span><input id="room-with-pin" type="checkbox" class="switch"></label>
+      <div class="row"><button id="room-invite" class="btn primary wide"><svg><use href="#i-people"/></svg><span>Copiar convite</span></button></div>
+      <div id="room-share" class="row share-row hidden">
+        <a id="room-wa" class="btn" target="_blank" rel="noopener">WhatsApp</a>
+        <a id="room-tg" class="btn" target="_blank" rel="noopener">Telegram</a>
+        <button id="room-share-more" class="btn hidden">Outros…</button>
+      </div>
+      <pre id="room-msg" class="room-msg hidden"></pre>
+      <p class="hint">Quem entra pelo link vira o próximo jogador livre (P2, depois P3 e P4), com até 3 convidados. Convidado só mexe no próprio controle e só com um jogo aberto: no menu do console fica só olhando.</p>
+    </div>
+  </section>
+
+  <section id="sec-room-people" class="hidden" data-tab="sala">
+    <h3>Na sala</h3>
+    <div class="group">
+      <div id="room-people" class="people"></div>
+      <p class="hint" id="room-me-note"></p>
+      <div class="row hidden" id="room-leave-row"><button id="room-leave" class="btn wide">Sair da sala</button></div>
+    </div>
+  </section>
+
   <section data-tab="desempenho">
     <h3>Desempenho</h3>
     <div class="group">
@@ -360,7 +402,22 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
       <p id="pin-err" class="small" role="alert"></p>
     </form>
   </div>
+  <div id="join" class="pin hidden" role="dialog" aria-modal="true" aria-labelledby="join-title">
+    <form id="join-form" class="pin-box glass join-box" autocomplete="off">
+      <svg class="join-logo"><use href="#sb-logo"/></svg>
+      <div id="join-title">Entrar na sala</div>
+      <p class="muted small" id="join-sub">Escolha como você aparece para os outros.</p>
+      <button id="join-avatar" class="avatar big" type="button" title="Trocar foto ou personagem" aria-label="Trocar foto ou personagem"></button>
+      <div id="join-picker" class="avatar-picker"></div>
+      <input id="join-nick" type="text" maxlength="20" placeholder="Seu apelido" autocomplete="nickname" aria-label="Apelido">
+      <input id="join-pin" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="PIN" autocomplete="one-time-code" aria-label="PIN da sala, 4 números">
+      <button class="btn primary" type="submit">Entrar</button>
+      <p id="join-err" class="small" role="alert"></p>
+    </form>
+  </div>
+  <input id="avatar-file" type="file" accept="image/*" class="hidden">
 <script src="app.js"></script>
+<script src="room.js"></script>
 <script src="saves.js"></script>
 </body>
 </html>

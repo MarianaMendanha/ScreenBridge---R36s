@@ -375,6 +375,24 @@ class InputManager:
         else:
             self.backend.pad_stick(name, 0.0, 0.0, player)
 
+    def release_held(self, client_id: str) -> None:
+        """Let go of this client's pad buttons and sticks, keeping its players (a guest
+        whose game just closed: nothing it held may stay pressed in the menus)."""
+        items = self.held.get(client_id, set())
+        others = set().union(*(v for k, v in self.held.items() if k != client_id)) if self.held else set()
+        for item in [i for i in items if isinstance(i, tuple)]:
+            if item not in others:
+                self._release_item(item)
+            items.discard(item)
+
+    def claimed(self) -> dict:
+        """player -> client ids that said they play it."""
+        out: dict = {}
+        for cid, c in self.claims.items():
+            for p in c["use"]:
+                out.setdefault(p, set()).add(cid)
+        return out
+
     def release_client(self, client_id: str) -> bool:
         """Let go of what this client held (nobody else's). True if its players changed."""
         items = self.held.pop(client_id, set())

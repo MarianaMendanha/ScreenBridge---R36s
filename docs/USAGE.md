@@ -193,6 +193,38 @@ Desligado de início. Ligue no menu do console (**PIN de acesso**) ou no PC/iPad
 - O próprio console (menu, `ctl`) nunca é perguntado. A atualização mantém o PIN e os aparelhos (`config/pairing.json`, só o dono lê; as chaves ficam guardadas como hash).
 - Num PC/iPad que já entrou, apagar os dados do site no navegador faz pedir o PIN de novo.
 
+## Sala online (amigos pela internet)
+
+Configurações › **Sala**. Quem está fora de casa entra por um link, sem instalar nada,
+e joga como o próximo jogador livre (P2, depois P3 e P4). Cabem até 3 convidados
+(`[room] max_guests`); você e seus próprios aparelhos não contam.
+
+- **Sala aberta na internet** liga o [Tailscale Funnel](https://tailscale.com/kb/1223/tailscale-funnel)
+  no console: um endereço `https://<console>.<tailnet>.ts.net/` que repassa para a porta
+  dos convidados (`[room] guest_port`, 8091, só em 127.0.0.1). Na primeira vez o Tailscale
+  pode pedir para liberar o Funnel na sua conta: a página mostra o link. O Funnel continua
+  ligado depois de reiniciar o console até você desligar aqui.
+  Comando equivalente: `tailscale funnel --bg --yes --https=443 http://127.0.0.1:8091`
+  (desligar: o mesmo com `off` no fim).
+- **Copiar convite** copia a mensagem com o link (vale `[room] invite_hours`, 24 h) e, se
+  quiser, o **PIN da sala** (4 números, diferente do PIN do console). Há atalhos para
+  WhatsApp e Telegram. **Trocar PIN** invalida todos os links e quem já tinha entrado
+  precisa entrar de novo.
+- Quem abre o link escolhe um personagem ou uma foto, digita um apelido e o PIN. Isso fica
+  salvo no aparelho dele, que volta sem digitar o PIN enquanto você não o desconectar.
+  Depois de 5 PINs errados há pausas crescentes (até 15 min).
+- **Na sala** mostra todo mundo; você tem **Desconectar** para cada convidado (ele precisa
+  do link e do PIN para voltar).
+
+O que um convidado pode: ver a imagem, ouvir o som e apertar os botões do **próprio
+jogador**, e só com um jogo aberto (`[room] guest_input = game`; no menu do console e no
+menu do ScreenBridge ele só assiste). Ele não recebe o P1, o toque, o mouse, as
+configurações, os saves nem a API: tudo que chega pela porta dos convidados é tratado como
+convidado, não importa o que peça.
+
+Cada pessoa recebe a sua própria transmissão: com 3 convidados a internet de casa envia
+3 vezes mais. O atraso do controle de quem está longe soma a distância de ida e volta.
+
 ## Saves dos jogos
 
 Botão do disquete na barra. Lista, copia e devolve saves; nada roda com um jogo aberto.

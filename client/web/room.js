@@ -1,0 +1,296 @@
+/* ScreenBridge online room: invite friends with a link, see who is here.
+ *
+ * Owner (her PC/phone): settings › Sala turns the public address on (Tailscale
+ * Funnel on the console), shows the room PIN and copies an invite message with
+ * the link, ready for WhatsApp/Telegram. "Na sala" lists everyone, with a
+ * button to disconnect a guest.
+ * Guest (opened the link): types the PIN, a nickname and picks a photo or a
+ * character (kept on this device), and plays as the next free player.
+ */
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const SB = window.SB;
+  if (!SB) return;
+  const store = SB.store;
+
+  // ---- the invite in the address (#sala=TOKEN): kept, then taken out of the address bar ----
+  const m = location.hash.match(/sala=([\w-]{8,64})/);
+  if (m) {
+    store.set("invite", m[1]);
+    try { history.replaceState(null, "", location.pathname + location.search); } catch { /* old browser */ }
+  }
+
+  // ---- profile: nickname + photo or character, kept on this device ------------------------
+  const CHARS = ["🐱", "🐶", "🦊", "🐼", "🐸", "🐵", "🦄", "🐙", "👾", "🤖", "👻", "🍄"];
+  const COLORS = ["ametista", "rubi", "safira", "esmeralda", "ambar", "grafite"];
+  const profile = Object.assign({ nick: "", avatar: null }, store.get("profile", {}));
+  if (!profile.avatar) profile.avatar = { emoji: CHARS[Math.floor(Math.random() * CHARS.length)], color: COLORS[Math.floor(Math.random() * 4)] };
+  function saveProfile() { store.set("profile", profile); }
+
+  function paintAvatar(el, av, nick) {
+    el.textContent = "";
+    el.style.backgroundImage = "";
+    el.dataset.color = (av && av.color) || "grafite";
+    if (av && av.img) { el.style.backgroundImage = `url("${av.img}")`; el.classList.add("photo"); return; }
+    el.classList.remove("photo");
+    el.textContent = (av && av.emoji) || ((nick || "?").trim()[0] || "?").toUpperCase();
+  }
+
+  // Character grid + "Foto" button; the photo is cut to a 96x96 square and kept as a small JPEG.
+  function buildPicker(box, onPick) {
+    box.textContent = "";
+    for (const ch of CHARS) {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "avatar"; b.textContent = ch; b.dataset.color = profile.avatar.color || "ametista";
+      b.addEventListener("click", () => onPick({ emoji: ch, color: nextColor(ch) }));
+      box.appendChild(b);
+    }
+    const f = document.createElement("button");
+    f.type = "button"; f.className = "avatar photo-btn"; f.textContent = "Foto"; f.title = "Usar uma foto deste aparelho";
+    f.addEventListener("click", () => { pickTarget = onPick; $("avatar-file").click(); });
+    box.appendChild(f);
+  }
+  function nextColor(ch) { return COLORS[(CHARS.indexOf(ch) + 2) % 4]; }
+  let pickTarget = null;
+  $("avatar-file").addEventListener("change", async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = "";
+    if (!file || !pickTarget) return;
+    try {
+      const bmp = await createImageBitmap(file);
+      const s = Math.min(bmp.width, bmp.height);
+      const c = document.createElement("canvas"); c.width = c.height = 96;
+      c.getContext("2d").drawImage(bmp, (bmp.width - s) / 2, (bmp.height - s) / 2, s, s, 0, 0, 96, 96);
+      let q = 0.82, url = c.toDataURL("image/jpeg", q);
+      while (url.length > 20000 && q > 0.3) { q -= 0.12; url = c.toDataURL("image/jpeg", q); }
+      pickTarget({ img: url });
+    } catch { SB.toast("Não deu para abrir essa imagem."); }
+  });
+
+  function setAvatar(av) {
+    profile.avatar = av; saveProfile();
+    paintAvatar($("me-avatar"), av, profile.nick); paintAvatar($("join-avatar"), av, profile.nick);
+    sendProfile();
+  }
+  function sendProfile() {
+    if (joined || !SB.isGuest()) SB.send({ t: "profile", nick: profile.nick, avatar: profile.avatar });
+  }
+
+  // ---- guest: the join form ----------------------------------------------------------------
+  let joined = false;
+  function showJoin(msg) {
+    joined = false;
+    $("join").classList.remove("hidden");
+    $("join-title").textContent = `Entrar na sala de ${msg.name || "R36S"}`;
+    paintAvatar($("join-avatar"), profile.avatar, profile.nick);
+    buildPicker($("join-picker"), setAvatar);
+    if (!$("join-nick").value) $("join-nick").value = profile.nick || "";
+    const err = msg.error === "wrong" ? `PIN errado. ${msg.left} tentativa(s) antes de uma pausa.`
+      : msg.error === "wait" || msg.wait ? `Muitas tentativas. Tente de novo em ${msg.wait} s.`
+      : msg.error === "invite" ? "Este convite venceu ou não vale mais. Peça um link novo."
+      : msg.error === "full" || msg.full ? "A sala está cheia agora. Tente daqui a pouco."
+      : msg.error === "nick" ? "Escreva um apelido." : "";
+    $("join-err").textContent = err;
+    if (msg.error === "wrong") { $("join-pin").value = ""; $("join-pin").focus(); }
+    else if (!$("join-nick").value) $("join-nick").focus();
+    if (!store.get("invite", "")) $("join-err").textContent = err || "Abra o link do convite que mandaram para você.";
+  }
+  $("join-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const nick = $("join-nick").value.trim().slice(0, 20);
+    const pin = $("join-pin").value.replace(/\D/g, "");
+    if (!nick) { $("join-err").textContent = "Escreva um apelido."; $("join-nick").focus(); return; }
+    if (pin.length !== 4) { $("join-err").textContent = "O PIN tem 4 números."; $("join-pin").focus(); return; }
+    profile.nick = nick; saveProfile();
+    $("join-err").textContent = "Conferindo…";
+    SB.send({ t: "room_join", invite: store.get("invite", ""), pin, nick, avatar: profile.avatar });
+  });
+  $("join-pin").addEventListener("input", () => {
+    const v = $("join-pin").value.replace(/\D/g, "").slice(0, 4);
+    if (v !== $("join-pin").value) $("join-pin").value = v;
+  });
+  $("join-avatar").addEventListener("click", () => $("join-picker").classList.toggle("hidden"));
+
+  // ---- everyone: own profile in settings › Sala ---------------------------------------------
+  $("me-nick").value = profile.nick;
+  paintAvatar($("me-avatar"), profile.avatar, profile.nick);
+  let nickTimer = 0;
+  $("me-nick").addEventListener("input", () => {
+    profile.nick = $("me-nick").value.trim().slice(0, 20); saveProfile();
+    paintAvatar($("me-avatar"), profile.avatar, profile.nick);
+    clearTimeout(nickTimer); nickTimer = setTimeout(sendProfile, 600);
+  });
+  $("me-avatar").addEventListener("click", () => {
+    const p = $("me-picker");
+    if (p.classList.contains("hidden")) buildPicker(p, (av) => { setAvatar(av); p.classList.add("hidden"); });
+    p.classList.toggle("hidden");
+  });
+
+  function onHello(h) {
+    const on = !!(h.room && h.room.guests);
+    $("btn-room").classList.toggle("hidden", !on);
+    for (const id of ["sec-room-me", "sec-room-people"]) $(id).classList.toggle("hidden", !on);
+    $("sec-room-host").classList.toggle("hidden", !on || h.role === "guest");
+    $("room-leave-row").classList.toggle("hidden", h.role !== "guest");
+    if (h.role === "guest") {
+      joined = true;
+      $("join").classList.add("hidden");
+      myPlayer = h.player || 0;
+      $("me-nick").value = profile.nick;
+      paintAvatar($("me-avatar"), profile.avatar, profile.nick);
+      sendProfile();
+      if (!greeted) { greeted = true; SB.toast(myPlayer ? `Você entrou na sala como P${myPlayer}. Bom jogo!` : "Você entrou na sala para assistir."); }
+    } else if (on) {
+      sendProfile();
+      if (!$("panel").classList.contains("hidden") && $("sec-room-host").offsetParent) SB.send({ t: "room_status" });
+    }
+  }
+  let myPlayer = 0, greeted = false;
+
+  // ---- owner: public address, PIN, invite --------------------------------------------------
+  let net = null, inviteBusy = false;
+  function renderNet(n) {
+    net = n;
+    const box = $("room-net");
+    $("room-open").checked = !!n.on;
+    $("room-open").disabled = !n.available || !!n.manual;
+    if (n.pin) $("room-pin").textContent = n.pin;
+    box.textContent = "";
+    if (n.error) {
+      box.append(n.error.split("\n")[0]);
+      if (n.approve) {
+        const a = document.createElement("a");
+        a.href = n.approve; a.target = "_blank"; a.rel = "noopener"; a.className = "link";
+        a.textContent = " Liberar o Funnel na sua conta do Tailscale";
+        box.append(" ", a);
+      }
+    } else if (n.on) box.append(`Aberta em ${n.url.replace(/^https:\/\//, "").replace(/\/$/, "")}. Só entra quem tiver o link e o PIN.`);
+    else box.append("Fechada: ninguém de fora consegue entrar. Ligue para convidar.");
+  }
+  $("room-open").addEventListener("change", () => {
+    $("room-net").textContent = $("room-open").checked ? "Abrindo… (pode levar uns segundos)" : "Fechando…";
+    $("room-open").disabled = true;
+    SB.send({ t: "room_open", on: $("room-open").checked });
+  });
+  $("room-pin-new").addEventListener("click", () => {
+    if (!confirmTwice($("room-pin-new"), "Confirmar: links antigos param de valer")) return;
+    SB.send({ t: "room_pin_new" });
+  });
+  // a second tap confirms (no browser dialogs: they stop the picture)
+  function confirmTwice(btn, ask) {
+    if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = btn.dataset.label; return true; }
+    btn.dataset.label = btn.textContent; btn.dataset.armed = "1"; btn.textContent = ask;
+    setTimeout(() => { if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = btn.dataset.label; } }, 4000);
+    return false;
+  }
+  $("room-with-pin").checked = store.get("room.withPin", true);
+  $("room-with-pin").addEventListener("change", () => store.set("room.withPin", $("room-with-pin").checked));
+  $("room-invite").addEventListener("click", () => {
+    if (inviteBusy) return;
+    inviteBusy = true;
+    $("room-invite").querySelector("span").textContent = "Gerando…";
+    SB.send({ t: "room_invite" });
+    setTimeout(() => { inviteBusy = false; $("room-invite").querySelector("span").textContent = "Copiar convite"; }, 6000);
+  });
+
+  function inviteText(inv) {
+    const until = new Date(inv.exp * 1000);
+    const when = until.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+    return `🎮 Bora jogar comigo no ${SB.name()}!\n` +
+      `Entra por este link (abre no navegador, não precisa instalar nada):\n${inv.url}\n` +
+      ($("room-with-pin").checked ? `PIN da sala: ${inv.pin}\n` : "O PIN eu te mando separado.\n") +
+      `O link vale até ${when}.`;
+  }
+  async function copy(text) {
+    try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true; } } catch { /* below */ }
+    const t = document.createElement("textarea");
+    t.value = text; t.setAttribute("readonly", ""); t.style.position = "fixed"; t.style.opacity = "0";
+    document.body.appendChild(t); t.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch { /* not allowed */ }
+    t.remove();
+    return ok;
+  }
+  async function onInvite(inv) {
+    inviteBusy = false;
+    $("room-invite").querySelector("span").textContent = "Copiar convite";
+    if (inv.error) { $("room-net").textContent = inv.error; return; }
+    const text = inviteText(inv);
+    $("room-msg").textContent = text; $("room-msg").classList.remove("hidden");
+    $("room-wa").href = "https://wa.me/?text=" + encodeURIComponent(text);
+    $("room-tg").href = "https://t.me/share/url?url=" + encodeURIComponent(inv.url) + "&text=" +
+      encodeURIComponent(text.replace(inv.url + "\n", ""));
+    $("room-share").classList.remove("hidden");
+    const more = $("room-share-more");
+    more.classList.toggle("hidden", !navigator.share);
+    more.onclick = () => navigator.share({ text }).catch(() => {});
+    const ok = await copy(text);
+    SB.toast(ok ? "Convite copiado. Cole no WhatsApp ou no Telegram." : "Copie a mensagem abaixo e mande no WhatsApp ou no Telegram.");
+    if (!inv.on) $("room-net").textContent = "Atenção: a sala está fechada. Ligue “Sala aberta na internet” para o link funcionar.";
+  }
+
+  // ---- everyone: who is here -----------------------------------------------------------------
+  let people = [];
+  function renderPeople(st) {
+    people = st.people || [];
+    const box = $("room-people");
+    box.textContent = "";
+    const guests = people.filter((p) => p.role === "guest").length;
+    $("room-count").textContent = String(guests);
+    $("room-count").classList.toggle("hidden", !guests);
+    for (const p of people) {
+      const row = document.createElement("div");
+      row.className = "person" + (p.id === st.me ? " me" : "");
+      const av = document.createElement("span"); av.className = "avatar"; paintAvatar(av, p.avatar, p.nick);
+      const who = document.createElement("div"); who.className = "who";
+      const name = document.createElement("b"); name.textContent = p.nick + (p.id === st.me ? " (você)" : "");
+      const tag = document.createElement("small");
+      tag.textContent = p.role === "host" ? "Quem convidou" : p.player ? `Jogador ${p.player}` : "Assistindo";
+      who.append(name, tag);
+      row.append(av, who);
+      if (p.role === "guest" && p.player) {
+        const b = document.createElement("span"); b.className = "badge ready"; b.textContent = "P" + p.player; row.append(b);
+      }
+      if (st.owner && p.role === "guest") {
+        const k = document.createElement("button");
+        k.className = "btn small-btn"; k.textContent = "Desconectar";
+        k.addEventListener("click", () => { if (confirmTwice(k, "Confirmar")) SB.send({ t: "room_kick", id: p.id }); });
+        row.append(k);
+      }
+      box.appendChild(row);
+    }
+    if (!people.length) box.textContent = "Ninguém por aqui ainda.";
+    const note = $("room-me-note");
+    if (!st.owner) {
+      note.textContent = !myPlayer ? "Você está assistindo: todos os controles já têm dono."
+        : st.in_game === false && st.guest_input !== "always"
+          ? `Você é o P${myPlayer}. Seu controle funciona quando um jogo estiver aberto; no menu do console você só assiste.`
+          : `Você é o P${myPlayer}. Use o controle, o teclado ou os botões na tela.`;
+    } else note.textContent = `${guests} de ${st.max_guests} convidados. Você e seus aparelhos não contam.`;
+    if (lastGuests !== null && st.owner) {
+      const before = new Set(lastGuests), now = people.filter((p) => p.role === "guest");
+      for (const p of now) if (!before.has(p.id)) SB.toast(`${p.nick} entrou na sala${p.player ? " como P" + p.player : ""}.`);
+    }
+    lastGuests = people.filter((p) => p.role === "guest").map((p) => p.id);
+  }
+  let lastGuests = null;
+
+  $("btn-room").addEventListener("click", () => {
+    if (!$("panel").classList.contains("hidden") && $("panel").querySelector('.tab.on[data-tab="sala"]')) { $("panel").classList.add("hidden"); return; }
+    SB.openPanel("sala");
+    if (!SB.isGuest()) SB.send({ t: "room_status" });
+  });
+  document.querySelector('#panel-tabs [data-tab="sala"]').addEventListener("click", () => { if (!SB.isGuest()) SB.send({ t: "room_status" }); });
+  $("room-leave").addEventListener("click", () => {
+    if (!confirmTwice($("room-leave"), "Confirmar: sair da sala")) return;
+    SB.leave(); SB.send({ t: "room_leave" }); store.set("gkey:" + SB.host(), "");
+  });
+
+  function onMessage(msg) {
+    if (msg.t === "room") renderPeople(msg);
+    else if (msg.t === "room_net") renderNet(msg);
+    else if (msg.t === "room_invite") onInvite(msg);
+  }
+  window.SBroom = { showJoin, onHello, onMessage };
+})();
