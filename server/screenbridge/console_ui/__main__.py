@@ -542,6 +542,8 @@ class MenuApp:
         self.f_server = None
         self.f_cloud = None        # cloud.Cloud when a friends hub is configured
         self.f_cloud_code = ""     # this console's code at the hub
+        self.f_tg = (False, False)  # (the hub has a Telegram bot, invitations go to my Telegram)
+        self.tg_url = ""           # the link shown on the "tglink" screen
         self.f_cloud_next = 0.0
         self.f_cloud_busy = False
         self.q_code = ""           # quick-match code this console is showing (host)
@@ -588,14 +590,16 @@ class MenuApp:
             rows.append(("inc:" + fid, f"{rq.get('nick', 'Amigo')} quer ser seu amigo", "A aceitar"))
         for fid, f in sorted(d.get("friends", {}).items(), key=lambda kv: kv[1].get("nick", "").lower()):
             rows.append(("friend:" + fid, f.get("nick", "Amigo"), PRESENCE_TEXT.get(self.f_pres.get(fid), "…")))
-        room = FRIEND_ROWS - 3
+        tg_row = [("f_tg", "Avisos no Telegram", "Ligados" if self.f_tg[1] else "Desligados")] \
+            if self.cloud() and self.f_tg[0] else []
+        room = FRIEND_ROWS - 3 - len(tg_row)
         if len(rows) > room:
             rows = rows[:room - 1] + [("f_more", f"+{len(rows) - room + 1} amigos", "")]
         if not rows:
             rows.append(("f_empty", "Nenhum amigo ainda", ""))
         if self.cloud():
             return rows + [("f_add", "Adicionar amigo", ""),
-                           ("q", "Partida rápida (código)", self.q_code or ""),
+                           ("q", "Partida rápida (código)", self.q_code or "")] + tg_row + [
                            ("f_me", me.get("nick", ""), self.f_cloud_code or "…")]
         return rows + [("f_add", "Adicionar amigo", ""), ("f_nick", "Meu apelido", me.get("nick", "")),
                        ("f_code", "Meu código", me.get("code", ""))]
@@ -626,6 +630,11 @@ class MenuApp:
             try:
                 st = cl.heartbeat("")
                 self.f_cloud_code = (st.get("me") or {}).get("code", "")
+                tg = (bool(st.get("tg_bot")), bool(st.get("tg")))
+                if tg[1] and not self.f_tg[1] and self.screen == "tglink":
+                    self.screen = "main"
+                    self.notify("Pronto: os convites vão chegar no seu Telegram", OK)
+                self.f_tg = tg
                 fr = self.friends_store()
                 with fr.edit() as d:
                     ids = {f["id"] for f in st.get("friends", [])}
@@ -770,6 +779,21 @@ class MenuApp:
             return
         if key == "q" and action == "ok":
             self.run_bg(self._quick_host)
+            return
+        if key == "f_tg" and action == "ok" and cl:
+            if self.f_tg[1]:
+                def off():
+                    cl.tg_off()
+                    self.f_tg = (self.f_tg[0], False)
+                    return True, "Avisos do Telegram desligados"
+                self.run_bg(off)
+                return
+
+            def link():
+                self.tg_url = cl.tg_link()
+                self.screen = "tglink"
+                return True, ""
+            self.run_bg(link)
             return
         if key == "q" and action == "y":
             self._open_fedit("match", "")
@@ -1534,6 +1558,11 @@ class MenuApp:
             self._act_flink(action)
             self.dirty = True
             return True
+        if self.screen == "tglink":
+            if action in ("back", "ok"):
+                self.screen = "main"
+            self.dirty = True
+            return True
         if self.screen == "flinkinfo":
             self._act_flinkinfo(action)
             self.dirty = True
@@ -2135,10 +2164,42 @@ class MenuApp:
                 threading.Thread(target=self._invite_friend, args=(fid, game), daemon=True).start()
 
     def _invite_friend(self, fid: str, game: dict) -> None:
+        fr = self.friends_store()
+        f = (fr.data["friends"].get(fid) if fr else None) or {}
+        if f.get("cloud") and self.cloud():
+            self._invite_cloud_friend(fid, f, game)
+            return
         ok, msg = self._call_friend(fid, game)
         if not ok:
             self.notify(msg, BAD)
             self._set_invite(fid, None)
+
+    def _invite_cloud_friend(self, fid: str, f: dict, game: dict) -> None:
+        """Invite through the hub, valid 10 min. A "yes" on Telegram shows at once; the friend's
+        console then joins and its buttons come through the hub as a player."""
+        cl = self.cloud()
+        try:
+            r = cl.invite(fid, game=game, ttl=600)
+        except Exception as e:  # noqa: BLE001
+            self.notify(f"Não deu para chamar {f.get('nick', 'Amigo')}: {e}", BAD)
+            self._set_invite(fid, None)
+            return
+        inv = r["invite"]
+        if r.get("telegram"):
+            self._set_invite(fid, "avisado no Telegram…")
+        key = self.friends_store().make_key(fid)
+
+        def check():
+            st = cl.invite_status(inv)
+            if st.get("telegram") == "yes" and not st.get("session"):
+                self._set_invite(fid, "aceitou, abrindo…")
+            ans = st.get("answer")
+            if ans and ans != "yes":
+                self._set_invite(fid, None)
+                if ans == "no":
+                    self.notify(f"{f.get('nick', 'Amigo')} recusou", MUTED)
+            return st.get("session") or ("no" if ans and ans != "yes" else None)
+        self._host_session(check, key, f.get("nick", "Amigo"), 600.0)
 
     def _set_invite(self, fid: str, state) -> None:
         lb = self.g_wait
@@ -2320,6 +2381,18 @@ class MenuApp:
             rows = [bytes(t.buf[y * t.pitch:(y + 1) * t.pitch]) for y in range(h)]
             cache[key] = rows
         return rows
+
+    def _draw_tglink(self, c: Canvas) -> None:
+        c.text(24, 62, "Avisos no Telegram", 20, TEXT, BG)
+        c.text(24, 90, "Receba no Telegram os convites dos amigos, com Aceitar ou Agora não.", 14, MUTED, BG,
+               max_w=W - 48)
+        if self.tg_url:
+            c.qr(W // 2 - 110, 118, 220, QrCode(self.tg_url).modules)
+        c.text(W // 2, 348, "Aponte a câmera do celular e toque em \"Ativar avisos\" no Telegram.", 16, TEXT, BG,
+               max_w=W - 32, align="center")
+        c.text(W // 2, 374, "O link vale 15 minutos. Para parar: mande /parar ao bot.", 14, MUTED, BG,
+               max_w=W - 32, align="center")
+        c.text(W // 2, 396, self.tg_url, 14, ACCENT, BG, max_w=W - 32, align="center")
 
     def _draw_jpick(self, c: Canvas) -> None:
         g = self.j_game or {}
@@ -2595,6 +2668,8 @@ class MenuApp:
                           draw_button)
         elif self.screen == "jpick":
             self._draw_jpick(c)
+        elif self.screen == "tglink":
+            self._draw_tglink(c)
         elif self.screen == "pick":
             self._draw_pick(c)
         elif self.screen == "fedit":
@@ -2668,6 +2743,8 @@ class MenuApp:
             hint = "Cima/Baixo escolher   A continuar   B voltar"
         elif self.screen == "jpick":
             hint = "Cima/Baixo amigo   A marcar   Y convidar   B voltar"
+        elif self.screen == "tglink":
+            hint = "B voltar"
         if self.screen == "update":
             hint = {"available": "A atualizar agora   B voltar", "running": "Não desligue o console",
                     "done": "Não desligue o console"}.get(self.upd["state"], "A verificar de novo   B voltar")

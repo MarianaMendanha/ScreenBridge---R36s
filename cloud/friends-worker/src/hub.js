@@ -12,6 +12,8 @@ export const ONLINE_S = 150;          // a heartbeat every ~60 s keeps a console
 export const INVITE_S = 120;          // an invite to play waits this long for an answer
 export const MATCH_S = 600;           // a quick-match code works this long, once
 export const SESSION_S = 6 * 3600;    // a session (two consoles playing) lasts at most this
+export const INVITE_MAX_S = 600;      // an invite from the lobby may wait up to 10 min
+export const TG_LINK_S = 600;         // a Telegram link code works this long, once
 export const LIMITS = {
   register_ip: [20, 3600],            // [tries, window in seconds]
   code_dev: [10, 600],                // friend or match codes typed by one console
@@ -33,6 +35,10 @@ CREATE TABLE IF NOT EXISTS matches (code TEXT PRIMARY KEY, host TEXT NOT NULL, c
 CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, a TEXT NOT NULL, b TEXT NOT NULL, created INTEGER NOT NULL,
   expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS limits (key TEXT PRIMARY KEY, start INTEGER NOT NULL, count INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS tg_chats (dev TEXT PRIMARY KEY, chat TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS tg_links (code TEXT PRIMARY KEY, dev TEXT NOT NULL, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS tg_answers (invite TEXT PRIMARY KEY, answer TEXT NOT NULL, t INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
 
 function randomBytes(n) {
@@ -82,10 +88,12 @@ class HttpError extends Error {
 }
 
 export class Hub {
-  /** sql(query, ...params) -> array of row objects; now() -> seconds */
-  constructor(sql, now = () => Math.floor(Date.now() / 1000)) {
+  /** sql(query, ...params) -> array of row objects; now() -> seconds;
+   *  tg: a Telegram client (src/telegram.js) or null when the bot is not set up */
+  constructor(sql, now = () => Math.floor(Date.now() / 1000), tg = null) {
     this.sql = sql;
     this.now = now;
+    this.tg = tg;
     for (const q of SCHEMA.split(";").map((x) => x.trim()).filter(Boolean)) this.sql(q);
   }
 
@@ -142,6 +150,8 @@ export class Hub {
     this.sql("DELETE FROM matches WHERE expires < ?", now - 600);
     this.sql("DELETE FROM sessions WHERE expires < ?", now);
     this.sql("DELETE FROM limits WHERE start < ?", now - 86400);
+    this.sql("DELETE FROM tg_links WHERE expires < ?", now);
+    this.sql("DELETE FROM tg_answers WHERE t < ?", now - 86400);
   }
 
   // -- routes ----------------------------------------------------------------------------
@@ -167,6 +177,8 @@ export class Hub {
         "POST /v1/match/new": () => this.matchNew(dev),
         "POST /v1/match/status": () => this.matchStatus(dev, body),
         "POST /v1/match/join": () => this.matchJoin(dev, body, ip),
+        "POST /v1/tg/link": () => this.tgLink(dev),
+        "POST /v1/tg/off": () => this.tgOff(dev),
       }[route];
       if (!fn) throw new HttpError(404, "rota desconhecida");
       this.touch(dev);
@@ -211,7 +223,8 @@ export class Hub {
        WHERE i.to_id = ? AND i.answer = '' AND i.expires >= ?`, dev.id, now)
       .map((r) => ({ invite: r.id, from: r.from_id, nick: r.nick, link: !!r.link,
         game: r.game ? JSON.parse(r.game) : null, t: r.created }));
-    return { me, friends, incoming, outgoing, calls };
+    const tg = !!this.one("SELECT 1 AS x FROM tg_chats WHERE dev = ?", dev.id);
+    return { me, friends, incoming, outgoing, calls, tg, tg_bot: !!this.tg };
   }
 
   setNick(dev, body) {
@@ -270,7 +283,7 @@ export class Hub {
     return { ok: true };
   }
 
-  invite(dev, body) {
+  async invite(dev, body) {
     this.limit("invite_dev", dev.id);
     const to = String(body.to ?? "");
     if (!this.isFriend(dev.id, to)) throw new HttpError(403, "só dá para chamar amigos");
@@ -278,9 +291,11 @@ export class Hub {
     const id = hex(randomBytes(12));
     const now = this.now();
     this.sql("DELETE FROM invites WHERE from_id = ? AND to_id = ? AND answer = ''", dev.id, to);
+    const ttl = Math.max(INVITE_S, Math.min(INVITE_MAX_S, Number(body.ttl) || INVITE_S));
     this.sql("INSERT INTO invites (id, from_id, to_id, game, link, created, expires) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      id, dev.id, to, game ? JSON.stringify(game) : "", body.link ? 1 : 0, now, now + INVITE_S);
-    return { ok: true, invite: id, expires: now + INVITE_S };
+      id, dev.id, to, game ? JSON.stringify(game) : "", body.link ? 1 : 0, now, now + ttl);
+    const told = body.link ? false : await this.tgInvite(dev, to, id, game);
+    return { ok: true, invite: id, expires: now + ttl, telegram: told };
   }
 
   answerInvite(dev, body) {
@@ -300,7 +315,8 @@ export class Hub {
     const inv = this.one("SELECT answer, session, expires FROM invites WHERE id = ? AND from_id = ?", String(body.invite ?? ""), dev.id);
     if (!inv) throw new HttpError(404, "convite não encontrado");
     const answer = inv.answer || (inv.expires < this.now() ? "expired" : "");
-    return { ok: true, answer, session: answer === "yes" ? inv.session : "" };
+    const tg = this.one("SELECT answer FROM tg_answers WHERE invite = ?", String(body.invite ?? ""));
+    return { ok: true, answer, session: answer === "yes" ? inv.session : "", telegram: tg ? tg.answer : "" };
   }
 
   matchNew(dev) {
@@ -328,6 +344,112 @@ export class Hub {
     this.sql("UPDATE matches SET session = ?, guest_nick = ? WHERE code = ?", session, dev.nick, m.code);
     const host = this.one("SELECT nick FROM devices WHERE id = ?", m.host);
     return { ok: true, session, nick: host ? host.nick : "Console" };
+  }
+
+  // -- Telegram: invitations reach a friend's own Telegram (src/telegram.js) ------------------
+  async tgLink(dev) {
+    if (!this.tg) throw new HttpError(503, "o bot do Telegram não está configurado neste servidor");
+    const code = b64url(randomBytes(12));
+    this.sql("DELETE FROM tg_links WHERE dev = ?", dev.id);
+    this.sql("INSERT INTO tg_links (code, dev, expires) VALUES (?, ?, ?)", code, dev.id, this.now() + TG_LINK_S);
+    return { ok: true, url: await this.tg.linkUrl(code), expires: this.now() + TG_LINK_S };
+  }
+
+  tgOff(dev) {
+    this.sql("DELETE FROM tg_chats WHERE dev = ?", dev.id);
+    return { ok: true };
+  }
+
+  async tgInvite(dev, to, id, game) {
+    const row = this.tg && this.tg.invites && this.one("SELECT chat FROM tg_chats WHERE dev = ?", to);
+    if (!row) return false;
+    const what = game && game.name ? `${game.name}` : "um jogo";
+    try {
+      await this.tg.send(row.chat, `🎮 ${dev.nick} quer jogar ${what} com você no ScreenBridge.`,
+        [[{ text: "Aceitar", data: `inv:y:${id}` }, { text: "Agora não", data: `inv:n:${id}` }]]);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** One update from Telegram's webhook. Plain text only, never a token or a code in a reply. */
+  async telegram(update) {
+    if (!this.tg) return { ok: false };
+    this.expire();
+    const msg = update && update.message;
+    if (msg && msg.chat && typeof msg.text === "string") {
+      const chat = String(msg.chat.id);
+      const [cmd, arg] = msg.text.trim().split(/\s+/, 2);
+      if (cmd === "/parar" || cmd === "/stop") {
+        this.sql("DELETE FROM tg_chats WHERE chat = ?", chat);
+        await this.tg.send(chat, "Pronto, não vou mais mandar avisos. Para ativar de novo, use o link do seu console.");
+        return { ok: true };
+      }
+      if (cmd === "/ajuda" || cmd === "/help") {
+        await this.tg.send(chat,
+          "Eu ligo o seu Telegram ao seu console com ScreenBridge, para avisar quando um amigo chamar você para jogar. " +
+          "Para ligar: no console, Amigos › Avisos no Telegram, e abra o link que aparece lá. Para desligar: /parar.");
+        return { ok: true };
+      }
+      if (cmd === "/start" && arg) {
+        const link = this.one("SELECT * FROM tg_links WHERE code = ? AND expires >= ?", arg, this.now());
+        const d = link && this.one("SELECT nick FROM devices WHERE id = ?", link.dev);
+        if (!d) {
+          await this.tg.send(chat, "Esse link venceu (vale 10 minutos). Gere outro no console: Amigos › Avisos no Telegram.");
+          return { ok: true };
+        }
+        await this.tg.send(chat,
+          `Ativar avisos de convite para o console "${d.nick}"?\n\n` +
+          "Você vai receber aqui uma mensagem quando um amigo do ScreenBridge chamar você para jogar, " +
+          "com Aceitar ou Agora não. O ScreenBridge guarda só o número deste chat, ligado ao seu console, " +
+          "e mais nada do seu Telegram. Para parar, mande /parar.",
+          [[{ text: "Ativar avisos", data: `link:${arg}` }, { text: "Agora não", data: "link:no" }]]);
+        return { ok: true };
+      }
+      await this.tg.send(chat,
+        "Eu aviso quando um amigo do ScreenBridge chama você para jogar no R36S. " +
+        "Para ativar, abra no seu console Amigos › Avisos no Telegram e use o link que aparece lá.");
+      return { ok: true };
+    }
+    const cb = update && update.callback_query;
+    if (!cb || !cb.message || !cb.message.chat) return { ok: true };
+    const chat = String(cb.message.chat.id);
+    const data = String(cb.data || "");
+    await this.tg.dropButtons(chat, cb.message.message_id);
+    if (data === "link:no") {
+      await this.tg.answerButton(cb.id, "Tudo bem");
+      return { ok: true };
+    }
+    if (data.startsWith("link:")) {
+      const link = this.one("SELECT * FROM tg_links WHERE code = ? AND expires >= ?", data.slice(5), this.now());
+      if (!link) {
+        await this.tg.answerButton(cb.id, "Esse link venceu");
+        return { ok: true };
+      }
+      this.sql("DELETE FROM tg_links WHERE code = ?", link.code);
+      this.sql("INSERT OR REPLACE INTO tg_chats (dev, chat, created) VALUES (?, ?, ?)", link.dev, chat, this.now());
+      await this.tg.answerButton(cb.id, "Avisos ativados");
+      await this.tg.send(chat, "Pronto! Quando um amigo chamar você para jogar, eu aviso aqui.");
+      return { ok: true };
+    }
+    const m = /^inv:([yn]):([0-9a-f]{24})$/.exec(data);
+    if (!m) return { ok: true };
+    const inv = this.one(
+      `SELECT i.*, d.nick AS host FROM invites i JOIN devices d ON d.id = i.from_id
+       JOIN tg_chats c ON c.dev = i.to_id WHERE i.id = ? AND c.chat = ?`, m[2], chat);
+    if (!inv || inv.answer || inv.expires < this.now()) {
+      await this.tg.answerButton(cb.id, "Esse convite já acabou");
+      return { ok: true };
+    }
+    const yes = m[1] === "y";
+    this.sql("INSERT OR REPLACE INTO tg_answers (invite, answer, t) VALUES (?, ?, ?)", inv.id, yes ? "yes" : "no", this.now());
+    if (!yes) this.sql("UPDATE invites SET answer = 'no' WHERE id = ?", inv.id);
+    await this.tg.answerButton(cb.id, yes ? "Avisei" : "Tudo bem");
+    await this.tg.send(chat, yes
+      ? `Avisei ${inv.host} que você vai. Abra o ScreenBridge no seu console: o convite está lá, e ao aceitar você cai direto no lobby.`
+      : `Avisei ${inv.host} que agora não dá.`);
+    return { ok: true };
   }
 
   // -- sessions (the WebSocket part lives in worker.js) ---------------------------------------

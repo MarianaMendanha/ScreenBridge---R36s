@@ -2,13 +2,29 @@
 // All requests go to a single hub object: the data is tiny and this keeps it in one place.
 import { DurableObject } from "cloudflare:workers";
 import { Hub, relayAllowed } from "./hub.js";
+import { Telegram, hookSecret, botStatus } from "./telegram.js";
+
+const TG_SETUP_VERSION = "2";  // bump to send the bot's commands and texts again
 
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (!url.pathname.startsWith("/v1/")) return new Response("ScreenBridge friends\n", { status: 404 });
+    if (url.pathname === "/tg/hook") {
+      // only Telegram knows the secret header (set by setWebhook, derived from the token)
+      if (!env.TELEGRAM_BOT_TOKEN || request.method !== "POST" ||
+          request.headers.get("x-telegram-bot-api-secret-token") !== await hookSecret(env.TELEGRAM_BOT_TOKEN))
+        return new Response("no", { status: 403 });
+    } else if (url.pathname === "/tg/status") {
+      // public facts about the bot (name, webhook, commands): never the token
+      if (!env.TELEGRAM_BOT_TOKEN) return Response.json({ configured: false });
+      try {
+        return Response.json({ configured: true, ...(await botStatus(new Telegram(env.TELEGRAM_BOT_TOKEN))) });
+      } catch (e) {
+        return Response.json({ configured: true, error: e.message.replace(env.TELEGRAM_BOT_TOKEN, "…") }, { status: 502 });
+      }
+    } else if (!url.pathname.startsWith("/v1/")) return new Response("ScreenBridge friends\n", { status: 404 });
     const stub = env.HUB.get(env.HUB.idFromName("hub"));
     return stub.fetch(request);
   },
@@ -18,13 +34,38 @@ export class FriendsHub extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     const sql = (q, ...p) => [...ctx.storage.sql.exec(q, ...p)];
-    this.hub = new Hub(sql);
+    this.token = env.TELEGRAM_BOT_TOKEN || "";
+    this.hub = new Hub(sql, undefined, this.token ? new Telegram(this.token, undefined, env.TG_INVITES === "1") : null);
+    this.tgChecked = false;
+  }
+
+  /** The bot's webhook, commands and texts, once per token and address (kept in the meta table). */
+  async tgSetup(origin) {
+    if (!this.token || this.tgChecked) return;
+    this.tgChecked = true;
+    const want = (await hookSecret(this.token + "|" + origin)) + ":" + TG_SETUP_VERSION;
+    const row = this.hub.one("SELECT value FROM meta WHERE key = 'tg_setup'");
+    if (row && row.value === want) return;
+    try {
+      await this.hub.tg.setup(origin + "/tg/hook", await hookSecret(this.token));
+      this.hub.sql("INSERT OR REPLACE INTO meta (key, value) VALUES ('tg_setup', ?)", want);
+    } catch (e) {
+      this.tgChecked = false;  // try again on a later request
+      console.log("telegram setup failed: " + e.message);
+    }
   }
 
   async fetch(request) {
     const url = new URL(request.url);
     const ip = request.headers.get("cf-connecting-ip") || "";
     const auth = request.headers.get("authorization") || "";
+    if (this.token && !this.tgChecked) this.ctx.waitUntil(this.tgSetup(url.origin));
+    if (url.pathname === "/tg/hook") {
+      let update = {};
+      try { update = await request.json(); } catch {}
+      try { await this.hub.telegram(update); } catch (e) { console.log("telegram update: " + e.message); }
+      return new Response("ok");
+    }
     if (url.pathname === "/v1/ws") return this.openSocket(request, url, auth);
     let body = {};
     if (request.method === "POST") {

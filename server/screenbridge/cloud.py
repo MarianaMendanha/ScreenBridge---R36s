@@ -150,8 +150,18 @@ class Cloud:
     def remove(self, fid: str) -> dict:
         return self.call("POST", "/v1/friends/remove", {"id": fid})
 
-    def invite(self, to: str, game: dict | None = None, link: bool = False) -> dict:
-        return self.call("POST", "/v1/invite", {"to": to, "game": game, "link": bool(link)})
+    def invite(self, to: str, game: dict | None = None, link: bool = False, ttl: int = 0) -> dict:
+        body = {"to": to, "game": game, "link": bool(link)}
+        if ttl:
+            body["ttl"] = int(ttl)   # the hub keeps it between 2 and 10 min
+        return self.call("POST", "/v1/invite", body)
+
+    def tg_link(self) -> str:
+        """A t.me link that, opened and confirmed in Telegram, sends invitations there."""
+        return self.call("POST", "/v1/tg/link")["url"]
+
+    def tg_off(self) -> dict:
+        return self.call("POST", "/v1/tg/off")
 
     def invite_answer(self, invite: str, accept: bool) -> dict:
         return self.call("POST", "/v1/invite/answer", {"invite": invite, "accept": bool(accept)})
