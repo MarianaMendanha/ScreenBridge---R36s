@@ -361,6 +361,8 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
         <button id="room-share-more" class="btn hidden">Outros…</button>
       </div>
       <pre id="room-msg" class="room-msg hidden"></pre>
+      <div id="room-qr-box" class="room-qr hidden"><canvas id="room-qr" width="200" height="200" aria-label="QR code do convite"></canvas>
+        <p class="hint">Para quem está do seu lado: aponte a câmera do celular.</p></div>
       <p class="hint">Quem entra pelo link vira o próximo jogador livre (P2, depois P3 e P4), com até 3 convidados. Convidado só mexe no próprio controle e só com um jogo aberto: no menu do console fica só olhando.</p>
     </div>
   </section>

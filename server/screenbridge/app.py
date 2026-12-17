@@ -69,6 +69,15 @@ def port80_owner() -> str:
 
 SCALES = (1.0, 0.75, 0.5)
 CABLE_LINKS = ("usb", "ethernet")  # viewers that get the sound as PCM instead of Opus
+def qr_rows(text: str) -> list:
+    """QR code as rows of "0"/"1" (the page draws it: no QR library in the browser)."""
+    try:
+        from .console_ui.qr import QrCode
+        return ["".join("1" if m else "0" for m in row) for row in QrCode(text).modules]
+    except Exception:  # noqa: BLE001 - too long for the small encoder: the link alone is enough
+        return []
+
+
 # Online room (room.py): what the owner's own pages may ask, and what a guest may send at all.
 ROOM_OWNER_MESSAGES = frozenset(("room_status", "room_open", "room_invite", "room_kick", "room_pin_new", "profile"))
 GUEST_MESSAGES = frozenset(("ack", "ping", "start", "stop", "audio", "refresh", "hello"))
@@ -589,8 +598,8 @@ class App:
         return {
             "t": "hello", "server": "ScreenBridge", "version": __version__,
             "name": self.cfg.get("server", "name"), "hostname": socket.gethostname(),
-            "port": self.port, "urls": [f"http://{ip}:{self.port}/"
-                                         for ip in local_ipv4_addresses(self.conn.prefer()) + self.conn.extra_ips()],
+            "port": self.port, "urls": [f"http://{ip}:{self.port}/" for ip in self.split_ips()[0]],
+            "tailscale_urls": [f"http://{ip}:{self.port}/" for ip in self.split_ips()[1]],
             "connection": {"mode": self.conn.active_mode(), "extra_ips": self.conn.extra_ips(),
                            **self.conn.hotspot_info()},
             "display": {"width": w, "height": h, "rotation": rotation},
@@ -605,6 +614,10 @@ class App:
             "viewers": self.viewers(),
             "saves": True,  # /api/saves (copy game saves to the PC/iPad and back)
         }
+
+    def split_ips(self) -> tuple:
+        from .net.links import split_tailscale
+        return split_tailscale(local_ipv4_addresses(self.conn.prefer()) + self.conn.extra_ips())
 
     def viewers(self) -> list:
         """PCs/iPads connected now (for the console's "Aparelhos" screen)."""
@@ -913,8 +926,9 @@ class App:
                                                "O console ainda não tem endereço na internet."}))
                     return
                 token, exp = self.room.new_invite(self.cfg.getfloat("room", "invite_hours") or 24.0)
-                c.ws.send_text(json.dumps({"t": "room_invite", "url": f"{url}#sala={token}", "pin": self.room.pin,
-                                           "exp": exp, "on": st.get("on", False)}))
+                link = f"{url}#sala={token}"
+                c.ws.send_text(json.dumps({"t": "room_invite", "url": link, "pin": self.room.pin, "exp": exp,
+                                           "on": st.get("on", False), "qr": qr_rows(link)}))
             self.in_executor(self.funnel.status, done)
         elif t == "room_kick":
             o = self.clients.get(str(msg.get("id", "")))

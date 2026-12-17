@@ -202,6 +202,17 @@
       ($("room-with-pin").checked ? `PIN da sala: ${inv.pin}\n` : "O PIN eu te mando separado.\n") +
       `O link vale até ${when}.`;
   }
+  // QR from the console (rows of "0"/"1"): black on white with a quiet zone, crisp at any zoom
+  function drawQr(cv, rows) {
+    const n = rows.length;
+    if (!n) return;
+    const quiet = 3, px = Math.max(2, Math.floor(200 / (n + 2 * quiet))), size = (n + 2 * quiet) * px;
+    cv.width = cv.height = size;
+    const g = cv.getContext("2d");
+    g.fillStyle = "#fff"; g.fillRect(0, 0, size, size);
+    g.fillStyle = "#000";
+    rows.forEach((row, y) => { for (let x = 0; x < n; x++) if (row[x] === "1") g.fillRect((x + quiet) * px, (y + quiet) * px, px, px); });
+  }
   async function copy(text) {
     try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true; } } catch { /* below */ }
     const t = document.createElement("textarea");
@@ -222,6 +233,8 @@
     $("room-tg").href = "https://t.me/share/url?url=" + encodeURIComponent(inv.url) + "&text=" +
       encodeURIComponent(text.replace(inv.url + "\n", ""));
     $("room-share").classList.remove("hidden");
+    drawQr($("room-qr"), inv.qr || []);
+    $("room-qr-box").classList.toggle("hidden", !(inv.qr && inv.qr.length));
     const more = $("room-share-more");
     more.classList.toggle("hidden", !navigator.share);
     more.onclick = () => navigator.share({ text }).catch(() => {});

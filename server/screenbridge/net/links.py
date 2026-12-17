@@ -65,6 +65,21 @@ def interfaces(root: str = "/", ipv4=ipv4_of) -> list[dict]:
     return out
 
 
+def is_tailscale(ip: str) -> bool:
+    """Tailscale gives each device an address in 100.64.0.0/10 (reached from anywhere,
+    but only by devices in the same Tailscale account)."""
+    try:
+        a, b = (int(x) for x in ip.split(".")[:2])
+    except (ValueError, AttributeError):
+        return False
+    return a == 100 and 64 <= b < 128
+
+
+def split_tailscale(ips: list) -> tuple:
+    """(home network addresses, Tailscale addresses)."""
+    return [ip for ip in ips if not is_tailscale(ip)], [ip for ip in ips if is_tailscale(ip)]
+
+
 def addresses(root: str = "/", ipv4=ipv4_of, prefer: str = "wifi") -> list[tuple[str, str]]:
     """[(ip, kind)] with addresses of the preferred kind first."""
     order = {"wifi": 1, "ethernet": 2, "usb": 3, "other": 4}

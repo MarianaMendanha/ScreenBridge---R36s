@@ -44,7 +44,8 @@ class Controller:
         running = info is not None or self.platform.is_running(port)
         cfg = config_mod.load()
         conn = (info or {}).get("connection") or {"mode": cfg.get("network", "mode")}
-        ips = local_ipv4_addresses(conn["mode"]) + list(conn.get("extra_ips") or [])
+        from .net.links import split_tailscale
+        ips, ts_ips = split_tailscale(local_ipv4_addresses(conn["mode"]) + list(conn.get("extra_ips") or []))
         token = cfg.get("server", "token")
         q = f"?token={token}" if token else ""
         return {
@@ -53,6 +54,8 @@ class Controller:
             "capture": ((info or {}).get("capture") or {}).get("backend"),
             "capture_error": (info or {}).get("capture_error"),
             "urls": [f"http://{ip}:{port}/{q}" for ip in ips],
+            # from anywhere, on the owner's own devices with Tailscale
+            "tailscale_urls": [f"http://{ip}:{port}/{q}" for ip in ts_ips],
             "hostname": socket.gethostname(),
             "profile": settings_store.current_profile(cfg),
             "ui": settings_store.current_ui(cfg),

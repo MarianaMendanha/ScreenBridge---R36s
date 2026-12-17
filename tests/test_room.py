@@ -236,6 +236,7 @@ class TestRoomServer(unittest.TestCase):
         ows.send_text(json.dumps({"t": "room_invite"}))
         inv = await recv_json(ows, "room_invite")
         self.assertTrue(inv["url"].startswith("https://console.example.test/#sala="))
+        self.assertTrue(inv["qr"])
         return inv["url"].split("#sala=")[1], inv["pin"]
 
     async def guest(self, token, pin, nick="Rafa", gkey=""):
@@ -351,3 +352,37 @@ class TestRoomServer(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestTailscaleAddress(unittest.TestCase):
+    def test_split(self):
+        from screenbridge.net.links import is_tailscale, split_tailscale
+        self.assertTrue(is_tailscale("100.113.73.55"))
+        self.assertFalse(is_tailscale("100.63.0.1"))
+        self.assertFalse(is_tailscale("100.128.0.1"))
+        self.assertFalse(is_tailscale("192.168.0.10"))
+        self.assertFalse(is_tailscale("x"))
+        self.assertEqual(split_tailscale(["192.168.1.5", "100.113.73.55", "10.0.0.2"]),
+                         (["192.168.1.5", "10.0.0.2"], ["100.113.73.55"]))
+
+    def test_console_qr_screen_switches_to_tailscale(self):
+        from screenbridge.console_ui.__main__ import Canvas, Controller, H, MenuApp, W
+        app = MenuApp(Controller(), demo=True)
+        app.screen = "qr"
+        self.assertEqual([p[0] for p in app.qr_pages()], ["Rede de casa", "Tailscale"])
+        app.act("right")
+        self.assertEqual(app.qr_page, 1)
+        app.draw(Canvas(W, H))
+        app.act("ok")
+        self.assertEqual(app.screen, "main")
+        app.st["tailscale_urls"] = []
+        app.screen = "qr"
+        self.assertEqual(len(app.qr_pages()), 1)
+        app.act("right")  # nothing to switch to
+        app.draw(Canvas(W, H))
+
+    def test_invite_qr(self):
+        from screenbridge.app import qr_rows
+        rows = qr_rows("https://archr-f846.tail1a2b3.ts.net/#sala=nA0PkR-m_AMlhNfPVj4zCw")
+        self.assertTrue(rows and all(len(r) == len(rows) for r in rows))
+        self.assertEqual(rows[0][:7], "1111111")  # finder pattern

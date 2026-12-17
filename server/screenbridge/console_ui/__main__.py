@@ -159,6 +159,7 @@ class MenuApp:
             from .. import config as config_mod
             self.pairing = Pairing(config_mod.PROJECT_ROOT / "config" / "pairing.json")
         self.pin_sel = 0
+        self.qr_page = 0  # "QR code e endereço": 0 = home network, 1 = Tailscale (from anywhere)
         self.dev_top = 0  # first line shown on the "Aparelhos" screen
         # "Jogos multiplayer": the cards' games (library.py), the list's cursor and its options
         self.games = list(GAMES_DEMO) if demo else (library.load_cache()[1] or None)
@@ -173,6 +174,7 @@ class MenuApp:
     def _demo_status():
         return {"version": __version__, "running": True, "clients": 1, "capture": "drm",
                 "urls": ["http://192.168.1.50:8090/"], "hostname": "r36s", "autostart": False,
+                "tailscale_urls": ["http://100.101.102.103:8090/"],
                 "profile": {"preset": "equilibrado", "stylus": "off"}, "platform": "Arch R", "capture_error": None,
                 "ui": {"theme": "ametista", "appearance": "dark"}, "connection": {"mode": "wifi"},
                 "alt_port": 80, "visitors": [{"ip": "192.168.1.23", "kind": "ws", "device": "iPad", "ago": 4}],
@@ -432,6 +434,10 @@ class MenuApp:
                     self.notify(f"Não deu para salvar: {e.strerror or e}", BAD)
             elif action == "back":
                 self.screen = "main"
+            self.dirty = True
+            return True
+        if self.screen == "qr" and action in ("left", "right") and len(self.qr_pages()) > 1:
+            self.qr_page = (self.qr_page + (1 if action == "right" else -1)) % len(self.qr_pages())
             self.dirty = True
             return True
         if self.screen != "main":
@@ -829,20 +835,43 @@ class MenuApp:
                 c.text(px0 + pw // 2, 180 + i * 26, line, 20 if i == 0 else 16, TEXT if i == 0 else MUTED, PANEL,
                        align="center")
 
+    def qr_pages(self) -> list:
+        """[(label, urls)]: the home network, and Tailscale when the console has it."""
+        pages = [("Rede de casa", self.st.get("urls") or [])]
+        if self.st.get("tailscale_urls"):
+            pages.append(("Tailscale", self.st["tailscale_urls"]))
+        return pages
+
     def _draw_qr_screen(self, c: Canvas):
         st = self.st
         hs = self.hotspot()
         if hs:
             self._draw_hotspot_qr(c, hs)
             return
-        if not st["urls"]:
+        pages = self.qr_pages()
+        page = self.qr_page % len(pages)
+        if len(pages) > 1:  # which address: < Rede de casa | Tailscale >
+            x = W // 2 - 150
+            c.text(x - 16, 55, "<", 16, MUTED, BG, align="center")
+            for i, (label, _urls) in enumerate(pages):
+                on = i == page
+                c.round_rect(x + i * 150, 52, 146, 26, ACCENT if on else PANEL, 13)
+                c.text(x + i * 150 + 73, 55, label, 16, DARK if on else MUTED, ACCENT if on else PANEL, align="center")
+            c.text(x + 312, 55, ">", 16, MUTED, BG, align="center")
+        label, urls = pages[page]
+        if not urls:
             c.text(W // 2, 200, "Sem rede — conecte o Wi-Fi", 20, BAD, BG, align="center")
             return
-        url = st["urls"][0]
-        c.qr(W // 2 - 152, 64, 304, QrCode(url).modules)
+        url = urls[0]
+        top, size = (86, 280) if len(pages) > 1 else (64, 304)
+        c.qr(W // 2 - size // 2, top, size, QrCode(url).modules)
         alt = st.get("alt_port")
-        shown = url + (f"   ou   http://{url.split('//', 1)[1].split(':', 1)[0]}/" if alt == 80 else "")
+        shown = url + (f"   ou   http://{url.split('//', 1)[1].split(':', 1)[0]}/" if alt == 80 and page == 0 else "")
         c.text(W // 2, 374, shown, 20, ACCENT, BG, max_w=W - 24, align="center")
+        if label == "Tailscale":
+            c.text(W // 2, 404, "Só nos seus aparelhos com Tailscale · amigos: convite na aba Sala", 16, MUTED, BG,
+                   max_w=W - 24, align="center")
+            return
         if not st["running"]:
             line, col = "Ligue a transmissão no menu para abrir no iPad/PC", MUTED
         else:

@@ -503,3 +503,6 @@ button.avatar { cursor: pointer; }
 #join-pin::placeholder { letter-spacing: .1em; font-size: 16px; }
 #join-err { min-height: 1.2em; margin: 0; color: var(--bad, #e5484d); }
 #join .avatar-picker { width: 100%; }
+.room-qr { display: grid; justify-items: center; gap: 4px; margin: 4px 0 8px; }
+.room-qr.hidden { display: none; }
+.room-qr canvas { width: 180px; height: 180px; image-rendering: pixelated; border-radius: 10px; }
