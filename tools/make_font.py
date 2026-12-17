@@ -34,6 +34,17 @@ def bbox_rows(im):
 
 def mark_image(f, mark, h):
     """Accent mark cropped to its ink."""
+    if mark in ("̀", "́"):   # grave/acute drawn: Aileron's ` is 2-3 px at menu sizes, too faint to read
+        s = f.size
+        big = 4
+        w, hh = max(4, round(s * 0.26)), max(4, round(s * 0.26))
+        im = Image.new("L", (w * big, hh * big), 0)
+        lw = max(2, round(s / 9)) * big
+        pts = [(w * big * 0.85, lw / 2), (w * big * 0.2, hh * big - lw / 2)]
+        if mark == "̀":
+            pts = [(w * big - x, y) for x, y in pts]
+        ImageDraw.Draw(im).line(pts, fill=255, width=lw)
+        return im.resize((w, hh), Image.LANCZOS)
     src = {"̀": "`", "́": "`", "̂": "^", "̃": "~", "̈": ".", "̧": ","}[mark]
     im, _ = glyph(f, src, h)
     im = im.crop(im.getbbox())
