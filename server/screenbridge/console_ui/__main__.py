@@ -90,15 +90,40 @@ FACE = {"A": (214, 48, 58), "B": (236, 182, 30), "X": (52, 112, 224), "Y": (46, 
 KEY_BG = (72, 72, 84)
 
 
+_ICON_CACHE: dict = {}
+
+
+def icon_rows(name: str, bg):
+    """The button picture blended over bg, as BGRA rows for Canvas.blit (cached)."""
+    key = (name, tuple(bg))
+    if key not in _ICON_CACHE:
+        import base64
+        import zlib
+        from .button_data import HEIGHT, ICONS
+        w, data = ICONS[name]
+        raw = zlib.decompress(base64.b64decode(data))
+        br, bgc, bb = bg
+        rows = []
+        for y in range(HEIGHT):
+            row = bytearray(w * 4)
+            for x in range(w):
+                o = (y * w + x) * 4
+                r, g, b, a = raw[o], raw[o + 1], raw[o + 2], raw[o + 3]
+                row[x * 4:x * 4 + 4] = bytes(((b * a + bb * (255 - a)) // 255, (g * a + bgc * (255 - a)) // 255,
+                                              (r * a + br * (255 - a)) // 255, 255))
+            rows.append(bytes(row))
+        _ICON_CACHE[key] = (w, rows)
+    return _ICON_CACHE[key]
+
+
 def draw_button(c, cx: int, cy: int, name: str, bg) -> int:
-    """One button centred at cx, cy; returns its width. A/B/X/Y: coloured circles;
-    L1/R1/L2/R2: shoulder keys; SELECT/START: pills; up-down / left-right: a d-pad."""
-    from .render import font
-    if name in FACE:
-        r = 11
-        c.round_rect(cx - r, cy - r, 2 * r, 2 * r, FACE[name], r)
-        c.text(cx, cy - 11, name, 16, (255, 255, 255), FACE[name], align="center")
-        return 2 * r
+    """One button centred at cx, cy (pictures of the console's buttons); returns its width.
+    up-down / left-right: a d-pad with those arms lit."""
+    from .button_data import HEIGHT, ICONS
+    if name in ICONS:
+        w, rows = icon_rows(name, bg)
+        c.blit(cx - w // 2, cy - HEIGHT // 2, rows)
+        return w
     if name in ("updown", "leftright", "dpad"):
         s, t = 22, 8
         c.rect(cx - t // 2, cy - s // 2, t, s, KEY_BG)
@@ -145,14 +170,14 @@ def draw_hint(c, hint: str, y: int, bg, fg) -> None:
     f = font(16)
     gap, pad = 18, 6
 
+    from .button_data import ICONS
+
     def bw(b):
         if b == "L1/R1":
             return bw("L1") + 4 + bw("R1")
-        if b in FACE:
-            return 22
-        if b in ("updown", "leftright"):
-            return 22
-        return f.width(b) + (18 if len(b) > 2 else 14)
+        if b in ICONS:
+            return ICONS[b][0]
+        return 22
     items = []
     for buttons, label in hint_parts(hint):
         w = sum(bw(b) for b in buttons) + 4 * max(0, len(buttons) - 1) + (pad if buttons else 0) + f.width(label)

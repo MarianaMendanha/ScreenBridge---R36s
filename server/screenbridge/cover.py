@@ -35,39 +35,46 @@ PREBUILT = Path(__file__).resolve().parent / "covers"
 
 
 def render(ui: dict):
-    """The cover as a Canvas (same palette and logo as the console menu)."""
+    """The cover: only the app's icon (same palette as the console menu), on a transparent
+    background. Returns (w, h, RGBA bytes)."""
     from .console_ui import theme as themes
-    from .console_ui.render import Canvas
     p = themes.palette(ui.get("appearance", "dark"), ui.get("theme", "ametista"))
-    c = Canvas(W, H)
-    c.fill(p["BG"])
-    c.round_rect(14, 14, W - 28, H - 28, p["PANEL"], 22)
-    size = 116
-    c.blit((W - size) // 2, 40, themes.logo_rows(size, p["LOGO"][0], p["LOGO"][1], p["PANEL"], ss=3))
-    c.text(W // 2, 172, "ScreenBridge", 30, p["TEXT"], p["PANEL"], align="center")
-    c.text(W // 2, 214, "Tela do console no PC e no iPad", 16, p["ACCENT"], p["PANEL"], align="center")
-    return c
+    size = 260
+    # drawn over black and over white: the difference gives each pixel's transparency
+    black = themes.logo_rows(size, p["LOGO"][0], p["LOGO"][1], (0, 0, 0), ss=3)
+    white = themes.logo_rows(size, p["LOGO"][0], p["LOGO"][1], (255, 255, 255), ss=3)
+    x0, y0 = (W - size) // 2, (H - size) // 2
+    out = bytearray(W * H * 4)
+    for y, (rb, rw) in enumerate(zip(black, white)):
+        for x in range(len(rb) // 4):
+            o = x * 4
+            a = 255 - (rw[o + 1] - rb[o + 1])
+            if a <= 0:
+                continue
+            a = min(255, a)
+            d = ((y0 + y) * W + x0 + x) * 4
+            out[d:d + 4] = bytes((min(255, rb[o + 2] * 255 // a), min(255, rb[o + 1] * 255 // a),
+                                  min(255, rb[o] * 255 // a), a))
+    return W, H, bytes(out)
 
 
-def png_bytes(c, text: str = "") -> bytes:
-    """Encode a Canvas (BGRX rows) as an RGB PNG with no dependency."""
+def png_bytes(img, text: str = "") -> bytes:
+    """Encode (w, h, RGBA bytes) as a PNG with no dependency."""
+    w, h, rgba = img
     raw = bytearray()
-    for y in range(c.h):
-        row = c.buf[y * c.pitch:y * c.pitch + c.w * 4]
-        rgb = bytearray(c.w * 3)
-        rgb[0::3], rgb[1::3], rgb[2::3] = row[2::4], row[1::4], row[0::4]
-        raw += b"\x00" + rgb
+    for y in range(h):
+        raw += b"\x00" + rgba[y * w * 4:(y + 1) * w * 4]
 
     def chunk(kind: bytes, data: bytes) -> bytes:
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
-    out = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", c.w, c.h, 8, 2, 0, 0, 0))
+    out = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
     if text:
         out += chunk(b"tEXt", b"screenbridge\x00" + text.encode())
     return out + chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + chunk(b"IEND", b"")
 
 
 def _theme_key(ui: dict) -> str:
-    return f"{ui.get('theme', 'ametista')}:{ui.get('appearance', 'dark')}:v1"
+    return f"{ui.get('theme', 'ametista')}:{ui.get('appearance', 'dark')}:v2"
 
 
 def write_image(folder: Path, ui: dict) -> bool:
