@@ -78,7 +78,11 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
 /* the page itself never scrolls, zooms or bounces (iPad): only the settings list scrolls */
 html, body { position: fixed; inset: 0; width: 100%; overscroll-behavior: none; touch-action: none; -webkit-touch-callout: none; }
 .panel-body { touch-action: pan-y; }
-body { display: flex; flex-direction: column; padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+/* 100dvh: the real visible height on phones (100% can stop short of the bottom edge) */
+html, body { height: 100dvh; }
+/* the whole page (image and on-screen pad) stays inside the safe area: never under
+   the clock / Dynamic Island nor under the home bar of an iPhone */
+body { display: flex; flex-direction: column; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   transition: background-color .4s; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
@@ -199,7 +203,7 @@ body.idle #bar { display: none; }
 @keyframes fadein { from { opacity: 0; transform: scale(.98); } }
 
 /* ---------- settings sheet ---------- */
-.panel { position: absolute; z-index: 10; top: calc(72px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right)); bottom: 10px;
+.panel { position: absolute; z-index: 10; top: calc(72px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right)); bottom: calc(10px + env(safe-area-inset-bottom));
   width: min(380px, calc(100% - 20px)); border-radius: 24px; overflow: hidden; padding: 0;
   display: flex; flex-direction: column;
   background: var(--glass-strong); -webkit-user-select: text; user-select: text; animation: slidein .25s ease; }
@@ -272,7 +276,10 @@ body.idle #bar { display: none; }
 /* ---------- fullscreen / installed app: only the game ---------- */
 body.immersive #bar { display: none; }
 body.immersive #stage { margin: 0; }
-body.immersive:not(.idle) .wallpaper { opacity: .35; }
+/* while the game shows: plain black around it, also behind the clock (top) and the
+   home bar (bottom) of the iPhone home-screen app, instead of the blurred wallpaper */
+body.immersive:not(.idle) .wallpaper { opacity: 0; }
+body.immersive:not(.idle), html:has(> body.immersive:not(.idle)) { background: #000; }
 body.immersive #screen { border-radius: 0; box-shadow: none; }
 body.immersive .panel { top: calc(10px + env(safe-area-inset-top)); }
 .mini { position: absolute; top: calc(10px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right));
@@ -294,7 +301,7 @@ body.idle .panel { top: calc(10px + env(safe-area-inset-top)); }
 .btn.wide { width: 100%; justify-content: flex-start; margin: 4px 0 2px; }
 .segmented.four { grid-template-columns: repeat(4, 1fr); margin: 10px 0; }
 .adjust, .adjust-hint { position: absolute; left: 50%; transform: translateX(-50%); z-index: 6; display: none; }
-.adjust { bottom: calc(14px + env(safe-area-inset-bottom)); width: min(440px, calc(100% - 20px));
+.adjust { bottom: 14px; /* #stage already ends above the home bar */ width: min(440px, calc(100% - 20px));
   border-radius: 22px; padding: 12px 14px; animation: sheetin .25s ease; }
 @keyframes sheetin { from { opacity: 0; transform: translate(-50%, 12px); } }
 .adjust-hint { top: calc(12px + env(safe-area-inset-top)); border-radius: 999px; padding: 7px 14px; font-size: 12.5px;
@@ -331,7 +338,7 @@ body.adjusting .mini, body.adjusting .hud, body.adjusting .overlay { display: no
 /* phone held sideways: little height, so the adjust sheet is compact and the hint goes */
 @media (max-height: 500px) {
   body.adjusting:not(.idle) .adjust-hint { display: none; }
-  .adjust { padding: 10px 12px; bottom: calc(8px + env(safe-area-inset-bottom)); width: min(640px, calc(100% - 20px)); }
+  .adjust { padding: 10px 12px; bottom: 8px; width: min(640px, calc(100% - 20px)); }
   .adjust .segmented { margin: 6px 0; }
   .adjust .segmented button { min-height: 28px; }
   .adjust-row.end { margin-top: 4px; }
