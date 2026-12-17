@@ -557,3 +557,9 @@ body.bar-msg-out .bar-msg, body.bar-msg-out .bar-menu { opacity: 0; transition: 
 .bar-msg-text { display: flex; gap: 8px; align-items: baseline; min-width: 0; font-size: 14px; }
 .bar-msg-text b { color: var(--accent); white-space: nowrap; font-size: 13px; }
 .bar-msg-text span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.room-ts { display: grid; gap: 8px; }
+.room-ts .room-qr { display: grid; gap: 8px; justify-items: center; }
+.room-ts .room-qr.hidden { display: none; }
+#room-ts-text.busy { color: var(--accent); }
+#room-host-main.dim { opacity: .45; pointer-events: none; }

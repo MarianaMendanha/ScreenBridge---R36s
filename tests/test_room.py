@@ -149,7 +149,7 @@ class TestFunnel(unittest.TestCase):
             room_mod.TAILSCALE_PATHS = ()
             old = room_mod.shutil.which
             room_mod.shutil.which = lambda _n: None
-            self.assertFalse(f.status()["available"])
+            self.assertEqual(f.status()["state"], "missing")
         finally:
             room_mod.TAILSCALE_PATHS = f_paths
             room_mod.shutil.which = old
@@ -158,6 +158,114 @@ class TestFunnel(unittest.TestCase):
         f = Funnel(8091, public_url="https://example.test/", runner=self.ts)
         self.assertEqual(f.status()["url"], "https://example.test/")
         self.assertEqual(self.ts.calls, [])
+
+
+class LifeTailscale:
+    """A console's Tailscale from scratch: daemon stopped, then signed out, then signed in."""
+    def __init__(self, unit=True, enable_ok=True):
+        self.calls, self.daemon, self.logged, self.unit, self.enable_ok = [], False, False, unit, enable_ok
+
+    def __call__(self, cmd, timeout=20.0):
+        self.calls.append(cmd)
+        if cmd[0] == "systemctl":
+            if cmd[1] == "cat":
+                return (0, "[Unit]") if self.unit else (1, "No files found")
+            if self.enable_ok:
+                self.daemon = True
+                return 0, ""
+            return 1, "Failed to enable unit"
+        args = [a for a in cmd[1:] if not a.startswith("--socket=")]
+        if args == ["status", "--json"]:
+            if not self.daemon:
+                return 1, "failed to connect to local tailscaled; it doesn't appear to be running"
+            if not self.logged:
+                return 0, json.dumps({"BackendState": "NeedsLogin", "AuthURL": ""})
+            return 0, json.dumps({"BackendState": "Running", "Self": {"DNSName": "screenbridge.tail1.ts.net."}})
+        if args and args[0] == "up":
+            return 1, "\nTo authenticate, visit:\n\n\thttps://login.tailscale.com/a/abc123\n\ntimeout waiting\n"
+        if args[:2] == ["funnel", "status"]:
+            return 0, "{}"
+        return 0, ""
+
+
+class TestTailscaleConnect(unittest.TestCase):
+    def setUp(self):
+        self.own = tempfile.mkdtemp()
+        self.old_which = room_mod.shutil.which
+        room_mod.shutil.which = lambda n: "/usr/bin/systemctl" if n == "systemctl" else None
+
+    def tearDown(self):
+        room_mod.shutil.which = self.old_which
+
+    def test_system_service_started_then_login_link(self):
+        ts = LifeTailscale()
+        f = Funnel(8091, tailscale=sys.executable, runner=ts, own_dir=self.own)
+        self.assertEqual(f.status()["state"], "off")
+        st = f.connect()
+        self.assertEqual(st["state"], "login")
+        self.assertEqual(st["login"], "https://login.tailscale.com/a/abc123")
+        self.assertIn(["systemctl", "enable", "--now", "tailscaled.service"], ts.calls)
+        self.assertTrue(any("--hostname=screenbridge" in c for c in ts.calls))
+        ts.logged = True   # she signs in on the phone
+        st = f.status()
+        self.assertEqual((st["state"], st["url"]), ("ready", "https://screenbridge.tail1.ts.net/"))
+
+    def test_own_daemon_when_no_service(self):
+        ts = LifeTailscale(unit=False)
+        d = tempfile.mkdtemp()
+        cli = os.path.join(d, "tailscale")
+        for name in ("tailscale", "tailscaled"):
+            with open(os.path.join(d, name), "w") as fh:
+                fh.write("#!/bin/sh\n")
+            os.chmod(os.path.join(d, name), 0o755)
+        spawned = []
+
+        def spawn(cmd):
+            spawned.append(cmd)
+            ts.daemon = True
+        f = Funnel(8091, tailscale=cli, runner=ts, own_dir=self.own, spawner=spawn)
+        st = f.connect()
+        self.assertEqual(st["state"], "login")
+        self.assertEqual(spawned[0][0], os.path.join(d, "tailscaled"))
+        self.assertTrue(f.uses_own())
+        # its CLI calls now go to its own daemon's socket
+        self.assertIn("--socket=" + f.own_socket, ts.calls[-1])
+        # after a restart of ScreenBridge the daemon comes back
+        ts.daemon = False
+        f.autostart()
+        self.assertEqual(len(spawned), 2)
+
+    def test_install_checks_sha256(self):
+        import hashlib
+        import io
+        import tarfile
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            for name in ("tailscale", "tailscaled"):
+                data = b"#!/bin/sh\necho " + name.encode() + b"\n"
+                info = tarfile.TarInfo("tailscale_1.0_arm64/" + name)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+        tgz = buf.getvalue()
+        files = {
+            room_mod.PKGS + "?mode=json": json.dumps({"Tarballs": {a: "tailscale_1.0_%s.tgz" % a
+                                                                  for a in ("arm64", "amd64", "arm", "386")}}).encode(),
+        }
+        for a in ("arm64", "amd64", "arm", "386"):
+            files[room_mod.PKGS + "tailscale_1.0_%s.tgz" % a] = tgz
+            files[room_mod.PKGS + "tailscale_1.0_%s.tgz.sha256" % a] = hashlib.sha256(tgz).hexdigest().encode()
+        f = Funnel(8091, runner=LifeTailscale(), own_dir=self.own, opener=files.__getitem__)
+        path = f.install()
+        self.assertEqual(path, os.path.join(self.own, "bin", "tailscale"))
+        self.assertTrue(os.access(os.path.join(self.own, "bin", "tailscaled"), os.X_OK))
+        # a corrupted download is refused
+        bad = dict(files)
+        for k in bad:
+            if k.endswith(".sha256"):
+                bad[k] = b"0" * 64
+        f2 = Funnel(8091, runner=LifeTailscale(), own_dir=tempfile.mkdtemp(), opener=bad.__getitem__)
+        with self.assertRaises(RuntimeError):
+            f2.install()
 
 
 class TestGameRunning(unittest.TestCase):

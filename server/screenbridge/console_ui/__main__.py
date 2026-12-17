@@ -783,8 +783,9 @@ class MenuApp:
             hint = "Cima/Baixo escolher   A usar   SELECT voltar"
         if self.screen == "qr" and len(self.qr_pages()) > 1:
             on_room = self.qr_pages()[self.qr_page % len(self.qr_pages())][0] == ROOM_PAGE
-            hint = ("Cima/Baixo escolher   A ligar/desligar   SELECT voltar" if on_room
-                    else "Cima/Baixo escolher   SELECT voltar")
+            ready = (self.funnel_st or {}).get("state", "ready") == "ready"
+            hint = ("Cima/Baixo escolher   A " + ("ligar/desligar" if ready else "conectar") + "   SELECT voltar"
+                    if on_room else "Cima/Baixo escolher   SELECT voltar")
         if self.screen == "devices":
             hint = ("Cima/Baixo rolar   A apagar tentativas   SELECT voltar" if self.pairing.failures
                     else "Cima/Baixo rolar   SELECT voltar")
@@ -880,6 +881,9 @@ class MenuApp:
     def toggle_funnel(self):
         fs = self.funnel_st or {}
         on = not fs.get("on")
+        if fs.get("state") in ("missing", "off", "login"):
+            self.connect_tailscale()
+            return
 
         def work():
             if self.demo:
@@ -893,6 +897,29 @@ class MenuApp:
             if st.get("approve"):
                 return False, "Libere o Funnel na sua conta Tailscale (link na página, aba Sala)"
             return False, (st.get("error") or "O Tailscale não aceitou").splitlines()[0][:80]
+        self.run_bg(work)
+
+    def connect_tailscale(self):
+        """A on the room page while Tailscale is not ready: install / start / sign in."""
+        def work():
+            if self.demo:
+                self.funnel_st = dict(self.funnel_st or {}, state="login", error="",
+                                      login="https://login.tailscale.com/a/1a2b3c4d5e6f")
+                return True, "Leia o QR com o celular para entrar no Tailscale"
+            f = self.funnel()
+            if not f:
+                return False, "Sala desligada na configuração"
+
+            def say(t):
+                self.funnel_st = dict(self.funnel_st or {}, busy=t)
+                self.dirty = True
+            st = f.connect(say)
+            self.funnel_st = st
+            if st.get("state") == "ready":
+                return True, "Tailscale conectado. A liga a sala"
+            if st.get("login"):
+                return True, "Leia o QR com o celular para entrar no Tailscale"
+            return False, (st.get("error") or "O Tailscale não respondeu")[:80]
         self.run_bg(work)
 
     def _draw_qr_screen(self, c: Canvas):
@@ -928,6 +955,9 @@ class MenuApp:
         fs = self.funnel_st or {}
         on = bool(fs.get("on"))
         cx = qx + qw // 2
+        if fs.get("state") in ("missing", "off", "login"):
+            self._draw_ts_card(c, fs, cx, qw, top, h)
+            return
         c.text(cx, top + 34, "Sala na internet", 20, TEXT, PANEL, align="center")
         pw, ph = 200, 54
         px0, py0 = cx - pw // 2, top + 76
@@ -947,6 +977,44 @@ class MenuApp:
                 c.text(cx, top + h - 92 + i * 22, t, 16, BAD, PANEL, align="center")
         c.text(cx, top + h - 40, "A: " + ("desligar" if on else "ligar") + "   ·   convite na página, aba Sala", 16,
                MUTED, PANEL, max_w=qw - 24, align="center")
+
+    def _draw_ts_card(self, c: Canvas, fs: dict, cx: int, qw: int, top: int, h: int):
+        """Tailscale not ready yet: what is missing and what A does; the sign-in QR once there is one."""
+        state, login = fs.get("state"), fs.get("login")
+        now = time.monotonic()
+        if state == "login" and not self.busy and now - getattr(self, "_ts_poll", 0) > 3:
+            self._ts_poll = now   # notice the sign-in done on the phone
+            self.check_funnel()
+        if login:
+            c.text(cx, top + 16, "Entre na sua conta Tailscale", 20, TEXT, PANEL, align="center")
+            size = 200
+            x0, y0 = cx - size // 2, top + 62
+            c.round_rect(x0 - 10, y0 - 10, size + 20, size + 20, (255, 255, 255), 14)
+            c.qr(x0, y0, size, QrCode(login).modules)
+            for i, t in enumerate(wrap("Aponte a câmera do celular e faça login. A sala fica pronta sozinha.",
+                                       16, qw - 40, 2)):
+                c.text(cx, y0 + size + 22 + i * 22, t, 16, MUTED, PANEL, align="center")
+            return
+        title = {"missing": "Tailscale não instalado", "off": "Tailscale desligado"}.get(state, "Tailscale sem login")
+        c.text(cx, top + 40, title, 20, TEXT, PANEL, align="center")
+        what = {"missing": "O ScreenBridge baixa e instala o Tailscale (uns 30 MB) e depois mostra o QR de login.",
+                "off": "O ScreenBridge liga o Tailscale e mostra o QR para você entrar na sua conta.",
+                }.get(state, "O ScreenBridge mostra um QR para você entrar na sua conta Tailscale.")
+        y = top + 92
+        for t in wrap(what, 16, qw - 40, 4):
+            c.text(cx, y, t, 16, MUTED, PANEL, align="center")
+            y += 24
+        busy = fs.get("busy") if self.busy else ""
+        if busy:
+            c.text(cx, y + 24, busy, 20, ACCENT, PANEL, align="center")
+        else:
+            label = "A: instalar e conectar" if state == "missing" else "A: conectar"
+            bw = 260
+            c.round_rect(cx - bw // 2, y + 10, bw, 46, ACCENT, 23)
+            c.text(cx, y + 22, label, 20, DARK, ACCENT, align="center")
+        if fs.get("error") and not busy and state != "missing":
+            for i, t in enumerate(wrap(fs["error"], 16, qw - 32, 2)):
+                c.text(cx, top + h - 64 + i * 22, t, 16, BAD, PANEL, align="center")
 
     def _draw_qr_split(self, c: Canvas, pages: list, page: int, line: str, col):
         """Two addresses: a side menu card (which one) and a QR card, same top and bottom."""
@@ -1248,6 +1316,11 @@ def main(argv=None) -> int:
         if args.screen == "games":
             app.g_sel = args.select
             app.g_menu = 0 if os.environ.get("SB_SHOT_MENU") else None
+        if args.screen == "qr" and os.environ.get("SB_SHOT_TS"):   # docs: the room page, Tailscale not ready
+            ts = os.environ["SB_SHOT_TS"]
+            app.funnel_st = {"available": True, "state": ts, "on": False, "url": "", "error": "",
+                             "login": "https://login.tailscale.com/a/7f3k2m9q" if ts == "login" else ""}
+            app.qr_page = len(app.qr_pages()) - 1
         if args.screen == "diag":
             app.diag_lines = ["✓ Codificador JPEG: turbojpeg", "✓ Toque/mouse virtuais: ok",
                               "✓ Servidor ligado — captura: drm", f"• Sistema: Arch R · ScreenBridge {__version__}",

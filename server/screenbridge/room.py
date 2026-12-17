@@ -23,9 +23,11 @@ import hashlib
 import json
 import logging
 import os
+import platform
 import secrets
 import shutil
 import subprocess
+import tarfile
 import time
 from pathlib import Path
 
@@ -253,10 +255,26 @@ TAILSCALE_PATHS = ("/usr/bin/tailscale", "/usr/local/bin/tailscale", "/usr/sbin/
 FUNNEL_PORT = 443
 
 
-def find_tailscale(configured: str = "") -> str:
-    for p in ([configured] if configured else []) + [shutil.which("tailscale") or ""] + list(TAILSCALE_PATHS):
+# ScreenBridge's own copy of Tailscale (installed from the page/console when the system
+# has none) and its daemon's files. Outside the install dir: survives ScreenBridge updates.
+OWN_DIR = Path.home() / ".local" / "share" / "screenbridge" / "tailscale"
+PKGS = "https://pkgs.tailscale.com/stable/"
+ARCHES = {"aarch64": "arm64", "arm64": "arm64", "armv7l": "arm", "armv6l": "arm", "x86_64": "amd64", "i686": "386"}
+HOSTNAME = "screenbridge"   # the console's name in the tailnet: https://screenbridge.<tailnet>.ts.net
+
+
+def find_tailscale(configured: str = "", own: Path | None = None) -> str:
+    own_bin = str((own or OWN_DIR) / "bin" / "tailscale")
+    for p in ([configured] if configured else []) + [shutil.which("tailscale") or ""] + list(TAILSCALE_PATHS) + [own_bin]:
         if p and os.path.isfile(p) and os.access(p, os.X_OK):
             return p
+    return ""
+
+
+def _login_url(text: str) -> str:
+    for word in (text or "").split():
+        if word.startswith("https://login.tailscale.com/a/") or word.startswith("https://login.tailscale.com/"):
+            return word.strip(".,")
     return ""
 
 
@@ -294,11 +312,30 @@ def explain(out: str) -> str:
 class Funnel:
     """Opens and closes the public https address that forwards to the guest port."""
 
-    def __init__(self, guest_port: int, tailscale: str = "", public_url: str = "", runner=_run):
+    def __init__(self, guest_port: int, tailscale: str = "", public_url: str = "", runner=_run,
+                 own_dir: Path | None = None, spawner=None, opener=None):
         self.guest_port = guest_port
         self.configured = tailscale
         self.fixed_url = public_url.rstrip("/")
         self.run = runner
+        self.own = Path(own_dir or OWN_DIR)
+        self.spawn = spawner or self._spawn
+        self.opener = opener
+
+    # -- which tailscaled ------------------------------------------------------------------
+    @property
+    def own_socket(self) -> str:
+        return str(self.own / "tailscaled.sock")
+
+    def uses_own(self) -> bool:
+        """ScreenBridge runs its own tailscaled (no system service could be started)."""
+        return (self.own / "use-own-daemon").exists()
+
+    def find(self) -> str:
+        return find_tailscale(self.configured, self.own)
+
+    def cli(self, ts: str) -> list:
+        return [ts, "--socket=" + self.own_socket] if self.uses_own() else [ts]
 
     @property
     def target(self) -> str:
@@ -308,24 +345,29 @@ class Funnel:
         """{"available", "on", "url", "error"[, "detail", "approve"]}; error is short Portuguese."""
         if self.fixed_url:  # set by hand (another tunnel): always "on"
             return {"available": True, "on": True, "url": self.fixed_url + "/", "error": "", "manual": True}
-        ts = find_tailscale(self.configured)
+        ts = self.find()
         if not ts:
-            return {"available": False, "on": False, "url": "", "error": "Tailscale não encontrado no console."}
-        code, out = self.run([ts, "status", "--json"])
-        if code != 0:
+            return {"available": True, "state": "missing", "on": False, "url": "",
+                    "error": "O Tailscale não está instalado no console."}
+        code, out = self.run(self.cli(ts) + ["status", "--json"])
+        if code != 0 and not out.lstrip().startswith("{"):
             log.info("tailscale status: %s", out.strip()[:400])
-            return {"available": True, "on": False, "url": "", "error": explain(out), "detail": out.strip()[:400]}
+            return {"available": True, "state": "off", "on": False, "url": "", "error": explain(out),
+                    "detail": out.strip()[:400]}
         try:
             info = json.loads(out)
         except ValueError:
             info = {}
         state = info.get("BackendState", "Running")
         if state != "Running":
-            return {"available": True, "on": False, "url": "", "error": explain(state), "detail": state,
-                    "approve": info.get("AuthURL", "")}
+            login = info.get("AuthURL", "")
+            return {"available": True, "state": "login" if state in ("NeedsLogin", "NeedsMachineAuth", "Stopped")
+                    else "off", "on": False, "url": "", "login": login,
+                    "error": "O Tailscale do console está sem login." if state != "Stopped"
+                    else "O Tailscale do console está desconectado.", "detail": state}
         dns = (info.get("Self") or {}).get("DNSName", "").rstrip(".")
         url = f"https://{dns}/" if dns else ""
-        code, out = self.run([ts, "funnel", "status", "--json"])
+        code, out = self.run(self.cli(ts) + ["funnel", "status", "--json"])
         on = False
         if code == 0:
             try:
@@ -334,18 +376,18 @@ class Funnel:
                 st = {}
             allowed = any(v for v in (st.get("AllowFunnel") or {}).values())
             on = allowed and self.target in json.dumps(st.get("Web") or {})
-        return {"available": True, "on": on, "url": url, "error": ""}
+        return {"available": True, "state": "ready", "on": on, "url": url, "error": ""}
 
     def set(self, on: bool) -> dict:
         if self.fixed_url:
             return self.status()
-        ts = find_tailscale(self.configured)
-        if not ts:
+        ts = self.find()
+        if not ts or self.status().get("state") != "ready":
             return self.status()
         if on:
-            cmd = [ts, "funnel", "--bg", "--yes", f"--https={FUNNEL_PORT}", self.target]
+            cmd = self.cli(ts) + ["funnel", "--bg", "--yes", f"--https={FUNNEL_PORT}", self.target]
         else:
-            cmd = [ts, "funnel", "--yes", f"--https={FUNNEL_PORT}", self.target, "off"]
+            cmd = self.cli(ts) + ["funnel", "--yes", f"--https={FUNNEL_PORT}", self.target, "off"]
         code, out = self.run(cmd, 30.0)
         st = self.status()
         if code != 0 or st["on"] != on:
@@ -354,6 +396,154 @@ class Funnel:
             st["approve"] = _approve_url(out)
             log.warning("tailscale funnel %s: %s", "on" if on else "off", out.strip())
         return st
+
+
+    # -- connect: install if needed, start the daemon, sign in ------------------------------
+    def connect(self, progress=None) -> dict:
+        """The page's/console's "Conectar Tailscale": whatever is missing, in order.
+        Returns status(); while a sign-in is pending it carries "login" (the link to open)."""
+        say = progress or (lambda _t: None)
+        if self.fixed_url:
+            return self.status()
+        try:
+            ts = self.find()
+            if not ts:
+                say("Baixando o Tailscale…")
+                ts = self.install()
+            st = self.status()
+            if st["state"] == "off":
+                say("Ligando o Tailscale…")
+                self.start_daemon(ts)
+                st = self.wait(lambda s: s["state"] != "off", 20.0)
+            if st["state"] == "login":
+                say("Pedindo o link de login…")
+                cmd = self.cli(ts) + ["up", "--hostname=" + HOSTNAME, "--timeout=15s"]
+                if st.get("detail") == "Stopped":   # signed in before, just disconnected
+                    cmd = self.cli(ts) + ["up", "--timeout=15s"]
+                code, out = self.run(cmd, 30.0)
+                st = self.status()
+                if st["state"] == "login" and not st.get("login"):
+                    st["login"] = _login_url(out)
+                if st["state"] == "login" and not st.get("login"):
+                    log.warning("tailscale up: %s", out.strip()[:400])
+                    st["error"] = explain(out)
+            return st
+        except RuntimeError as e:
+            st = self.status()
+            st["error"] = str(e)
+            return st
+
+    def wait(self, ok, seconds: float) -> dict:
+        end = time.monotonic() + seconds
+        while True:
+            st = self.status()
+            if ok(st) or time.monotonic() >= end:
+                return st
+            time.sleep(0.5)
+
+    def start_daemon(self, ts: str):
+        """The system's tailscaled service if there is one (enabled: back after a reboot);
+        otherwise ScreenBridge runs its own tailscaled and starts it again at every start."""
+        if not str(ts).startswith(str(self.own)) and shutil.which("systemctl"):
+            code, _ = self.run(["systemctl", "cat", "tailscaled.service"], 10.0)
+            if code == 0:
+                code, out = self.run(["systemctl", "enable", "--now", "tailscaled.service"], 30.0)
+                if code == 0:
+                    return
+                log.warning("systemctl enable tailscaled: %s", out.strip()[:300])
+        daemon = os.path.join(os.path.dirname(ts), "tailscaled")
+        if not (os.path.isfile(daemon) and os.access(daemon, os.X_OK)):
+            daemon = shutil.which("tailscaled") or ""
+        if not daemon:
+            raise RuntimeError("Não achei o tailscaled no console.")
+        self.own.mkdir(parents=True, exist_ok=True)
+        (self.own / "use-own-daemon").write_text(daemon + "\n")
+        self.spawn(self.daemon_cmd(daemon))
+
+    def daemon_cmd(self, daemon: str) -> list:
+        cmd = [daemon, "--statedir=" + str(self.own / "state"), "--socket=" + self.own_socket, "--port=0"]
+        if not os.path.exists("/dev/net/tun"):
+            cmd.append("--tun=userspace-networking")
+        else:
+            cmd.append("--tun=sbtailscale0")
+        return cmd
+
+    def _spawn(self, cmd: list):
+        self.own.mkdir(parents=True, exist_ok=True)
+        logf = open(self.own / "tailscaled.log", "ab")
+        subprocess.Popen(cmd, stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                         start_new_session=True, close_fds=True)
+        logf.close()
+
+    def autostart(self):
+        """At ScreenBridge's start: bring back its own tailscaled (the system one has its service)."""
+        if self.fixed_url or not self.uses_own():
+            return
+        try:
+            daemon = (self.own / "use-own-daemon").read_text().strip()
+        except OSError:
+            return
+        ts = self.find()
+        if not ts or not os.path.isfile(daemon):
+            return
+        if self.status().get("state") == "off":
+            log.info("starting ScreenBridge's own tailscaled")
+            self.spawn(self.daemon_cmd(daemon))
+
+    # -- install ---------------------------------------------------------------------------
+    def install(self) -> str:
+        """Download Tailscale's static build for this CPU (pkgs.tailscale.com, checked
+        against its sha256) into OWN_DIR/bin. Returns the tailscale CLI's path."""
+        arch = ARCHES.get(platform.machine().lower())
+        if not arch:
+            raise RuntimeError(f"Não há Tailscale pronto para este processador ({platform.machine()}).")
+        opener = self.opener or _open_url
+        try:
+            idx = json.loads(opener(PKGS + "?mode=json").decode("utf-8"))
+            name = (idx.get("Tarballs") or {}).get(arch)
+            if not name or "/" in name:
+                raise RuntimeError("A lista de versões do Tailscale veio sem o arquivo deste console.")
+            data = opener(PKGS + name)
+            want = opener(PKGS + name + ".sha256").decode("ascii", "replace").split()[0].lower()
+        except (OSError, ValueError) as e:
+            raise RuntimeError("Não consegui baixar o Tailscale (o console está na internet?).") from e
+        if hashlib.sha256(data).hexdigest() != want:
+            raise RuntimeError("O download do Tailscale veio corrompido. Tente de novo.")
+        bindir = self.own / "bin"
+        bindir.mkdir(parents=True, exist_ok=True)
+        tmp = self.own / (name + ".part")
+        tmp.write_bytes(data)
+        try:
+            got = set()
+            with tarfile.open(tmp, "r:gz") as tar:
+                for m in tar.getmembers():
+                    base = os.path.basename(m.name)
+                    if m.isfile() and base in ("tailscale", "tailscaled"):
+                        src = tar.extractfile(m)
+                        dst = bindir / (base + ".new")
+                        dst.write_bytes(src.read())
+                        os.chmod(dst, 0o755)
+                        os.replace(dst, bindir / base)
+                        got.add(base)
+            if got != {"tailscale", "tailscaled"}:
+                raise RuntimeError("O pacote do Tailscale veio sem os programas esperados.")
+        except tarfile.TarError as e:
+            raise RuntimeError("O pacote do Tailscale não abriu.") from e
+        finally:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        log.info("tailscale installed: %s", name)
+        return str(bindir / "tailscale")
+
+
+def _open_url(url: str, timeout: float = 120.0) -> bytes:
+    import urllib.request
+    from .updater import _context
+    req = urllib.request.Request(url, headers={"User-Agent": "ScreenBridge"})
+    with urllib.request.urlopen(req, timeout=timeout, context=_context()) as r:
+        return r.read()
 
 
 # -- is a game running? ------------------------------------------------------------------

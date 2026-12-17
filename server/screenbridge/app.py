@@ -79,7 +79,7 @@ def qr_rows(text: str) -> list:
 
 
 # Online room (room.py): what the owner's own pages may ask, and what a guest may send at all.
-ROOM_OWNER_MESSAGES = frozenset(("room_status", "room_open", "room_invite", "room_kick", "room_pin_new", "profile",
+ROOM_OWNER_MESSAGES = frozenset(("room_status", "room_open", "room_connect", "room_invite", "room_kick", "room_pin_new", "profile",
                                  "chat"))
 CHAT_MAX = 300          # characters in one message
 CHAT_KEEP = 50          # messages a page gets when it joins
@@ -974,6 +974,13 @@ class App:
             self.room_net(c)
         elif t == "room_open":
             self.room_net(c, bool(msg.get("on")))
+        elif t == "room_connect":   # install / start / sign in to Tailscale, whatever is missing
+            loop = self.loop
+
+            def say(text):
+                if loop is not None:
+                    loop.call_soon_threadsafe(lambda: c.ws.send_text(json.dumps({"t": "room_net", "busy": text})))
+            self.room_net(c, fn=lambda: self.funnel.connect(say))
         elif t == "room_invite":
             def done(st):
                 url = st.get("url") or ""
@@ -994,11 +1001,13 @@ class App:
             self.room.change_pin()
             self.room_net(c)
 
-    def room_net(self, c: Client, on: bool | None = None):
-        fn = self.funnel.status if on is None else (lambda: self.funnel.set(on))
+    def room_net(self, c: Client, on: bool | None = None, fn=None):
+        fn = fn or (self.funnel.status if on is None else (lambda: self.funnel.set(on)))
 
         def done(st):
             self.funnel_state = st
+            if st.get("login"):
+                st = dict(st, login_qr=qr_rows(st["login"]))
             c.ws.send_text(json.dumps({"t": "room_net", **st, "pin": self.room.pin,
                                        "max_guests": self.cfg.getint("room", "max_guests")}))
         self.in_executor(fn, done)
@@ -1691,6 +1700,8 @@ class App:
                 guest_srv = await asyncio.start_server(self.handle_guest_conn, "127.0.0.1", self.guest_port,
                                                        reuse_address=True)
                 log.info("online room: guests on 127.0.0.1:%d", self.guest_port)
+                # ScreenBridge's own tailscaled (if it had to run one) comes back with it
+                self.loop.run_in_executor(None, self.funnel.autostart)
             except OSError as e:
                 log.warning("online room off: port %d (%s)", self.guest_port, e.strerror or e)
                 self.guest_port = 0

@@ -366,7 +366,17 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
 
   <section id="sec-room-host" class="hidden" data-tab="sala">
     <h3>Convidar</h3>
-    <div class="group">
+    <div id="room-ts" class="group room-ts hidden">
+      <b id="room-ts-title">Tailscale</b>
+      <p class="hint" id="room-ts-text"></p>
+      <div class="row"><button id="room-ts-go" class="btn primary wide">Conectar o Tailscale</button></div>
+      <div id="room-ts-login" class="room-qr hidden">
+        <a id="room-ts-link" class="btn primary wide" target="_blank" rel="noopener">Entrar na conta Tailscale</a>
+        <canvas id="room-ts-qr" width="200" height="200" aria-label="QR code do login do Tailscale"></canvas>
+        <p class="hint">Abra o link aqui ou aponte a câmera do celular. Depois do login a sala fica pronta sozinha.</p>
+      </div>
+    </div>
+    <div class="group" id="room-host-main">
       <label class="check"><span>Sala aberta na internet</span><input id="room-open" type="checkbox" class="switch"></label>
       <p class="hint" id="room-net">Ligada, quem tiver o link e o PIN entra de qualquer lugar, sem instalar nada.</p>
       <div class="room-pin"><span class="muted small">PIN da sala</span><b id="room-pin">····</b><button id="room-pin-new" class="link" type="button">Trocar PIN</button></div>

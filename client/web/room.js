@@ -151,7 +151,46 @@
 
   // ---- owner: public address, PIN, invite --------------------------------------------------
   let net = null, inviteBusy = false;
+  // Tailscale not ready: install / start / sign in from here (the console shows the same as a QR)
+  let tsPoll = 0;
+  function renderTs(n) {
+    const st = n.state || "ready", box = $("room-ts");
+    const ready = st === "ready" || n.manual;
+    box.classList.toggle("hidden", ready);
+    $("room-host-main").classList.toggle("dim", !ready);
+    clearTimeout(tsPoll);
+    if (ready) return;
+    $("room-ts-title").textContent = { missing: "Tailscale não instalado", off: "Tailscale desligado" }[st] || "Tailscale sem login";
+    const t = $("room-ts-text");
+    t.classList.remove("busy");
+    t.textContent = {
+      missing: "Para abrir a sala na internet, o console precisa do Tailscale. O ScreenBridge baixa e instala (uns 30 MB) e depois pede o login.",
+      off: "O Tailscale está instalado mas parado. O ScreenBridge liga e pede o login da sua conta.",
+    }[st] || "Falta entrar na sua conta Tailscale no console.";
+    if (n.error && st !== "missing" && !n.login) t.textContent += " (" + n.error + ")";
+    $("room-ts-go").textContent = st === "missing" ? "Instalar e conectar o Tailscale" : n.login ? "Gerar outro link" : "Conectar o Tailscale";
+    $("room-ts-go").disabled = false;
+    $("room-ts-go").classList.toggle("primary", !n.login);   // with a link, opening it is the main step
+    $("room-ts-login").classList.toggle("hidden", !n.login);
+    if (n.login) {
+      $("room-ts-link").href = n.login;
+      if (n.login_qr) drawQr($("room-ts-qr"), n.login_qr);
+    }
+    if (st === "login") tsPoll = setTimeout(() => SB.send({ t: "room_status" }), 3000);   // notice the sign-in
+  }
+  $("room-ts-go").addEventListener("click", () => {
+    $("room-ts-go").disabled = true;
+    const t = $("room-ts-text");
+    t.textContent = "Conectando…"; t.classList.add("busy");
+    SB.send({ t: "room_connect" });
+  });
   function renderNet(n) {
+    if (n.busy) {   // progress of "Conectar o Tailscale"
+      const t = $("room-ts-text");
+      t.textContent = n.busy; t.classList.add("busy");
+      return;
+    }
+    renderTs(n);
     net = n;
     const box = $("room-net");
     $("room-open").checked = !!n.on;
