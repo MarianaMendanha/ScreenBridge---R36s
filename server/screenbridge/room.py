@@ -276,6 +276,21 @@ def _approve_url(text: str) -> str:
     return ""
 
 
+def explain(out: str) -> str:
+    """Short Portuguese reason for a tailscale CLI message (the raw text goes to the log)."""
+    low = (out or "").lower()
+    if any(k in low for k in ("failed to connect to local tailscaled", "connection refused",
+                              "no such file", "is tailscaled running", "stopped")):
+        return "O serviço do Tailscale não está rodando no console."
+    if any(k in low for k in ("needslogin", "logged out", "not logged in", "login", "needsmachineauth")):
+        return "O Tailscale do console está sem login."
+    if "funnel" in low and any(k in low for k in ("not enabled", "not available", "not allowed", "enable", "policy")):
+        return "O Funnel não está liberado na sua conta Tailscale."
+    if "https" in low and ("not enabled" in low or "certificate" in low):
+        return "O HTTPS não está ligado na sua conta Tailscale."
+    return "O Tailscale não respondeu como esperado. Detalhes no log do ScreenBridge."
+
+
 class Funnel:
     """Opens and closes the public https address that forwards to the guest port."""
 
@@ -290,7 +305,7 @@ class Funnel:
         return f"http://127.0.0.1:{self.guest_port}"
 
     def status(self) -> dict:
-        """{"available", "on", "url", "error"}."""
+        """{"available", "on", "url", "error"[, "detail", "approve"]}; error is short Portuguese."""
         if self.fixed_url:  # set by hand (another tunnel): always "on"
             return {"available": True, "on": True, "url": self.fixed_url + "/", "error": "", "manual": True}
         ts = find_tailscale(self.configured)
@@ -298,11 +313,17 @@ class Funnel:
             return {"available": False, "on": False, "url": "", "error": "Tailscale não encontrado no console."}
         code, out = self.run([ts, "status", "--json"])
         if code != 0:
-            return {"available": True, "on": False, "url": "", "error": "Tailscale desligado: " + out.strip()[:200]}
+            log.info("tailscale status: %s", out.strip()[:400])
+            return {"available": True, "on": False, "url": "", "error": explain(out), "detail": out.strip()[:400]}
         try:
-            dns = (json.loads(out).get("Self") or {}).get("DNSName", "").rstrip(".")
+            info = json.loads(out)
         except ValueError:
-            dns = ""
+            info = {}
+        state = info.get("BackendState", "Running")
+        if state != "Running":
+            return {"available": True, "on": False, "url": "", "error": explain(state), "detail": state,
+                    "approve": info.get("AuthURL", "")}
+        dns = (info.get("Self") or {}).get("DNSName", "").rstrip(".")
         url = f"https://{dns}/" if dns else ""
         code, out = self.run([ts, "funnel", "status", "--json"])
         on = False
@@ -328,7 +349,8 @@ class Funnel:
         code, out = self.run(cmd, 30.0)
         st = self.status()
         if code != 0 or st["on"] != on:
-            st["error"] = out.strip()[:400] or st["error"] or "o Tailscale não aceitou"
+            st["error"] = (explain(out) if out.strip() else "") or st["error"] or "O Tailscale não aceitou o pedido."
+            st["detail"] = out.strip()[:400]
             st["approve"] = _approve_url(out)
             log.warning("tailscale funnel %s: %s", "on" if on else "off", out.strip())
         return st

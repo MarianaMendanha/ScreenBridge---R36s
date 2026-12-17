@@ -981,6 +981,8 @@
   document.addEventListener("keydown", (e) => {
     if (pad && pad.capturing) { pad.key(e, true); return; }   // choosing a key in the settings
     if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+    // chat shortcut: the keyboard stops being a controller and types in the chat until Enter/Esc
+    if (pad && pad.isChatKey(e) && !e.repeat && window.SBroom) { e.preventDefault(); pad.releaseAll(); SBroom.typeChat(); return; }
     if (pad && (playing || ctlOnly) && pad.key(e, true)) return;  // a key of the console's buttons
     if (e.key === "f" || e.key === "F" || e.key === "F11") { e.preventDefault(); toggleFullscreen(); }
     else if (e.key === "s" || e.key === "S") $("panel").classList.toggle("hidden");
@@ -1173,7 +1175,9 @@
   }
   window.SB = { send, store, host: () => host, isGuest: () => guest, leave() { leftRoom = true; },
     openPanel(name) { setTab(name); $("panel").classList.remove("hidden"); $("saves-panel").classList.add("hidden"); $("chat-panel").classList.add("hidden"); },
-    toast: (t) => toast(t), name: () => (info && info.name) || "R36S" };
+    toast: (t) => toast(t), name: () => (info && info.name) || "R36S",
+    chatKey: () => (pad && pad.keyboard && pad.chatKey ? window.SBPad.keyName(pad.chatKey) : ""),
+    releaseKeys: () => { if (pad) pad.releaseAll(); } };
   window.SBapi = { url: apiUrl, headers: () => ({ "X-ScreenBridge-Token": token || "", "X-ScreenBridge-Key": pinKey() }),
     launcher: () => launcher };
   function cfgStatus(msg) { $("cfg-status").textContent = msg || ""; }

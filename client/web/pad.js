@@ -26,12 +26,14 @@
     up: "Cima", down: "Baixo", left: "Esquerda", right: "Direita", a: "A", b: "B", x: "X", y: "Y",
     l1: "L1", r1: "R1", l2: "L2", r2: "R2", select: "Select", start: "Start", fn: "FN",
     ls_up: "Analógico ↑", ls_down: "Analógico ↓", ls_left: "Analógico ←", ls_right: "Analógico →",
+    chat: "Abrir o chat",
   };
   // RetroArch's default keyboard layout (what most players already know).
   const DEFAULT_KEYS = {
     ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right",
     KeyX: "a", KeyZ: "b", KeyS: "x", KeyA: "y", KeyQ: "l1", KeyW: "r1", Digit1: "l2", Digit2: "r2",
     Enter: "start", ShiftRight: "select", Backspace: "fn",
+    KeyC: "chat",   // not a console button: opens the chat and the keyboard types there
   };
   // Gamepad API "standard" mapping -> console button, by place (bottom = B on the R36S).
   const GP_BUTTONS = ["b", "a", "y", "x", "l1", "r1", "l2", "r2", "select", "start", "l3", "r3",
@@ -50,6 +52,12 @@
     return code;
   }
 
+  // Keys saved before the chat shortcut existed: give it C, if C is still free.
+  function withChat(keys) {
+    if (!Object.values(keys).includes("chat") && !keys.KeyC) keys.KeyC = "chat";
+    return keys;
+  }
+
   function create(o) {
     const { stage, store } = o;
     const coarse = window.matchMedia ? matchMedia("(pointer: coarse)").matches : ("ontouchstart" in window);
@@ -58,7 +66,7 @@
       stick: store.get("pad.stick", true),
       kbd: store.get("pad.kbd", true),
       gp: store.get("pad.gp", true),
-      keys: Object.assign({}, store.get("pad.keys", DEFAULT_KEYS)),
+      keys: withChat(Object.assign({}, store.get("pad.keys", DEFAULT_KEYS))),
       // player of each source: 1..4, 0 = sends nothing; controllers by name (see gpKey)
       players: Object.assign({ screen: 1, key: 1, gp: {} }, store.get("pad.players", {})),
     };
@@ -381,7 +389,7 @@
       }
       if (!prefs.kbd || !supported) return false;
       const action = prefs.keys[e.code];
-      if (!action) return false;
+      if (!action || action === "chat") return false;
       e.preventDefault();
       if (e.repeat) return true;
       if (down) noteLag(e.timeStamp);
@@ -479,7 +487,7 @@
       const byAction = {};
       for (const [k, a] of Object.entries(prefs.keys)) byAction[a] = k;
       list.innerHTML = "";
-      for (const action of [...BUTTONS, ...STICK_KEYS]) {
+      for (const action of [...BUTTONS, ...STICK_KEYS, "chat"]) {
         const row = document.createElement("div");
         row.className = "keyrow";
         const waiting = capture && capture.action === action;
@@ -630,6 +638,8 @@
       get shown() { return shown(); },
       get keyboard() { return prefs.kbd && supported; },
       get capturing() { return !!capture; },
+      get chatKey() { return Object.keys(prefs.keys).find((k) => prefs.keys[k] === "chat") || ""; },
+      isChatKey(e) { return prefs.keys[e.code] === "chat" && !e.ctrlKey && !e.altKey && !e.metaKey; },
       toggle() {   // toolbar button: show/hide the on-screen pad on this device
         prefs.show = shown() ? "off" : "on";
         store.set("pad.show", prefs.show);

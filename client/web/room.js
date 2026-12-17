@@ -313,8 +313,41 @@
     $("chat-count").textContent = n > 9 ? "9+" : String(n);
     $("chat-count").classList.toggle("hidden", !n);
   }
+  // Keyboard typing mode (chat shortcut): keys type here, not on the console, until Enter/Esc.
+  let typing = false;
+  const coarse = () => matchMedia("(pointer: coarse)").matches;
+  function kbdHint() {
+    const k = SB.chatKey(), el = $("chat-kbd");
+    if (typing) el.innerHTML = "Teclado no chat. <kbd>Enter</kbd> envia e volta ao jogo · <kbd>Esc</kbd> volta sem enviar";
+    else if (k && !coarse()) el.innerHTML = `Atalho <kbd>${k}</kbd>: abre o chat e o teclado passa a escrever aqui`;
+    else el.textContent = "";
+    el.classList.toggle("hidden", !el.textContent);
+  }
+  function setTyping(on) {
+    typing = on;
+    document.body.classList.toggle("chat-typing", on);
+    kbdHint();
+  }
+  function typeChat() {   // shortcut pressed
+    SB.releaseKeys();
+    openChat(true);
+    setTyping(true);
+    $("chat-in").focus();
+  }
+  function backToGame(close) {
+    setTyping(false);
+    $("chat-in").blur();
+    if (close) openChat(false);
+  }
+  $("chat-in").addEventListener("focus", () => SB.releaseKeys());   // no key stays held while typing
+  $("chat-in").addEventListener("blur", () => { if (typing) setTyping(false); });
+  $("chat-in").addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); backToGame(true); }
+  });
   function openChat(on) {
     $("chat-panel").classList.toggle("hidden", !on);
+    if (!on && typing) setTyping(false);
+    kbdHint();
     if (on) {
       barMenu();
       $("panel").classList.add("hidden"); $("saves-panel").classList.add("hidden");
@@ -401,9 +434,9 @@
   $("chat-form").addEventListener("submit", (e) => {
     e.preventDefault();
     const text = $("chat-in").value.trim();
-    if (!text) return;
-    SB.send({ t: "chat", text });
+    if (text) SB.send({ t: "chat", text });
     $("chat-in").value = "";
+    if (typing) backToGame(false);   // Enter in keyboard mode: message sent, keys control the game again
   });
 
   function onMessage(msg) {
@@ -418,5 +451,5 @@
     else if (msg.t === "room_net") renderNet(msg);
     else if (msg.t === "room_invite") onInvite(msg);
   }
-  window.SBroom = { showJoin, onHello, onMessage };
+  window.SBroom = { showJoin, onHello, onMessage, typeChat };
 })();
