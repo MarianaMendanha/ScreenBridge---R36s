@@ -468,8 +468,7 @@ class TestMenu(unittest.TestCase):
         self.fail("background action did not finish")
 
     def select(self, key):
-        keys = [k for k, *_ in self.app.items()]
-        self.app.sel = keys.index(key)
+        self.app.select_key(key)
 
     def until(self, cond, t=3.0):
         end = time.monotonic() + t
@@ -483,7 +482,7 @@ class TestMenu(unittest.TestCase):
         with mock.patch.object(updater, "check", return_value=info):
             self.app.check_update()
             self.assertTrue(self.until(lambda: self.app.upd["state"] == "available"))
-        self.assertEqual(dict((k, v) for k, _l, v in self.app.items())["update"], "v9.9.9 disponível")
+        self.assertEqual(dict((k, v) for k, _l, v in self.app.all_items())["update"], "v9.9.9 disponível")
         self.ctl.st["running"] = True
         self.app.st["running"] = True
         self.select("update")
@@ -532,7 +531,7 @@ class TestMenu(unittest.TestCase):
         self.app.act("right")
         self.wait()
         self.assertEqual(self.ctl.calls[-1], ("apply", menu.PRESET_ORDER[1], None))
-        keys = [k for k, *_ in self.app.items()]
+        keys = [k for k, *_ in self.app.all_items()]
         self.assertNotIn("stylus", keys, "the PC/iPad only sends touch: no stylus items on the console")
 
     def test_autostart_and_screens(self):
@@ -553,7 +552,7 @@ class TestMenu(unittest.TestCase):
             {"id": "wifi", "label": "Wi-Fi", "state": "active", "detail": "Conectado · 192.168.0.10"},
             {"id": "ethernet", "label": "Cabo de rede", "state": "ready", "detail": "Cabo ligado"},
             {"id": "usb", "label": "Cabo USB", "state": "unavailable", "detail": "Experimental. sem UDC"}]}
-        self.assertEqual(dict((k, v) for k, _, v in self.app.items())["conn"], "Wi-Fi")
+        self.assertEqual(dict((k, v) for k, _, v in self.app.all_items())["conn"], "Wi-Fi")
         self.select("conn")
         self.app.act("ok")
         self.assertEqual(self.app.screen, "conn")
@@ -609,6 +608,20 @@ class TestMenu(unittest.TestCase):
         self.assertIn("Ametista", self.app.theme_label())
         self.assertEqual(self.ctl.calls[n:], [("apply", {"ui": {"theme": "ametista", "appearance": "dark"}})])
         self.assertEqual(cov.call_count, 10)
+
+    def test_tabs_with_l1_r1(self):
+        self.assertEqual([k for k, *_ in self.app.items()], ["power", "games", "qr", "quit"])
+        self.app.act("tab_next")
+        self.assertIn("conn", [k for k, *_ in self.app.items()])
+        self.app.act("tab_prev")
+        self.app.act("tab_prev")   # wraps to the last tab
+        self.assertEqual([k for k, *_ in self.app.items()], ["update", "diag"])
+        every = {k for _n, keys in menu.TABS for k in keys}
+        self.assertEqual(every, {k for k, *_ in self.app.all_items()}, "every item is in a tab")
+
+    def test_hint_icons(self):
+        parts = menu.hint_parts("Cima/Baixo escolher   A ou SELECT voltar   Não desligue o console")
+        self.assertEqual(parts, [(["updown"], "escolher"), (["A", "SELECT"], "voltar"), ([], "Não desligue o console")])
 
     def test_navigation_wraps(self):
         n = len(self.app.items())

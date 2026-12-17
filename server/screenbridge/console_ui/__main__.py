@@ -85,6 +85,93 @@ def use_theme(ui: dict | None) -> None:
 
 use_theme(None)
 
+# -- button icons (footer hints, tab rail): look like the console's own buttons ------------
+FACE = {"A": (214, 48, 58), "B": (236, 182, 30), "X": (52, 112, 224), "Y": (46, 160, 84)}
+KEY_BG = (72, 72, 84)
+
+
+def draw_button(c, cx: int, cy: int, name: str, bg) -> int:
+    """One button centred at cx, cy; returns its width. A/B/X/Y: coloured circles;
+    L1/R1/L2/R2: shoulder keys; SELECT/START: pills; up-down / left-right: a d-pad."""
+    from .render import font
+    if name in FACE:
+        r = 11
+        c.round_rect(cx - r, cy - r, 2 * r, 2 * r, FACE[name], r)
+        c.text(cx, cy - 11, name, 16, (255, 255, 255), FACE[name], align="center")
+        return 2 * r
+    if name in ("updown", "leftright", "dpad"):
+        s, t = 22, 8
+        c.rect(cx - t // 2, cy - s // 2, t, s, KEY_BG)
+        c.rect(cx - s // 2, cy - t // 2, s, t, KEY_BG)
+        hi = (240, 240, 246)
+        if name == "updown":
+            c.rect(cx - t // 2 + 1, cy - s // 2, t - 2, 6, hi)
+            c.rect(cx - t // 2 + 1, cy + s // 2 - 6, t - 2, 6, hi)
+        elif name == "leftright":
+            c.rect(cx - s // 2, cy - t // 2 + 1, 6, t - 2, hi)
+            c.rect(cx + s // 2 - 6, cy - t // 2 + 1, 6, t - 2, hi)
+        return s
+    w = font(16).width(name) + (18 if len(name) > 2 else 14)
+    h = 22
+    c.round_rect(cx - w // 2, cy - h // 2, w, h, KEY_BG, h // 2 if len(name) > 2 else 6)
+    c.text(cx, cy - 11, name, 16, (255, 255, 255), KEY_BG, align="center")
+    return w
+
+
+HINT_WORDS = {"Cima/Baixo": "updown", "↑↓": "updown", "Esq/Dir": "leftright", "←→": "leftright",
+              "A": "A", "B": "B", "SELECT": "SELECT", "START": "START", "L1/R1": "L1/R1"}
+
+
+def hint_parts(hint: str) -> list:
+    """'Cima/Baixo escolher   A usar   SELECT voltar' -> [(["updown"], "escolher"), (["A"], "usar"), ...].
+    Pieces with no button stay plain text."""
+    parts = []
+    for piece in [p.strip() for p in hint.split("   ") if p.strip()]:
+        head, _, rest = piece.partition(" ")
+        if head.rstrip(":") in HINT_WORDS and rest:
+            if rest.startswith("ou "):   # "A ou SELECT: voltar"
+                other, _, label = rest[3:].partition(" ")
+                parts.append(([HINT_WORDS[head], HINT_WORDS.get(other.rstrip(":"), other)], label))
+            else:
+                parts.append(([HINT_WORDS[head.rstrip(":")]], rest))
+        else:
+            parts.append(([], piece))
+    return parts
+
+
+def draw_hint(c, hint: str, y: int, bg, fg) -> None:
+    """The footer: button icons followed by what they do, centred."""
+    from .render import font
+    f = font(16)
+    gap, pad = 18, 6
+
+    def bw(b):
+        if b == "L1/R1":
+            return bw("L1") + 4 + bw("R1")
+        if b in FACE:
+            return 22
+        if b in ("updown", "leftright"):
+            return 22
+        return f.width(b) + (18 if len(b) > 2 else 14)
+    items = []
+    for buttons, label in hint_parts(hint):
+        w = sum(bw(b) for b in buttons) + 4 * max(0, len(buttons) - 1) + (pad if buttons else 0) + f.width(label)
+        items.append((buttons, label, w))
+    total = sum(w for *_, w in items) + gap * max(0, len(items) - 1)
+    x = (W - total) // 2
+    for buttons, label, w in items:
+        for b in buttons:
+            if b == "L1/R1":
+                x += draw_button(c, x + bw("L1") // 2, y, "L1", bg) + 4
+                x += draw_button(c, x + bw("R1") // 2, y, "R1", bg) + 4
+                continue
+            draw_button(c, x + bw(b) // 2, y, b, bg)
+            x += bw(b) + 4
+        if buttons:
+            x += pad - 4
+        x += c.text(x, y - 11, label, 16, fg, bg) + gap
+
+
 PRESET_ORDER = list(PRESETS)
 SHORT = {"equilibrado": "Equilibrado", "fluido": "Fluido (60 fps)", "latencia": "Latência mínima", "economia": "Economia",
          "qualidade": "Qualidade máx.", "personalizado": "Personalizado"}
@@ -92,6 +179,11 @@ UPD_DEMO = {"state": "available", "msg": "", "stage": "", "frac": 0.0,
             "info": {"current": __version__, "newer": True, "size": 7300000,
                      "latest": ".".join(__version__.split(".")[:2] + [str(int(__version__.split(".")[2]) + 1)])
                      if __version__.count(".") == 2 and __version__.split(".")[2].isdigit() else "0.9.0"}}
+# Main menu tabs (side rail, L1/R1): a few items each instead of one long list.
+TABS = (("Início", ("power", "games", "qr", "quit")),
+        ("Conexão", ("conn", "pin", "devices", "auto")),
+        ("Imagem", ("preset", "theme")),
+        ("Sistema", ("update", "diag")))
 CONN_LABELS = {"wifi": "Wi-Fi", "ethernet": "Cabo de rede", "usb": "Cabo USB", "hotspot": "Rede do console"}
 BADGES = {"active": "EM USO", "chosen": "ESCOLHIDO", "ready": "PRONTO", "possible": "POSSÍVEL", "unavailable": "INDISPONÍVEL"}
 CONN_DEMO = {"mode": "wifi", "message": "", "peers": [], "options": [
@@ -138,6 +230,7 @@ class MenuApp:
         self.ctl = ctl
         self.demo = demo
         self.sel = 0
+        self.tab = 0
         self.screen = "main"
         self.toast = ("", 0.0, TEXT)
         self.st = self._demo_status() if demo else ctl.status()
@@ -192,6 +285,19 @@ class MenuApp:
 
     # -- items -------------------------------------------------------------------
     def items(self):
+        """The current tab's rows (key, label, value)."""
+        keys = TABS[self.tab % len(TABS)][1]
+        rows = {it[0]: it for it in self.all_items()}
+        return [rows[k] for k in keys if k in rows]
+
+    def select_key(self, key: str):
+        for i, (_name, keys) in enumerate(TABS):
+            if key in keys:
+                self.tab = i
+                self.sel = [k for k, *_ in self.items()].index(key)
+                return
+
+    def all_items(self):
         st = self.st
         return [
             ("power", "Transmissão", "LIGADA" if st["running"] else "DESLIGADA"),
@@ -452,6 +558,11 @@ class MenuApp:
             if action in ("ok", "back"):
                 self.screen = "main"
                 self.dirty = True
+            return True
+        if action in ("tab_prev", "tab_next"):
+            self.tab = (self.tab + (1 if action == "tab_next" else -1)) % len(TABS)
+            self.sel = 0
+            self.dirty = True
             return True
         items = self.items()
         if action == "up":
@@ -778,7 +889,10 @@ class MenuApp:
             self._draw_main(c)
         # footer
         c.rect(0, H - 36, W, 36, PANEL)
-        hint = "↑↓ escolher   ←→ mudar   A selecionar   SELECT sair" if self.screen == "main" else "A ou SELECT: voltar"
+        hint = "A ou SELECT voltar"
+        if self.screen == "main":
+            change = any(k in ("preset", "theme") for k, *_ in self.items())
+            hint = "Cima/Baixo escolher   " + ("Esq/Dir mudar   " if change else "") + "A abrir   L1/R1 abas   SELECT sair"
         if self.screen in ("conn", "pin"):
             hint = "Cima/Baixo escolher   A usar   SELECT voltar"
         if self.screen == "qr" and len(self.qr_pages()) > 1:
@@ -795,8 +909,7 @@ class MenuApp:
         if self.screen == "update":
             hint = {"available": "A atualizar agora   SELECT voltar", "running": "Não desligue o console",
                     "done": "Não desligue o console"}.get(self.upd["state"], "A verificar de novo   SELECT voltar")
-        c.text(W // 2, H - 29, hint.replace("↑↓", "Cima/Baixo").replace("←→", "Esq/Dir"), 16, MUTED, PANEL,
-               align="center")
+        draw_hint(c, hint, H - 18, PANEL, MUTED)
         msg, until, col = self.toast
         if self.busy:
             msg, until, col = "Aguarde…", time.monotonic() + 1, ACCENT
@@ -804,26 +917,50 @@ class MenuApp:
             c.round_rect(40, H - 84, W - 80, 38, TOAST, 10)
             c.text(W // 2, H - 75, msg, 16, col, TOAST, max_w=W - 100, align="center")
 
+    def _draw_tabs(self, c: Canvas):
+        """Side rail: the main menu's tabs, L1 above and R1 below to switch."""
+        x0, w, top, bottom = 12, 116, 66, 432
+        c.round_rect(x0, top, w, bottom - top, PANEL, 14)
+        cx = x0 + w // 2
+        draw_button(c, cx, top + 20, "L1", PANEL)
+        for i, (name, _keys) in enumerate(TABS):
+            y = top + 44 + i * 52
+            on = i == self.tab % len(TABS)
+            if on:
+                c.round_rect(x0 + 8, y, w - 16, 44, ACCENT, 12)
+            c.text(cx, y + 8, name, 20, DARK if on else MUTED, ACCENT if on else PANEL, max_w=w - 20, align="center")
+        draw_button(c, cx, bottom - 22, "R1", PANEL)
+
     def _draw_main(self, c: Canvas):
-        y0, rowh, x0, wmenu = 62, 31, 16, 370
+        self._draw_tabs(c)
+        home = TABS[self.tab % len(TABS)][0] == "Início"
+        x0, y0 = 140, 66
+        wmenu = 252 if home else W - 12 - x0
+        rowh = 52
         for i, (key, label, value) in enumerate(self.items()):
-            y = y0 + i * rowh
+            y = y0 + i * (rowh + 6)
             selected = i == self.sel
-            bg = ACCENT if selected else BG
+            bg = ACCENT if selected else PANEL
             fg = DARK if selected else TEXT
-            if selected:
-                c.round_rect(x0, y, wmenu, rowh - 1, ACCENT, 8)
-            c.text(x0 + 14, y + 1, label, 20, fg, bg, max_w=200)
+            c.round_rect(x0, y, wmenu, rowh, bg, 12)
+            vw = 0
             if value:
                 vcol = DARK if selected else (OK if value in ("LIGADA", "Sim") else ACCENT if key != "power" else MUTED)
                 if key == "update" and self.upd["state"] == "available" and not selected:
                     vcol = OK
                 if key == "devices" and self.pairing.failures and not selected:
                     vcol = BAD
-                c.text(x0 + wmenu - 14, y + 5, value, 16, vcol, bg, max_w=150, align="right")
+                if home:   # narrow column next to the QR: the value goes under the name
+                    c.text(x0 + 14, y + 28, value, 16, vcol, bg, max_w=wmenu - 28)
+                else:
+                    vw = c.text(x0 + wmenu - 14, y + 16, value, 16, vcol, bg, max_w=wmenu // 2 - 10, align="right")
+            ly = y + (3 if home and value else 12)
+            c.text(x0 + 14, ly, label, 20, fg, bg, max_w=wmenu - 28 - (vw + 10 if vw else 0))
+        if not home:
+            return
         # right panel
         px0, pw = 402, 222
-        c.round_rect(px0, 70, pw, 330, PANEL, 12)
+        c.round_rect(px0, 66, pw, 366, PANEL, 14)
         st = self.st
         hs = self.hotspot()
         if st["running"] and hs:
@@ -1313,6 +1450,7 @@ def main(argv=None) -> int:
     canvas = Canvas(W, H)
     if args.screenshot:
         app.screen, app.sel = args.screen, args.select
+        app.tab = int(os.environ.get("SB_SHOT_TAB", "0"))
         if args.screen == "games":
             app.g_sel = args.select
             app.g_menu = 0 if os.environ.get("SB_SHOT_MENU") else None
