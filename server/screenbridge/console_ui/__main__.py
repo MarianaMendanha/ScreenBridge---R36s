@@ -33,6 +33,7 @@ from .render import Canvas, font, mix
 from .thumbs import Loader
 from . import lobby as lobby_mod
 from . import together
+from .. import netplay
 
 W, H = 640, 480
 DEV_ROWS, DEV_ROWH = 11, 30  # "Aparelhos" screen
@@ -470,6 +471,9 @@ class MenuApp:
         self.j_game = None     # friends: the game whose invitations are being marked
         self.j_marks = set()   # friends: who gets an invitation
         self.j_psel = 0
+        self.launch_extra = []  # runemu.sh arguments for the next game (netplay)
+        self.np_wait = None     # guest: {fid, nick, host, game} while waiting for the host to start
+        self.np_go = False      # guest: the host's game is up, open ours (taken by the main loop)
         self.thumbs = Loader(COVER_W, COVER_H, on_ready=self._redraw)
 
     @staticmethod
@@ -852,8 +856,12 @@ class MenuApp:
             game = (cl.get("game") or {}).get("name") or "o jogo"
             m = self.f_match.get(fid)
             fr.drop_call(fid)
-            if m == "same":
-                self.notify(f"Mesmo jogo: abra {game} aqui. O cabo pela internet ainda não existe.", OK)
+            host = (fr.data["friends"].get(fid) or {}).get("host")
+            mine = self.f_mine.get(fid)
+            if m == "same" and host and mine:
+                self._netplay_accept(fid, cl.get("nick", "Amigo"), host, mine)
+            elif m == "same":
+                self.notify(f"Mesmo jogo: abra {game} aqui. Pela rede, só com amigos do Tailscale.", OK)
             else:
                 # not the same copy: say exactly which file the friend has, and offer the picture
                 self.f_info = {"nick": cl.get("nick", "Amigo"), "game": cl.get("game") or {},
@@ -1181,7 +1189,17 @@ class MenuApp:
         st, r = friends_post(f["host"], "/friends/call", {"id": fr.me["id"], "key": "", "port": 8090,
                                                           "link": True, "game": info})
         if st == 200 and r.get("ok"):
-            return True, f"Chamei {f['nick']} para cabo link em {info['name']}"
+            top = min(int(g.get("players") or 2), 4)
+            if top >= 2 and not self.demo:
+                # 0.2.27: same copy = netplay. The friend's seat waits in the lobby; when they
+                # accept with the same ROM it is "pronto pela rede" and counts as a player.
+                with fr.edit() as d:
+                    d.setdefault("replies", {}).pop(fid, None)
+                self.open_lobby(g, top)
+                self.g_wait.invited = [{"fid": fid, "nick": f["nick"], "t": time.time(), "state": "convidado…",
+                                        "netplay": True}]
+                self.screen = "games"
+            return True, f"Chamei {f['nick']} para jogar {info['name']} pela rede"
         return False, f"{f['nick']} não respondeu: o ScreenBridge dele está desligado ou fora do Tailscale"
 
     FLINK_PICTURE = ("A imagem vem do console do seu amigo pela internet: pode ter mais atraso "
@@ -1556,6 +1574,15 @@ class MenuApp:
             return True
         if self.screen == "flink":
             self._act_flink(action)
+            self.dirty = True
+            return True
+        if self.screen == "npwait":
+            if action == "back" and self.np_wait:
+                w, self.np_wait = self.np_wait, None
+                me_id = self.friends_store().me["id"]
+                threading.Thread(target=lambda: friends_post(w["host"], "/friends/hangup", {"id": me_id}),
+                                 daemon=True).start()
+                self.screen = "main"
             self.dirty = True
             return True
         if self.screen == "tglink":
@@ -2006,6 +2033,9 @@ class MenuApp:
         if start:
             self.launch = lb.game
             self.j_mode = None
+            if lb.ready_invites():  # friends on their own consoles: this one hosts the netplay
+                fr = self.friends_store()
+                self.launch_extra = netplay.host_args(((fr.me if fr else {}) or {}).get("nick") or "ScreenBridge")
             return True
         self.dirty = True
         return False
@@ -2201,6 +2231,27 @@ class MenuApp:
             return st.get("session") or ("no" if ans and ans != "yes" else None)
         self._host_session(check, key, f.get("nick", "Amigo"), 600.0)
 
+    def _netplay_accept(self, fid: str, nick: str, host: str, game: dict) -> None:
+        """Guest of a netplay: say yes, wait in a small screen until the host starts from the
+        lobby (its RetroArch listens), then open our own copy connected to it."""
+        fr = self.friends_store()
+        me = fr.me
+        threading.Thread(target=lambda: friends_post(host, "/friends/reply", {"id": me["id"], "ok": True}),
+                         daemon=True).start()
+        wait = self.np_wait = {"fid": fid, "nick": nick, "host": host, "game": game, "t": time.monotonic()}
+        self.screen = "npwait"
+
+        def run():
+            if netplay.wait_for_host(host, limit=600.0, stop=lambda: self.np_wait is not wait):
+                self.launch = game
+                self.launch_extra = netplay.client_args(host, me.get("nick") or "ScreenBridge")
+                self.np_go = True
+            elif self.np_wait is wait:
+                self.np_wait, self.screen = None, "main"
+                self.notify(f"{nick} não começou o jogo a tempo", MUTED)
+            self.dirty = True
+        threading.Thread(target=run, daemon=True).start()
+
     def _set_invite(self, fid: str, state) -> None:
         lb = self.g_wait
         if lb is None:
@@ -2230,6 +2281,17 @@ class MenuApp:
         now = time.time()
         for inv in list(lb.invited):
             r = replies.get(inv["fid"])
+            if inv.get("netplay"):
+                if now - inv["t"] > 600:
+                    self._set_invite(inv["fid"], None)
+                elif r and r.get("t", 0) >= inv["t"] - 5 and not inv.get("ready"):
+                    if r.get("ok"):
+                        inv["ready"] = True
+                        self._set_invite(inv["fid"], "pronto pela rede")
+                    else:
+                        self._set_invite(inv["fid"], None)
+                        self.notify(f"{inv['nick']} recusou", MUTED)
+                continue
             if inv["nick"].lower() in here or now - inv["t"] > 600:
                 self._set_invite(inv["fid"], None)
             elif r and r.get("t", 0) >= inv["t"] - 5:
@@ -2381,6 +2443,18 @@ class MenuApp:
             rows = [bytes(t.buf[y * t.pitch:(y + 1) * t.pitch]) for y in range(h)]
             cache[key] = rows
         return rows
+
+    def _draw_npwait(self, c: Canvas) -> None:
+        w = self.np_wait or {}
+        game = (w.get("game") or {}).get("name") or "o jogo"
+        dots = "." * (int(time.monotonic() * 2) % 4)
+        c.text(W // 2, 150, game, 30, TEXT, BG, max_w=W - 40, align="center")
+        c.text(W // 2, 206, f"Esperando {w.get('nick', 'seu amigo')} começar" + dots, 20, ACCENT, BG,
+               max_w=W - 40, align="center")
+        c.text(W // 2, 250, "Vocês têm a mesma cópia: cada um joga no próprio console.", 16, MUTED, BG,
+               max_w=W - 40, align="center")
+        c.text(W // 2, 274, "O jogo abre sozinho quando o lobby dele começar.", 16, MUTED, BG,
+               max_w=W - 40, align="center")
 
     def _draw_tglink(self, c: Canvas) -> None:
         c.text(24, 62, "Avisos no Telegram", 20, TEXT, BG)
@@ -2670,6 +2744,8 @@ class MenuApp:
             self._draw_jpick(c)
         elif self.screen == "tglink":
             self._draw_tglink(c)
+        elif self.screen == "npwait":
+            self._draw_npwait(c)
         elif self.screen == "pick":
             self._draw_pick(c)
         elif self.screen == "fedit":
@@ -2745,6 +2821,8 @@ class MenuApp:
             hint = "Cima/Baixo amigo   A marcar   Y convidar   B voltar"
         elif self.screen == "tglink":
             hint = "B voltar"
+        elif self.screen == "npwait":
+            hint = "B desistir"
         if self.screen == "update":
             hint = {"available": "A atualizar agora   B voltar", "running": "Não desligue o console",
                     "done": "Não desligue o console"}.get(self.upd["state"], "A verificar de novo   B voltar")
@@ -3911,7 +3989,7 @@ def recent_log(n: int = 120) -> list:
             for ln in out.splitlines() if ln.strip()][-n:]
 
 
-def start_game(game: dict, sdl_pads) -> None:
+def start_game(game: dict, sdl_pads, extra=()) -> None:
     """Run the game the way ArchR's launcher does (runemu.sh, the pads in SDL order, so the
     controllers ScreenBridge adds come in as P2-P4), then come back to this list.
 
@@ -3921,7 +3999,7 @@ def start_game(game: dict, sdl_pads) -> None:
     from .. import config as config_mod
     server_dir = str(config_mod.PROJECT_ROOT / "server")
     library.close_other_games()  # the previous game goes before this one opens
-    args = library.launch_args(game, sdl_pads)
+    args = library.launch_args(game, sdl_pads) + list(extra or ())
     print("ScreenBridge: abrindo", " ".join(args), flush=True)
     script = ('"$@"; cd "$SB_SERVER_DIR" && PYTHONPATH="$SB_SERVER_DIR" '
               'exec "$SB_PYTHON" -m screenbridge.console_ui --open games')
@@ -4031,6 +4109,11 @@ def main(argv=None, disp=None, prepared=None) -> int:
                 if not app.act(a):
                     running = False
                     break
+            if app.np_go:  # netplay guest: the host's game is up, open ours connected to it
+                running = False
+                break
+            if app.screen == "npwait" and time.monotonic() - last_dots > 0.5:
+                last_dots, app.dirty = time.monotonic(), True
             if time.monotonic() - last_status > 2 and not app.busy:
                 last_status = time.monotonic()
                 threading.Thread(target=app.refresh, daemon=True).start()
@@ -4060,7 +4143,7 @@ def main(argv=None, disp=None, prepared=None) -> int:
         sdl_pads = disp.joysticks() if app.launch else []
         disp.close()
     if app.launch:
-        start_game(app.launch, sdl_pads)  # does not return
+        start_game(app.launch, sdl_pads, app.launch_extra)  # does not return
     if app.reopen:  # after an update: start the menu again with the new code (same process, same launcher)
         from .. import config as config_mod
         server_dir = str(config_mod.PROJECT_ROOT / "server")

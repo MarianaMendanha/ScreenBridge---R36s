@@ -297,8 +297,12 @@ class Lobby:
                 self.fly.pop(pid, None)
         return bool(self.fly)
 
+    def ready_invites(self) -> int:
+        """Friends who accepted to play on their own console (netplay): they count as players."""
+        return sum(1 for i in self.invited if i.get("ready"))
+
     def can_start(self) -> bool:
-        return self.seated >= self.need
+        return self.seated + self.ready_invites() >= self.need
 
     # -- drawing --------------------------------------------------------------------------
     def _person(self, pid):
@@ -371,7 +375,8 @@ class Lobby:
                     text_mid(c, cx, cy, (i["nick"][:1] or "?").upper(), 30, P["TEXT"], ph, align="center")
                     text_mid(c, cx, y + 30 + BIG + 26, i["nick"], 16, P["TEXT"], bg, max_w=w - 12, align="center")
                     text_mid(c, cx, y + 30 + BIG + 50, i["state"], 14,
-                             P["OK"] if i["state"].startswith("aceitou") else P["MUTED"], bg, align="center")
+                             P["OK"] if i["state"].startswith(("aceitou", "pronto")) else P["MUTED"], bg,
+                             align="center")
                 else:
                     text_mid(c, cx, cy, "+", 30, P["MUTED"], ph, align="center")
         # the strip of people watching
@@ -383,9 +388,9 @@ class Lobby:
         c.rect(0, 480 - FOOT_H, 640, 1, P["LINE"])
         fy = 480 - FOOT_H // 2
         if self.can_start():
-            a_label, a_fg = f"Começar com {self.seated}", P["TEXT"]
+            a_label, a_fg = f"Começar com {self.seated + self.ready_invites()}", P["TEXT"]
         else:
-            miss = seats_needed(self.seated, self.need)
+            miss = seats_needed(self.seated + self.ready_invites(), self.need)
             a_label, a_fg = lobby_missing(miss), mix(P["PANEL"], P["MUTED"], 0.6)
         f16 = font(16)
         total = 24 + 8 + f16.width(a_label) + 40 + 24 + 8 + f16.width("Voltar")
