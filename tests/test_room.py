@@ -627,6 +627,13 @@ class TestRoomServer(unittest.TestCase):
             st, r = await loop.run_in_executor(None, post, "/friends/ping", {"id": fid})
             self.assertEqual(st, 200)
             self.assertNotIn("code", r)
+            # leave, so the next tests find P2 free (an open socket would keep holding it)
+            await ws.close()
+            for _ in range(50):
+                if not any(o.friend == fid for o in app.clients.values()):
+                    break
+                await asyncio.sleep(0.05)
+            self.assertFalse(any(o.friend == fid for o in app.clients.values()))
 
         self.run_async(asyncio.wait_for(run(), 15))
 
