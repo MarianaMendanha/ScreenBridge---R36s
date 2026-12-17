@@ -78,7 +78,8 @@ class Friends:
     # -- file --------------------------------------------------------------------------
     @staticmethod
     def _empty() -> dict:
-        return {"me": {}, "friends": {}, "incoming": {}, "outgoing": {}, "calls": {}, "keys": {}}
+        return {"me": {}, "friends": {}, "incoming": {}, "outgoing": {}, "calls": {}, "keys": {},
+                "replies": {}}
 
     def _load(self) -> dict:
         d = self._empty()
@@ -246,8 +247,12 @@ class Friends:
                 d["calls"][fid] = {"nick": d["friends"][fid]["nick"], "t": now, "key": key, "port": port,
                                    "link": bool(body.get("link")), "game": body.get("game") or {}}
             return 200, {"ok": True}
-        if path == "/friends/hangup":
-            self.drop_call(fid)
+        if path in ("/friends/hangup", "/friends/reply"):
+            # the friend I invited said no (hangup) or yes (reply ok): the lobby shows it
+            yes = path == "/friends/reply" and bool(body.get("ok"))
+            with self.edit() as d:
+                d["calls"].pop(fid, None)
+                d["replies"][fid] = {"ok": yes, "t": now}
             return 200, {"ok": True}
         return 404, {"ok": False}
 

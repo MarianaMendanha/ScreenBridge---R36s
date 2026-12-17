@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import collections
+import hashlib
 import json
 import logging
 import mimetypes
@@ -80,7 +82,7 @@ def qr_rows(text: str) -> list:
 
 # Online room (room.py): what the owner's own pages may ask, and what a guest may send at all.
 ROOM_OWNER_MESSAGES = frozenset(("room_status", "room_open", "room_connect", "room_invite", "room_kick", "room_order", "room_pin_new", "profile",
-                                 "chat"))
+                                 "chat", "lobby_start"))
 CHAT_MAX = 300          # characters in one message
 CHAT_KEEP = 50          # messages a page gets when it joins
 CHAT_BURST = 5          # messages in CHAT_WINDOW_S before the sender has to wait
@@ -223,6 +225,7 @@ class Client:
         self.gkey = ""          # the guest's key (typed the room PIN once)
         self.friend = ""        # a friend's console that came with a play key (friends.py)
         self.player = 0         # the player a guest plays (2..4; 0 = watches only)
+        self.watch = False      # the guest chose to watch (the lobby's "down" arrow)
         self.nick = ""
         self.avatar: dict = {}
         self.joined = 0.0
@@ -485,6 +488,8 @@ class App:
         self.room_closed_at = 0.0
         self.chat_log = collections.deque(maxlen=CHAT_KEEP)
         self.chat_seq = 0
+        self.lobby: dict | None = None  # the console's lobby: {"game", "system", "min", "max"}
+        self.lobby_go = False           # the owner's page pressed "start" (the console takes it)
         self.lobby_slot: dict[str, int] = {}  # guest key -> player the owner left them on (kept across a reconnect)
         self.priority = {}
         self.stop_event: asyncio.Event | None = None
@@ -629,6 +634,11 @@ class App:
             "pin_required": self.pairing.enabled,
             "viewers": self.viewers(),
             "saves": True,  # /api/saves (copy game saves to the PC/iPad and back)
+            # The console menu waits for one of these before it opens a 2P game: RetroArch
+            # only sees a virtual pad that already exists when it starts.
+            "room_on": self.funnel_state.get("on") if "on" in self.funnel_state else None,
+            "room_players": [{"player": c.player, "nick": c.nick or "Convidado"}
+                             for c in self.guests() if c.player],
         }
 
     def split_ips(self) -> tuple:
@@ -639,7 +649,7 @@ class App:
         """PCs/iPads connected now (for the console's "Aparelhos" screen)."""
         return [{"id": c.id, "device": c.device or "Navegador", "ip": c.ip, "since": int(c.since),
                  "watching": c.streaming, "pin": c.authed, "app": c.kind == "desktop", "guest": bool(c.guest),
-                 "friend": bool(c.friend)}
+                 "friend": bool(c.friend), "player": c.player or 0, "nick": c.nick or ""}
                 for c in self.clients.values() if not c.local]
 
     def disconnect_viewer(self, cid: str) -> bool:
@@ -821,6 +831,9 @@ class App:
         if t == "chat":
             self.chat(c, msg)
             return False
+        if t == "room_seat":  # the guest's arrows: up = play (a free P2-P4), down = watch
+            self.seat_guest(c, bool(msg.get("play")))
+            return False
         if t == "room_leave":
             c.authed = False
             self.input.release_held(c.id)
@@ -947,6 +960,81 @@ class App:
             self.broadcast_json(self.input.players_state())
         self.broadcast_room()
 
+    def seat_guest(self, c: Client, play: bool) -> None:
+        """A guest picks playing or watching. Nobody else changes seat: a pad in use keeps its
+        number, so the game never swaps who controls whom."""
+        c.watch = not play
+        new = c.player
+        if play and not c.player:
+            free = self.free_players(c)
+            new = free[0] if free else 0
+        elif not play:
+            new = 0
+        if new == c.player:
+            self.broadcast_room()
+            return
+        self.input.release_held(c.id)
+        self.input.players_msg(c.id, {"use": [new] if new else []}, label=c.nick or "Convidado")
+        c.player = new
+        self.lobby_slot[c.gkey] = new
+        try:
+            c.ws.send_text(json.dumps({"t": "room_player", "player": new}))
+        except Exception:  # noqa: BLE001
+            pass
+        self.broadcast_json(self.input.players_state())
+        self.broadcast_room()
+
+    # -- the console's lobby: who is in, the last chat lines, the host's "start" --------------
+    def lobby_seated(self) -> int:
+        """Players in the lobby: the console (P1) and every guest on a pad."""
+        return 1 + sum(1 for o in self.guests() if o.player)
+
+    def lobby_state(self, consume_go: bool = False) -> dict:
+        people = []
+        for p in self.room_people():
+            av = dict(p.get("avatar") or {})
+            if av.get("img"):  # the picture comes once, from /api/lobby/avatar
+                av = {"img": hashlib.sha1(av["img"].encode()).hexdigest()[:12]}
+            people.append({**p, "avatar": av})
+        go = self.lobby_go
+        if consume_go:
+            self.lobby_go = False
+        tail = [{k: it[k] for k in ("n", "from", "nick", "text")} for it in list(self.chat_log)[-6:]]
+        return {"ok": True, "lobby": self.lobby, "people": people, "chat": tail, "go": go,
+                "seated": self.lobby_seated(), "max_players": self.input.max_players,
+                "room_on": self.funnel_state.get("on") if "on" in self.funnel_state else None,
+                "pads": [1] + list(getattr(self.input.backend, "players", lambda: [])() or [])}
+
+    def lobby_avatar(self, cid: str):
+        o = self.clients.get(cid)
+        img = (o.avatar or {}).get("img") if o else ""
+        if not img:
+            return None, ""
+        head, data = img.split(",", 1)
+        return base64.b64decode(data), head[5:].split(";", 1)[0]
+
+    def set_lobby(self, body: dict) -> dict:
+        """The console opened (or closed) the lobby of a game: the pages show it too."""
+        game = body.get("game")
+        if not game:
+            self.lobby, self.lobby_go = None, False
+        else:
+            top = max(1, min(int(body.get("max") or 2), 4))
+            self.lobby = {"game": str(game)[:80], "system": str(body.get("system") or "")[:20],
+                          "max": top, "min": max(1, min(int(body.get("min") or 2), top))}
+            self.lobby_go = False
+        self.broadcast_room()
+        return self.lobby_state()
+
+    def prepare_players(self, count: int) -> list:
+        """Pads P2..Pcount exist before the game opens: RetroArch only sees a pad that is
+        already there, so a guest who joins later still lands on one the game knows."""
+        top = min(max(1, count), self.input.max_players)
+        for p in range(2, top + 1):
+            self.input.backend.ensure_player(p)
+        self.broadcast_json(self.input.players_state())
+        return [1] + list(getattr(self.input.backend, "players", lambda: [])() or [])
+
     def guest_info(self, c: Client) -> dict:
         """The "hello" a guest gets: the picture and its own pad, nothing about the console's setup."""
         cap = dict(self.pump.info)
@@ -998,7 +1086,7 @@ class App:
         people = self.room_people()
         base = {"t": "room", "people": people, "max_guests": self.cfg.getint("room", "max_guests"),
                 "auto_off": self.room.auto_off, "closing_in": self.auto_off.left(),
-                "max_players": self.input.max_players,
+                "max_players": self.input.max_players, "lobby": self.lobby, "seated": self.lobby_seated(),
                 "in_game": self.in_game, "guest_input": self.cfg.get("room", "guest_input"),
                 "guests_here": sum(1 for p in people if p["role"] == "guest")}
         for c in list(self.clients.values()):
@@ -1093,6 +1181,10 @@ class App:
             except (TypeError, ValueError):
                 return
             self.move_lobby(str(msg.get("id", "")), direction)
+        elif t == "lobby_start":  # the owner's page starts the game (the console opens it)
+            if self.lobby and self.lobby_seated() >= self.lobby["min"]:
+                self.lobby_go = True
+                self.broadcast_room()
         elif t == "room_pin_new":
             self.room.change_pin()
             self.room_net(c)
@@ -1608,6 +1700,17 @@ class App:
             if path == "/api/viewers/drop" and method == "POST":
                 ok = self.disconnect_viewer(str(body.get("id", "")))
                 return reply({"ok": ok, "viewers": self.viewers()}, 200 if ok else 404)
+            if path == "/api/players/prepare" and method == "POST":
+                return reply({"ok": True, "pads": self.prepare_players(int(body.get("count") or 0))})
+            if path == "/api/lobby":
+                if method == "POST":
+                    return reply(self.set_lobby(body))
+                return reply(self.lobby_state(consume_go=query.get("take", [""])[0] == "1"))
+            if path == "/api/lobby/avatar":
+                data, kind = self.lobby_avatar(query.get("id", [""])[0])
+                if not data:
+                    return reply({"ok": False}, 404)
+                return self._respond(writer, 200, data, kind)
             if path == "/api/restart" and method == "POST":
                 self.schedule_restart()
                 return reply({"ok": True, "restart": True})

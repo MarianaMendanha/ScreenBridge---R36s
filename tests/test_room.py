@@ -465,6 +465,17 @@ class TestGameRunning(unittest.TestCase):
         self.assertTrue(game_running(self.proc(["/bin/bash", "/usr/bin/runemu.sh", "/storage/roms/ports/ScreenBridge.sh"],
                                                ["sh", "-c", "x", "sh", "/usr/bin/runemu.sh", "/storage/roms/snes/Bomberman.sfc"],
                                                ["/bin/bash", "/usr/bin/runemu.sh", "/storage/roms/snes/Bomberman.sfc", "-Psnes"])))
+        # the shell waiting to reopen the menu still has "screenbridge.console_ui" in its
+        # command line; that must not hide the Contra that is actually running
+        wrapper = ["sh", "-c",
+                   '"$@"; cd "$SB_SERVER_DIR" && exec "$SB_PYTHON" -m screenbridge.console_ui --open games',
+                   "sh", "/usr/bin/runemu.sh", "/storage/games-external/nes/021 Contra.nes", "-Pnes"]
+        self.assertTrue(game_running(self.proc(
+            wrapper, ["/bin/bash", "/usr/bin/runemu.sh", "/storage/games-external/nes/021 Contra.nes", "-Pnes"])))
+        # the menu really is on screen, next to a game: the room stays in the "no game" state
+        self.assertFalse(game_running(self.proc(
+            ["python3", "-m", "screenbridge.console_ui", "--start"],
+            ["/bin/bash", "/usr/bin/runemu.sh", "/storage/roms/nes/Contra.nes", "-Pnes"])))
         self.assertIsNone(game_running("/nonexistent-proc"))
 
 
@@ -673,6 +684,70 @@ class TestRoomServer(unittest.TestCase):
             status, body = await loop.run_in_executor(None, post, c.id)  # already gone
             self.assertEqual(status, 404)
         self.run_async(asyncio.wait_for(run(), 15))
+
+    def test_lobby_seats_pads_and_start(self):
+        """0.2.25: the console's lobby. Pads are made before the game opens; a guest picks
+        playing or watching; only the owner starts, and only with enough players."""
+        async def run():
+            app = self.srv.app
+            loop = asyncio.get_running_loop()
+
+            def api(path, body=None):
+                req = urllib.request.Request(f"http://127.0.0.1:{self.srv.port}{path}",
+                                             data=None if body is None else json.dumps(body).encode(),
+                                             headers={"Content-Type": "application/json",
+                                                      "X-ScreenBridge-Token": app.token or ""})
+                try:
+                    with urllib.request.urlopen(req, timeout=3) as r:
+                        return r.status, r.read()
+                except urllib.error.HTTPError as e:
+                    return e.code, e.read()
+
+            st, body = await loop.run_in_executor(None, api, "/api/players/prepare", {"count": 3})
+            self.assertEqual(st, 200)
+            self.assertEqual(json.loads(body)["pads"], [1, 2, 3])
+            st, body = await loop.run_in_executor(None, api, "/api/lobby",
+                                                  {"game": "Contra", "system": "nes", "min": 2, "max": 2})
+            self.assertEqual(json.loads(body)["lobby"], {"game": "Contra", "system": "nes", "max": 2, "min": 2})
+
+            ows = await self.owner()
+            ows.send_text(json.dumps({"t": "lobby_start"}))  # alone: not enough players
+            await asyncio.sleep(0.2)
+            self.assertFalse(app.lobby_go)
+            token, pin = await self.invite(ows)
+            ws, hello, _key = await self.guest(token, pin, nick="Lia")
+            self.assertEqual(hello["player"], 2)
+            ws.send_text(json.dumps({"t": "room_seat", "play": False}))   # down: watch
+            self.assertEqual((await recv_json(ws, "room_player"))["player"], 0)
+            st, body = await loop.run_in_executor(None, api, "/api/lobby")
+            lb = json.loads(body)
+            self.assertEqual(lb["seated"], 1)
+            lia = next(p for p in lb["people"] if p["nick"] == "Lia")
+            self.assertEqual((lia["player"], lia["avatar"]), (0, {"emoji": "🐼", "color": "esmeralda"}))
+            ws.send_text(json.dumps({"t": "room_seat", "play": True}))    # up: plays again
+            self.assertEqual((await recv_json(ws, "room_player"))["player"], 2)
+            ws.send_text(json.dumps({"t": "lobby_start"}))  # a guest never starts
+            await asyncio.sleep(0.2)
+            self.assertFalse(app.lobby_go)
+            ows.send_text(json.dumps({"t": "lobby_start"}))
+            for _ in range(40):
+                if app.lobby_go:
+                    break
+                await asyncio.sleep(0.05)
+            st, body = await loop.run_in_executor(None, api, "/api/lobby?take=1")
+            self.assertTrue(json.loads(body)["go"])
+            st, body = await loop.run_in_executor(None, api, "/api/lobby")
+            self.assertFalse(json.loads(body)["go"])  # taken once
+            st, body = await loop.run_in_executor(None, api, "/api/lobby", {"game": None})
+            self.assertIsNone(json.loads(body)["lobby"])
+            ws.send_text(json.dumps({"t": "room_leave"}))
+            await ws.close()
+            await ows.close()
+            for _ in range(50):
+                if not app.guests():
+                    break
+                await asyncio.sleep(0.05)
+        self.run_async(asyncio.wait_for(run(), 20))
 
     def test_join_play_kick(self):
         async def run():

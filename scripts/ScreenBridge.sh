@@ -43,6 +43,8 @@ fi
 
 cd "$APP/server" || exit 1
 export PYTHONPATH="$APP/server"
+# One game only: opening this port closes whatever emulator or menu was left on the screen.
+python3 -c 'from screenbridge.library import close_other_games; close_other_games()'
 python3 -m screenbridge.console_ui --start >>/tmp/screenbridge-menu.log 2>&1 || {
   say "O menu não abriu (veja /tmp/screenbridge-menu.log). Iniciando só a transmissão..."
   python3 -m screenbridge.ctl start
