@@ -143,7 +143,11 @@ class Controller:
         return True, "Salvo (vale na próxima vez que ligar)"
 
     def set_autostart(self, enabled: bool):
-        return self.platform.set_autostart(enabled)
+        ok, msg = self.platform.set_autostart(enabled)
+        if ok and sys.platform.startswith("linux"):
+            from . import ingame
+            ingame.autostart_changed(enabled)   # no autostart: no rule after a reboot, so off
+        return ok, msg
 
     def _get(self, path: str, timeout: float = 2, raw: bool = False):
         cfg = config_mod.load()

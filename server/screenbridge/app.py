@@ -1733,6 +1733,9 @@ class App:
                 return reply({"ok": True, "restart": restart})
             if path == "/api/autostart" and method == "POST":
                 ok, msg = platforms.detect().set_autostart(bool(body.get("enabled")))
+                if ok and sys.platform.startswith("linux"):
+                    from . import ingame
+                    ingame.autostart_changed(bool(body.get("enabled")))
                 return reply({"ok": ok, "message": msg}, 200 if ok else 500)
             if path == "/api/connection":
                 if method == "POST":
@@ -2114,6 +2117,12 @@ class App:
         if guest_srv is not None:
             guest_srv.close()
         log.info("shutting down")
+        if sys.platform.startswith("linux"):
+            try:  # RetroArch's command port goes back off with ScreenBridge (ingame.py)
+                from . import ingame
+                ingame.rest()
+            except Exception as e:  # noqa: BLE001
+                log.warning("ingame: %s", e)
         if self.guest_port and self.room.auto_off and self.funnel_state.get("on"):
             # ScreenBridge stopping closes the room too (nobody would answer the link)
             try:
