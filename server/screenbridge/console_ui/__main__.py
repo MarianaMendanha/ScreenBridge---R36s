@@ -15,15 +15,46 @@ import time
 
 from .. import __version__
 from .. import cover
+from .. import library
 from ..ctl import Controller
 from ..pairing import Pairing
 from ..settings_store import APPEARANCES, PRESETS, THEMES
 from . import theme as themes
 from .qr import QrCode
 from .render import Canvas, font
+from .thumbs import Loader
 
 W, H = 640, 480
 DEV_ROWS, DEV_ROWH = 11, 30  # "Aparelhos" screen
+GAME_ROWS, GAME_ROWH, GAME_Y0 = 5, 66, 98  # "Jogos multiplayer" screen
+COVER_W, COVER_H = 44, 58
+GAME_FILTERS = (("Todos", lambda g: True),
+                ("2 jogadores", lambda g: g["players"] == 2 and not g["link"]),
+                ("3 ou mais", lambda g: g["players"] >= 3 and not g["link"]),
+                ("2 consoles (link)", lambda g: g["link"]))
+SYSTEM_LABELS = {"nes": "NES", "snes": "SNES", "n64": "Nintendo 64", "gb": "Game Boy", "gbc": "Game Boy Color",
+                 "gba": "GBA", "megadrive": "Mega Drive", "genesis": "Genesis", "mastersystem": "Master System",
+                 "psx": "PlayStation", "ports": "Ports", "arcade": "Arcade", "fbn": "Arcade", "mame": "Arcade",
+                 "neogeo": "Neo Geo", "pcengine": "PC Engine", "gamegear": "Game Gear", "nds": "Nintendo DS",
+                 "psp": "PSP", "sega32x": "32X", "segacd": "Sega CD", "atari2600": "Atari 2600"}
+SOURCE_LABELS = {"voce": "você escolheu", "gamelist": "do scraper", "libretro": "base libretro",
+                 "lista": "lista do ScreenBridge", "": "não sei quantos"}
+GAMES_DEMO = [
+    {"path": "/storage/roms/n64/Mario Kart 64 (USA).z64", "system": "n64", "name": "Mario Kart 64", "players": 4,
+     "source": "libretro", "image": "", "hidden": False, "link": False},
+    {"path": "/storage/roms/snes/Super Bomberman 2 (USA).sfc", "system": "snes", "name": "Super Bomberman 2",
+     "players": 4, "source": "libretro", "image": "", "hidden": False, "link": False},
+    {"path": "/storage/roms/psx/Crash Bash (USA).chd", "system": "psx", "name": "Crash Bash", "players": 4,
+     "source": "lista", "image": "", "hidden": False, "link": False},
+    {"path": "/storage/roms/nes/Contra (USA).nes", "system": "nes", "name": "Contra", "players": 2,
+     "source": "libretro", "image": "", "hidden": False, "link": False},
+    {"path": "/storage/roms/ports/Cuphead.sh", "system": "ports", "name": "Cuphead", "players": 2,
+     "source": "voce", "image": "", "hidden": False, "link": False},
+    {"path": "/storage/roms/gba/Pokemon - FireRed Version (USA).gba", "system": "gba", "name": "Pokémon FireRed",
+     "players": 2, "source": "libretro", "image": "", "hidden": False, "link": True},
+    {"path": "/storage/roms/snes/Super Mario World (USA).sfc", "system": "snes", "name": "Super Mario World",
+     "players": 2, "source": "libretro", "image": "", "hidden": False, "link": False},
+]
 
 
 def when(t, now=None) -> str:
@@ -74,6 +105,13 @@ CONN_DEMO = {"mode": "wifi", "message": "", "peers": [], "options": [
      "detail": "Experimental: o sistema permite, mas depende da placa e de um cabo de dados."}]}
 
 
+def arrow(c: Canvas, x: int, y: int, rgb, up: bool, size: int = 6) -> None:
+    """A small solid triangle (the menu font has no arrow glyphs)."""
+    for i in range(size):
+        half = i if up else size - 1 - i
+        c.rect(x - half, y + i, 2 * half + 1, 1, rgb)
+
+
 def wrap(text: str, size: int, max_w: int, lines: int = 2) -> list:
     """Break text into at most `lines` lines that fit max_w pixels."""
     f, out, cur = font(size), [], ""
@@ -122,6 +160,14 @@ class MenuApp:
             self.pairing = Pairing(config_mod.PROJECT_ROOT / "config" / "pairing.json")
         self.pin_sel = 0
         self.dev_top = 0  # first line shown on the "Aparelhos" screen
+        # "Jogos multiplayer": the cards' games (library.py), the list's cursor and its options
+        self.games = list(GAMES_DEMO) if demo else (library.load_cache()[1] or None)
+        self.games_scanning = False
+        self.g_sel = self.g_top = self.g_filter = 0
+        self.g_all = False  # also games with one player or an unknown count
+        self.g_menu = None  # index in the options of the selected game, None = closed
+        self.launch = None  # the game to start when the menu closes
+        self.thumbs = Loader(COVER_W, COVER_H, on_ready=self._redraw)
 
     @staticmethod
     def _demo_status():
@@ -135,11 +181,15 @@ class MenuApp:
                             {"device": "Windows", "ip": "192.168.1.40", "since": int(time.time()) - 20,
                              "watching": False, "pin": False, "app": False}]}
 
+    def _redraw(self):
+        self.dirty = True
+
     # -- items -------------------------------------------------------------------
     def items(self):
         st = self.st
         return [
             ("power", "Transmissão", "LIGADA" if st["running"] else "DESLIGADA"),
+            ("games", "Jogos multiplayer", self.games_value()),
             ("preset", "Qualidade", SHORT.get(st["profile"]["preset"], st["profile"]["preset"])),
             ("conn", "Conexão", CONN_LABELS.get((st.get("connection") or {}).get("mode", "wifi"), "Wi-Fi")),
             ("auto", "Iniciar com o console", "Sim" if st["autostart"] else "Não"),
@@ -320,6 +370,8 @@ class MenuApp:
     # -- actions ------------------------------------------------------------------
     def act(self, action: str) -> bool:
         """Handle one input action; return False to quit."""
+        if self.screen == "games":
+            return self.act_games(action)
         if self.screen == "update":
             if self.upd["state"] in ("running", "done"):
                 return True  # nothing interrupts an update
@@ -418,6 +470,8 @@ class MenuApp:
                     ui = {"theme": name, "appearance": appearance}
                     cover.update_async(ui)  # Ports cover: a file copy in the background, newest theme wins
                     self.save_theme(ui)
+            elif key == "games" and action == "ok":
+                self.open_games()
             elif key == "conn" and action == "ok":
                 self.screen = "conn"
                 self.conn_sel = 0
@@ -444,6 +498,211 @@ class MenuApp:
                 threading.Thread(target=self._diagnose, daemon=True).start()
         self.dirty = True
         return True
+
+    # -- "Jogos multiplayer": the cards' games for 2+ players, with covers; A opens one -----
+    def games_value(self) -> str:
+        if self.games is None:
+            return "Procurando…" if self.games_scanning else ""
+        n = len(library.multiplayer(self.games))
+        return f"{n} jogo" if n == 1 else f"{n} jogos"
+
+    def open_games(self):
+        self.screen = "games"
+        self.g_menu = None
+        self.scan_games()
+
+    def scan_games(self, force=False):
+        """Read the cards again in the background (the cached list stays on screen meanwhile)."""
+        if self.demo or self.games_scanning:
+            return
+        self.games_scanning = True
+        self.dirty = True
+
+        def work():
+            try:
+                games, rescanned = library.refresh(force=force)
+                self.games = games
+                if force:
+                    self.notify(f"{len(library.multiplayer(games))} jogos multiplayer encontrados", OK)
+            except Exception as e:  # noqa: BLE001
+                self.notify(f"Não deu para ler os jogos: {e}", BAD)
+                if self.games is None:
+                    self.games = []
+            finally:
+                self.games_scanning = False
+                self.dirty = True
+        threading.Thread(target=work, daemon=True).start()
+
+    def game_view(self) -> list:
+        games = library.multiplayer(self.games or [], self.g_all)
+        name, keep = GAME_FILTERS[self.g_filter % len(GAME_FILTERS)]
+        return [g for g in games if keep(g)]
+
+    def game_options(self, g) -> list:
+        """(key, label, value) of the options panel; g None = the list is empty."""
+        opts = []
+        if g:
+            opts.append(("play", "Jogar agora" if (self.demo or library.can_launch()) else "Jogar (só no ArchR)", ""))
+            auto = g["source"] != "voce"
+            opts.append(("players", "Jogadores", f"{g['players'] or '?'}" + (" (automático)" if auto else " (você)")))
+            opts.append(("hide", "Voltar para a lista" if g["hidden"] else "Tirar da lista", ""))
+        opts.append(("all", "Mostrar todos os jogos", "Sim" if self.g_all else "Não"))
+        opts.append(("rescan", "Procurar jogos de novo", ""))
+        return opts
+
+    def act_games(self, action: str) -> bool:
+        view = self.game_view()
+        n = len(view)
+        self.g_sel = min(self.g_sel, max(0, n - 1))
+        g = view[self.g_sel] if n else None
+        self.dirty = True
+        if self.g_menu is not None:
+            opts = self.game_options(g)
+            self.g_menu %= len(opts)
+            key = opts[self.g_menu][0]
+            if action == "up":
+                self.g_menu = (self.g_menu - 1) % len(opts)
+            elif action == "down":
+                self.g_menu = (self.g_menu + 1) % len(opts)
+            elif action == "back":
+                self.g_menu = None
+            elif key == "players" and action in ("ok", "left", "right"):
+                # automatic -> 1 -> 2 -> 3 -> 4 -> automatic
+                steps = [0, 1, 2, 3, 4]
+                cur = g["players"] if g["source"] == "voce" else 0
+                i = steps.index(cur) if cur in steps else 0
+                self.set_game(g, players=steps[(i + (-1 if action == "left" else 1)) % len(steps)])
+            elif action == "ok" and key == "play":
+                if self.demo or not library.can_launch():
+                    self.notify("Abrir jogos daqui só funciona no ArchR", BAD)
+                else:
+                    self.launch = g
+                    return False
+            elif action == "ok" and key == "hide":
+                self.set_game(g, hidden=not g["hidden"])
+                self.g_menu = None
+            elif action in ("ok", "left", "right") and key == "all":
+                self.g_all = not self.g_all
+                self.g_sel = self.g_top = 0
+                self.g_menu = None
+            elif action == "ok" and key == "rescan":
+                self.g_menu = None
+                self.scan_games(force=True)
+            return True
+        if action == "up" and n:
+            self.g_sel = (self.g_sel - 1) % n
+        elif action == "down" and n:
+            self.g_sel = (self.g_sel + 1) % n
+        elif action in ("left", "right"):
+            self.g_filter = (self.g_filter + (-1 if action == "left" else 1)) % len(GAME_FILTERS)
+            self.g_sel = self.g_top = 0
+        elif action == "ok":
+            self.g_menu = 0
+        elif action == "back":
+            self.screen = "main"
+        return True
+
+    def set_game(self, g, players=None, hidden=None):
+        """The user's own choice for one game, kept in config/games.json."""
+        if not self.demo:
+            try:
+                library.save_override(g["path"], players=players, hidden=hidden)
+            except OSError as e:
+                self.notify(f"Não deu para salvar: {e.strerror or e}", BAD)
+                return
+        if hidden is not None:
+            g["hidden"] = hidden
+            self.notify("Fora da lista" if hidden else "De volta na lista", OK)
+        if players is not None:
+            if players:
+                g["players"], g["source"] = players, "voce"
+                self.notify(f"{g['name']}: {players} jogador(es)", OK)
+            else:
+                self.notify("Jogadores: automático", OK)
+                self.scan_games(force=False)  # the automatic count comes back with the scan
+
+    def _draw_games(self, c: Canvas):
+        name = GAME_FILTERS[self.g_filter % len(GAME_FILTERS)][0]
+        c.text(16, 64, "Jogos multiplayer" + ("  ·  todos" if self.g_all else ""), 20, TEXT, BG)
+        c.text(W - 16, 68, f"< {name} >", 16, ACCENT, BG, align="right")
+        view = self.game_view()
+        if self.games is None:
+            c.text(W // 2, 200, "Procurando jogos nos cartões…", 16, MUTED, BG, align="center")
+            return
+        if not view:
+            lines = ["Nenhum jogo para mais de um jogador aqui.",
+                     "A: opções (mostrar todos os jogos, procurar de novo)"]
+            if self.g_filter:
+                lines[0] = "Nenhum jogo neste filtro. Esq/Dir troca o filtro."
+            for i, line in enumerate(lines):
+                c.text(W // 2, 190 + i * 26, line, 16, MUTED if i else TEXT, BG, max_w=W - 40, align="center")
+        n = len(view)
+        self.g_sel = min(self.g_sel, max(0, n - 1))
+        if self.g_sel < self.g_top:
+            self.g_top = self.g_sel
+        elif self.g_sel >= self.g_top + GAME_ROWS:
+            self.g_top = self.g_sel - GAME_ROWS + 1
+        y = GAME_Y0
+        for i in range(self.g_top, min(n, self.g_top + GAME_ROWS)):
+            g = view[i]
+            sel = i == self.g_sel
+            bg = PANEL if sel else BG
+            c.round_rect(16, y, W - 32, GAME_ROWH - 4, bg, 10)
+            if sel:
+                c.round_rect(16, y, 5, GAME_ROWH - 4, ACCENT, 2)
+            cy = y + (GAME_ROWH - 4 - COVER_H) // 2
+            t = self.thumbs.get(g.get("image") or "", bg)
+            if t:
+                c.blit(30, cy, t.rows)
+            else:
+                c.round_rect(30, cy, COVER_W, COVER_H, LINE, 6)
+                c.text(30 + COVER_W // 2, cy + COVER_H // 2 - 10, (g["name"][:1] or "?").upper(), 20, MUTED, LINE,
+                       align="center")
+            x = 30 + COVER_W + 14
+            badge = f"{g['players']}P" if g["players"] else "?"
+            bw = 84 if g["link"] else 46
+            c.text(x, y + 8, g["name"], 20, TEXT if not g["hidden"] else MUTED, bg, max_w=W - x - bw - 44)
+            sub = SYSTEM_LABELS.get(g["system"], g["system"].upper()) + "  ·  " + SOURCE_LABELS.get(g["source"], "")
+            if g["hidden"]:
+                sub += "  ·  fora da lista"
+            c.text(x, y + 35, sub, 16, MUTED, bg, max_w=W - x - bw - 44)
+            pill = ACCENT if g["players"] >= 2 else LINE
+            c.round_rect(W - 32 - bw, y + 18, bw, 26, pill, 13)
+            c.text(W - 32 - bw // 2, y + 21, badge + (" link" if g["link"] else ""), 16,
+                   DARK if g["players"] >= 2 else MUTED, pill, align="center")
+            y += GAME_ROWH
+        if self.g_top > 0:
+            arrow(c, W // 2, GAME_Y0 - 8, MUTED, up=True)
+        if self.g_top + GAME_ROWS < n:
+            arrow(c, W - 22, H - 52, MUTED, up=False)
+        if not self.toast[0] and n:
+            tip = ("Procurando jogos novos…" if self.games_scanning else
+                   "P2 a P4: na página do ScreenBridge, Controles > Jogadores")
+            c.text(W // 2, H - 58, tip, 16, MUTED, BG, max_w=W - 40, align="center")
+        if self.g_menu is not None:
+            self._draw_game_menu(c, view[self.g_sel] if n else None)
+
+    def _draw_game_menu(self, c: Canvas, g):
+        opts = self.game_options(g)
+        self.g_menu %= len(opts)
+        bw, rowh = 420, 40
+        bh = 56 + rowh * len(opts)
+        bx, by = (W - bw) // 2, max(64, (H - bh) // 2 - 10)
+        c.round_rect(bx - 2, by - 2, bw + 4, bh + 4, LINE, 14)
+        c.round_rect(bx, by, bw, bh, PANEL, 12)
+        title = g["name"] if g else "Opções"
+        c.text(bx + bw // 2, by + 12, title, 20, TEXT, PANEL, max_w=bw - 32, align="center")
+        y = by + 48
+        for i, (key, label, value) in enumerate(opts):
+            sel = i == self.g_menu
+            bg = ACCENT if sel else PANEL
+            if sel:
+                c.round_rect(bx + 12, y, bw - 24, rowh - 4, ACCENT, 8)
+            c.text(bx + 26, y + 6, label, 20 if key == "play" else 16, DARK if sel else TEXT, bg, max_w=bw - 180)
+            if value:
+                c.text(bx + bw - 26, y + 8, ("< " + value + " >") if sel and key in ("players", "all") else value,
+                       16, DARK if sel else ACCENT, bg, align="right")
+            y += rowh
 
     def _diagnose(self):
         lines = []
@@ -498,6 +757,8 @@ class MenuApp:
             self._draw_pin(c)
         elif self.screen == "devices":
             self._draw_devices(c)
+        elif self.screen == "games":
+            self._draw_games(c)
         else:
             self._draw_main(c)
         # footer
@@ -508,6 +769,9 @@ class MenuApp:
         if self.screen == "devices":
             hint = ("Cima/Baixo rolar   A apagar tentativas   SELECT voltar" if self.pairing.failures
                     else "Cima/Baixo rolar   SELECT voltar")
+        if self.screen == "games":
+            hint = ("Cima/Baixo escolher   Esq/Dir mudar   A usar   SELECT fechar" if self.g_menu is not None
+                    else "Cima/Baixo escolher   Esq/Dir filtro   A jogar/opções   SELECT voltar")
         if self.screen == "update":
             hint = {"available": "A atualizar agora   SELECT voltar", "running": "Não desligue o console",
                     "done": "Não desligue o console"}.get(self.upd["state"], "A verificar de novo   SELECT voltar")
@@ -521,22 +785,22 @@ class MenuApp:
             c.text(W // 2, H - 75, msg, 16, col, TOAST, max_w=W - 100, align="center")
 
     def _draw_main(self, c: Canvas):
-        y0, rowh, x0, wmenu = 62, 34, 16, 370
+        y0, rowh, x0, wmenu = 62, 31, 16, 370
         for i, (key, label, value) in enumerate(self.items()):
             y = y0 + i * rowh
             selected = i == self.sel
             bg = ACCENT if selected else BG
             fg = DARK if selected else TEXT
             if selected:
-                c.round_rect(x0, y, wmenu, rowh - 3, ACCENT, 8)
-            c.text(x0 + 14, y + 4, label, 20, fg, bg, max_w=200)
+                c.round_rect(x0, y, wmenu, rowh - 1, ACCENT, 8)
+            c.text(x0 + 14, y + 1, label, 20, fg, bg, max_w=200)
             if value:
                 vcol = DARK if selected else (OK if value in ("LIGADA", "Sim") else ACCENT if key != "power" else MUTED)
                 if key == "update" and self.upd["state"] == "available" and not selected:
                     vcol = OK
                 if key == "devices" and self.pairing.failures and not selected:
                     vcol = BAD
-                c.text(x0 + wmenu - 14, y + 7, value, 16, vcol, bg, max_w=170, align="right")
+                c.text(x0 + wmenu - 14, y + 5, value, 16, vcol, bg, max_w=150, align="right")
         # right panel
         px0, pw = 402, 222
         c.round_rect(px0, 70, pw, 330, PANEL, 12)
@@ -776,11 +1040,30 @@ class MenuApp:
             c.text(24, 108 + i * 26, line, 16, col, BG, max_w=W - 48)
 
 
+def start_game(game: dict, sdl_pads) -> None:
+    """Run the game the way ArchR's launcher does (runemu.sh, the pads in SDL order, so the
+    controllers ScreenBridge adds come in as P2-P4), then come back to this list.
+
+    This menu runs as a Ports entry, inside runemu.sh's own session: runemu.sh is made to be
+    called this way by other launchers (see its "Other launchers" notes). The menu's Python
+    is replaced by a small shell while the game runs, so it holds no memory meanwhile."""
+    from .. import config as config_mod
+    server_dir = str(config_mod.PROJECT_ROOT / "server")
+    args = library.launch_args(game, sdl_pads)
+    print("ScreenBridge: abrindo", " ".join(args), flush=True)
+    script = ('"$@"; cd "$SB_SERVER_DIR" && PYTHONPATH="$SB_SERVER_DIR" '
+              'exec "$SB_PYTHON" -m screenbridge.console_ui --open games')
+    os.environ["SB_SERVER_DIR"] = server_dir
+    os.environ["SB_PYTHON"] = sys.executable
+    os.execv("/bin/sh", ["sh", "-c", script, "sh"] + args)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="screenbridge.console_ui")
     ap.add_argument("--window", action="store_true", help="windowed (development)")
     ap.add_argument("--screenshot", help="render one screen to PNG and exit (docs)")
-    ap.add_argument("--screen", default="main", choices=["main", "qr", "diag", "conn", "update", "pin", "devices"])
+    ap.add_argument("--screen", default="main", choices=["main", "qr", "diag", "conn", "update", "pin", "devices", "games"])
+    ap.add_argument("--open", choices=["games"], help="open on this screen (back from a game started here)")
     ap.add_argument("--select", type=int, default=0)
     ap.add_argument("--demo", action="store_true", help="fake status (docs)")
     ap.add_argument("--start", action="store_true", help="start streaming when the menu opens (plug and play)")
@@ -807,6 +1090,9 @@ def main(argv=None) -> int:
     canvas = Canvas(W, H)
     if args.screenshot:
         app.screen, app.sel = args.screen, args.select
+        if args.screen == "games":
+            app.g_sel = args.select
+            app.g_menu = 0 if os.environ.get("SB_SHOT_MENU") else None
         if args.screen == "diag":
             app.diag_lines = ["✓ Codificador JPEG: turbojpeg", "✓ Toque/mouse virtuais: ok",
                               "✓ Servidor ligado — captura: drm", f"• Sistema: Arch R · ScreenBridge {__version__}",
@@ -826,6 +1112,8 @@ def main(argv=None) -> int:
     app.check_update()  # one small request to GitHub; the menu says if there is a new version
     if args.start and not app.st["running"]:
         app.run_bg(app.ctl.start)
+    if args.open == "games":
+        app.open_games()
     last_status = time.monotonic()
     running = True
     try:
@@ -847,7 +1135,10 @@ def main(argv=None) -> int:
                 running = False
     finally:
         pads.close()
+        sdl_pads = disp.joysticks() if app.launch else []
         disp.close()
+    if app.launch:
+        start_game(app.launch, sdl_pads)  # does not return
     if app.reopen:  # after an update: start the menu again with the new code (same process, same launcher)
         from .. import config as config_mod
         server_dir = str(config_mod.PROJECT_ROOT / "server")

@@ -54,9 +54,10 @@ echo "-> system: $OS_NAME   install folder: $PREFIX"
 # 1. files ---------------------------------------------------------------------
 if [ "$SRC" != "$PREFIX" ]; then
   mkdir -p "$PREFIX"
-  # your settings, the PIN and paired devices, the "console muted by ScreenBridge" marker
+  # your settings, the PIN and paired devices, the "console muted by ScreenBridge" marker,
+  # your choices in Jogos multiplayer
   KEEP="$(mktemp -d /tmp/screenbridge-keep.XXXXXX)"
-  for f in screenbridge.conf pairing.json .audio-muted; do
+  for f in screenbridge.conf pairing.json .audio-muted games.json; do
     [ -f "$PREFIX/config/$f" ] && cp -p "$PREFIX/config/$f" "$KEEP/$f"
   done
   for d in server client config scripts docs tests README.md GUIA.md LICENSE VERSION; do
@@ -65,7 +66,7 @@ if [ "$SRC" != "$PREFIX" ]; then
     cp -r "$SRC/$d" "$PREFIX/"
   done
   find "$PREFIX" -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null || true
-  for f in screenbridge.conf pairing.json .audio-muted; do
+  for f in screenbridge.conf pairing.json .audio-muted games.json; do
     if [ -f "$KEEP/$f" ]; then
       mv "$KEEP/$f" "$PREFIX/config/$f"
       echo "-> kept your config/$f"

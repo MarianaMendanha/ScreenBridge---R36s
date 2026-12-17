@@ -16,3 +16,4 @@ printf "Delete %s (including your settings)? [s/N] " "$PREFIX"
 read -r a
 case "$a" in y|Y|s|S) rm -rf "$PREFIX" && echo "removed $PREFIX" ;; *) echo "kept $PREFIX" ;; esac
 rm -f /tmp/screenbridge.pid /tmp/screenbridge.log
+rm -rf "${HOME:-/root}/.cache/screenbridge"  # games list and covers of Jogos multiplayer (rebuilt by the menu)
