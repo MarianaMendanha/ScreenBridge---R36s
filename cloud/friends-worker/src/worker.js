@@ -3,6 +3,12 @@
 import { DurableObject } from "cloudflare:workers";
 import { Hub, relayAllowed } from "./hub.js";
 import { Telegram, hookSecret, botStatus } from "./telegram.js";
+import { Sfu } from "./live.js";
+
+// spectators' pages (served by each console, any origin) call only these two routes
+const OPEN_ROUTES = ["/v1/live/watch", "/v1/live/watch/ready"];
+const CORS = { "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
+  "access-control-allow-headers": "content-type", "access-control-max-age": "86400" };
 
 const TG_SETUP_VERSION = "2";  // bump to send the bot's commands and texts again
 
@@ -25,8 +31,14 @@ export default {
         return Response.json({ configured: true, error: e.message.replace(env.TELEGRAM_BOT_TOKEN, "…") }, { status: 502 });
       }
     } else if (!url.pathname.startsWith("/v1/")) return new Response("ScreenBridge friends\n", { status: 404 });
+    const open = OPEN_ROUTES.includes(url.pathname);
+    if (open && request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     const stub = env.HUB.get(env.HUB.idFromName("hub"));
-    return stub.fetch(request);
+    const r = await stub.fetch(request);
+    if (!open) return r;
+    const h = new Headers(r.headers);
+    for (const [k, v] of Object.entries(CORS)) h.set(k, v);
+    return new Response(r.body, { status: r.status, headers: h });
   },
 };
 
@@ -35,7 +47,8 @@ export class FriendsHub extends DurableObject {
     super(ctx, env);
     const sql = (q, ...p) => [...ctx.storage.sql.exec(q, ...p)];
     this.token = env.TELEGRAM_BOT_TOKEN || "";
-    this.hub = new Hub(sql, undefined, this.token ? new Telegram(this.token, undefined, env.TG_INVITES === "1") : null);
+    const sfu = env.REALTIME_APP_ID && env.REALTIME_APP_TOKEN ? new Sfu(env.REALTIME_APP_ID, env.REALTIME_APP_TOKEN) : null;
+    this.hub = new Hub(sql, undefined, this.token ? new Telegram(this.token, undefined, env.TG_INVITES === "1") : null, sfu);
     this.tgChecked = false;
   }
 
@@ -78,7 +91,7 @@ export class FriendsHub extends DurableObject {
     let body = {};
     if (request.method === "POST") {
       const text = await request.text();
-      if (text.length > 8192) return new Response(JSON.stringify({ ok: false, error: "grande demais" }), { status: 413, headers: JSON_HEADERS });
+      if (text.length > (url.pathname.startsWith("/v1/live/") ? 24576 : 8192)) return new Response(JSON.stringify({ ok: false, error: "grande demais" }), { status: 413, headers: JSON_HEADERS });
       try { body = text ? JSON.parse(text) : {}; } catch { body = {}; }
     }
     const r = await this.hub.handle(request.method, url.pathname, body, auth, ip);
