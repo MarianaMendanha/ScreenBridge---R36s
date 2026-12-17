@@ -215,3 +215,28 @@ test("presence: what a friend plays, only while online, never a path", async () 
   assert.equal(st.friends[0].online, false);
   assert.equal(st.friends[0].game, "");
 });
+
+test("admin: counts, block a console by code, pause, limits without redeploy", async () => {
+  const { hub, call } = setup();
+  const a = await reg(call, "Ana", "1.1.1.1"), b = await reg(call, "Bia", "2.2.2.2");
+  let st = (await hub.adminHandle("GET", "/admin/state")).body;
+  assert.equal(st.counts.consoles, 2);
+  assert.equal(st.counts.online, 2);
+  assert.ok(!JSON.stringify(st).includes(a.token));
+  assert.ok(!("token_hash" in st.devices[0]));
+  await hub.adminHandle("POST", "/admin/action", { op: "block", code: b.code });
+  assert.equal((await call("GET", "/v1/state", {}, b.token)).status, 403);
+  assert.equal((await call("GET", "/v1/state", {}, a.token)).status, 200);
+  await hub.adminHandle("POST", "/admin/action", { op: "unblock", code: b.code });
+  assert.equal((await call("GET", "/v1/state", {}, b.token)).status, 200);
+  await hub.adminHandle("POST", "/admin/action", { op: "pause", on: true });
+  assert.equal((await call("GET", "/v1/state", {}, a.token)).status, 503);
+  assert.equal((await call("GET", "/v1/health")).status, 200);
+  await hub.adminHandle("POST", "/admin/action", { op: "pause", on: false });
+  const r = (await hub.adminHandle("POST", "/admin/action", { op: "limits", limits: { register_ip: [1, 3600], bogus: [1, 1] } })).body;
+  assert.deepEqual(r.limits.register_ip, [1, 3600]);
+  assert.ok(!("bogus" in r.limits));
+  assert.equal((await call("POST", "/v1/register", { nick: "C" }, "", "9.9.9.9")).status, 200);
+  assert.equal((await call("POST", "/v1/register", { nick: "D" }, "", "9.9.9.9")).status, 429);
+  assert.equal((await hub.adminHandle("POST", "/admin/action", { op: "x" })).status, 400);
+});

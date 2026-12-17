@@ -10,3 +10,7 @@ class_name = "FriendsHub"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["FriendsHub"]
+
+# invitations also go to the friend's Telegram (when linked): Aceitar / Agora não
+[vars]
+TG_INVITES = "1"
