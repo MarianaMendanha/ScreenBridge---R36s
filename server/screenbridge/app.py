@@ -2198,6 +2198,24 @@ class App:
                 pass
         async with server:
             await stop.wait()
+            # First, before anything that can wait: systemd kills us 5 s after SIGTERM, and
+            # leaving "async with server" waits for every open connection (Python 3.12+).
+            if sys.platform.startswith("linux"):
+                try:  # RetroArch's command port goes back off with ScreenBridge (ingame.py)
+                    from . import ingame
+                    ingame.rest()
+                except Exception as e:  # noqa: BLE001
+                    log.warning("ingame: %s", e)
+            server.close()
+            close_clients = getattr(server, "close_clients", None)  # Python 3.13+
+            if close_clients is not None:
+                close_clients()
+            else:
+                for c in list(self.clients.values()):
+                    try:
+                        getattr(c.ws, "writer", None) and c.ws.writer.close()
+                    except Exception:  # noqa: BLE001
+                        pass
         if self.alt_server is not None:
             self.alt_server.close()
         if guest_srv is not None:
@@ -2205,12 +2223,6 @@ class App:
         log.info("shutting down")
         if self.live is not None:
             self.live.stop()
-        if sys.platform.startswith("linux"):
-            try:  # RetroArch's command port goes back off with ScreenBridge (ingame.py)
-                from . import ingame
-                ingame.rest()
-            except Exception as e:  # noqa: BLE001
-                log.warning("ingame: %s", e)
         if self.guest_port and self.room.auto_off and self.funnel_state.get("on"):
             # ScreenBridge stopping closes the room too (nobody would answer the link)
             try:
