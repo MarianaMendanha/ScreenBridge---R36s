@@ -7,7 +7,7 @@ export const BOT_TEXT = {
   name: "ScreenBridge",
   description:
     "Este bot manda para você os convites dos seus amigos do ScreenBridge para jogar no R36S. " +
-    "Para ligar, abra no console a aba Amigos, escolha Avisos no Telegram e use o link que aparece lá. " +
+    "Para ligar, abra no console Amigos › Você › Avisos no Telegram e use o link que aparece lá. " +
     "Mande uma foto aqui para ela virar a sua foto de perfil no ScreenBridge. Para desligar, mande /parar.",
   short: "Avisa quando um amigo te chama para jogar no R36S.",
   commands: [

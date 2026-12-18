@@ -375,6 +375,7 @@ test("avatar: preset or own picture; friends see it with last seen and since; a 
   assert.match(me.avatar, /^img:[0-9a-f]{16}$/);
   assert.equal(me.avatar_t, 1_000_010);
   assert.match(tg.sent.at(-1).text, /sua foto/);
+  assert.ok(tg.sent.some((m) => m.chat === "77" && /Mande uma foto/.test(m.text)));   // said when the alerts went on
   // an unlinked chat is told how
   await hub.telegram({ message: { chat: { id: 5 }, photo: [{ file_id: "x", width: 320 }] } });
   assert.match(tg.sent.at(-1).text, /ligue os avisos/);
