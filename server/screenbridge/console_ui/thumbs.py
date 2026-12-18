@@ -259,15 +259,35 @@ def decode_jpeg(data: bytes, want_w: int, want_h: int):
             lib.tjDestroy(hnd)
 
 
-def fit(img, box_w: int, box_h: int, bg) -> Thumb:
-    """Shrink (nearest, alpha over bg) into box_w x box_h, centred; BGRA rows."""
+def fit(img, box_w: int, box_h: int, bg, cover: bool = False) -> Thumb:
+    """Shrink (nearest, alpha over bg) into box_w x box_h, centred; BGRA rows. cover: fill the
+    box (the middle is kept, the rest cut off; smaller pictures grow), for profile pictures."""
     w, h, rows = img
+    if cover and w and h:
+        side = min(w, h)
+        x0, y0 = (w - side) // 2, (h - side) // 2
+        rows = [r[x0 * 4:(x0 + side) * 4] for r in rows[y0:y0 + side]]
+        w = h = side
+        img = (w, h, rows)
+        s = min(box_w / w, box_h / h)
+        tw, th = max(1, int(w * s)), max(1, int(h * s))
+        x0, y0 = (box_w - tw) // 2, (box_h - th) // 2
+        br, bgc, bb = bg
+        bg_px = bytes((bb, bgc, br, 255))
+        xs = [min(w - 1, int((x + 0.5) * w / tw)) for x in range(tw)]
+        return _scale(rows, w, h, xs, tw, th, x0, y0, box_w, box_h, bg, bg_px)
+
     s = min(box_w / w, box_h / h, 1.0) if w and h else 1.0
     tw, th = max(1, int(w * s)), max(1, int(h * s))
     x0, y0 = (box_w - tw) // 2, (box_h - th) // 2
     br, bgc, bb = bg
     bg_px = bytes((bb, bgc, br, 255))
     xs = [min(w - 1, int((x + 0.5) * w / tw)) for x in range(tw)]
+    return _scale(rows, w, h, xs, tw, th, x0, y0, box_w, box_h, bg, bg_px)
+
+
+def _scale(rows, w, h, xs, tw, th, x0, y0, box_w, box_h, bg, bg_px) -> Thumb:
+    br, bgc, bb = bg
     out = []
     for y in range(box_h):
         if y < y0 or y >= y0 + th:
@@ -293,7 +313,7 @@ def _key(path: str, w: int, h: int, bg) -> str:
     return hashlib.sha1(f"{path}|{st.st_size}|{st.st_mtime_ns}|{w}x{h}|{bg}".encode()).hexdigest()[:20]
 
 
-def load(path: str, w: int, h: int, bg, cache_dir: Path = CACHE_DIR):
+def load(path: str, w: int, h: int, bg, cache_dir: Path = CACHE_DIR, cover: bool = False):
     """The cover at `path` as a Thumb, from the cache or decoded now; None if unreadable."""
     try:
         key = _key(path, w, h, bg)
@@ -325,7 +345,7 @@ def load(path: str, w: int, h: int, bg, cache_dir: Path = CACHE_DIR):
         img = None
     if not img:
         return None
-    t = fit(img, w, h, bg)
+    t = fit(img, w, h, bg, cover)
     try:
         cache_dir.mkdir(parents=True, exist_ok=True)
         tmp = cached.with_suffix(".tmp")

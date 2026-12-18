@@ -23,7 +23,7 @@
   };
   const prefs = {
     look: store.get("look", store.get("pixel", false) ? "pixel" : "sharp"), hud: store.get("hud", false),
-    autoplay: store.get("autoplay", true), autofs: store.get("autofs", false),
+    autoplay: store.get("autoplay", true), autofs: store.get("autofs", false), ambient: store.get("ambient", true),
     smooth: store.get("smooth", true), deblock: store.get("deblock", true), rtc: store.get("rtc2", false),
     appearance: store.get("appearance", "dark"), accent: store.get("accent", "ametista"), keep: store.get("keep", false),
     // false = follow the theme chosen on the console (until a theme is picked here)
@@ -330,6 +330,48 @@
     canvas.style.left = left + "px";
     canvas.style.top = top + "px";
     if (pad) pad.place(full, { x: left, y: top, w, h });
+    placeAmbient(full, left, top, w, h);
+  }
+
+  // ---- fullscreen "ambient": the game's colours carry on around the picture -------------
+  // A 32 px copy of the frame, blurred, ~8 times a second, in a band of fixed width all round
+  // the picture: solid at the picture's edges, fading in straight lines (the screen's shape) to
+  // black. It follows the picture wherever it is and however big (the size is the user's); a
+  // band that runs past the stage's edge is simply cut there. PC and iPad in fullscreen only.
+  // var: layout() may run before these lines do (no temporal dead zone then)
+  var amb = $("ambient"), ambC = $("ambient-c"), ambCtx = ambC && ambC.getContext("2d", { alpha: false });
+  var ambOn = false, ambLast = 0;
+  function syncAmbient() {
+    ambOn = !!prefs.ambient && document.body.classList.contains("immersive") && !phone;
+    document.body.classList.toggle("ambient", ambOn);
+    if (ambOn) { ambLast = 0; layout(); paintAmbient(); }
+  }
+  function placeAmbient(st, x, y, w, h) {
+    if (!ambOn || !w || !h) return;
+    const G = Math.round(Math.min(st.width, st.height) * 0.3);   // the band: same on every side
+    const k = Math.max((w + 2 * G) / w, (h + 2 * G) / h);         // the copy covers the band
+    const aw = w * k, ah = h * k;
+    Object.assign(ambC.style, { left: (x + w / 2 - aw / 2) + "px", top: (y + h / 2 - ah / 2) + "px",
+      width: aw + "px", height: ah + "px" });
+    // stops in px from the stage's corner; a stop off the stage is fine (the band spills out)
+    const fade = (dir, a0, a1) => {
+      const px = (v) => Math.round(v) + "px";
+      return `linear-gradient(${dir}, transparent ${px(a0 - G)}, rgba(0,0,0,.12) ${px(a0 - G * .65)}, ` +
+        `rgba(0,0,0,.45) ${px(a0 - G * .3)}, #000 ${px(a0)}, #000 ${px(a1)}, ` +
+        `rgba(0,0,0,.45) ${px(a1 + G * .3)}, rgba(0,0,0,.12) ${px(a1 + G * .65)}, transparent ${px(a1 + G)})`;
+    };
+    amb.style.setProperty("--amb-mx", fade("to right", x, x + w));
+    amb.style.setProperty("--amb-my", fade("to bottom", y, y + h));
+    amb.style.setProperty("--amb-blur", Math.round(G * 0.16) + "px");
+  }
+  function paintAmbient() {
+    if (!ambOn || !canvas.width) return;
+    const now = performance.now();
+    if (now - ambLast < 120) return;
+    ambLast = now;
+    const ah = Math.max(8, Math.min(64, Math.round(32 * canvas.height / canvas.width)));
+    if (ambC.width !== 32 || ambC.height !== ah) { ambC.width = 32; ambC.height = ah; }
+    try { ambCtx.drawImage(canvas, 0, 0, 32, ah); } catch { /* nothing drawn yet */ }
   }
 
   // Re-fit whenever the stage changes size (toolbar shown/hidden, iPad rotated,
@@ -803,6 +845,7 @@
     rotTransform(rot, canvas.width, canvas.height);
     ctx.imageSmoothingEnabled = prefs.look === "smooth" || (FILTERS.has(prefs.look) && src === img);
     ctx.drawImage(src, 0, 0, w * k, h * k);
+    paintAmbient();
     drawn++;
     if (!hasFrame) hasFrame = true;
     if (playing && (msg || document.body.classList.contains("idle"))) overlay(null);
@@ -1014,6 +1057,10 @@
   });
   $("in-autofs").checked = prefs.autofs;
   $("in-autofs").addEventListener("change", () => { prefs.autofs = $("in-autofs").checked; store.set("autofs", prefs.autofs); });
+  $("in-ambient").checked = prefs.ambient;
+  $("in-ambient").addEventListener("change", () => {
+    prefs.ambient = $("in-ambient").checked; store.set("ambient", prefs.ambient); syncAmbient();
+  });
   $("btn-play").addEventListener("click", () => {
     if (playing) stop();
     else { start(); if (prefs.autofs && !isFullscreen()) toggleFullscreen(); }
@@ -1068,6 +1115,7 @@
     $("panel").classList.add("hidden");
     $("room-panel").classList.add("hidden");
     if (on) pokeMini();
+    syncAmbient();
     setTimeout(layout, 60);
   }
   function toggleFullscreen() {
@@ -1322,9 +1370,51 @@
       $("cfg-path").textContent = `${c.path} · ${c.platform ? c.platform.name : ""}`;
       $("sec-console").classList.remove("hidden");
       loadConnection();
+      loadMyPic();
       if (doneMsg) cfgStatus(doneMsg);
     } catch (e) { $("sec-console").classList.add("hidden"); }
   }
+  // ---- "Minha foto": the profile picture friends see (cut square, 160 px, sent once) ---------
+  async function loadMyPic() {
+    try {
+      const r = await api("/api/friends/avatar");
+      const img = $("me-pic");
+      if (r.png) img.src = "data:image/png;base64," + r.png;
+      else if (r.ref && r.ref.startsWith("preset:")) img.src = "avatars/" + r.ref.slice(7) + ".png";
+      else img.removeAttribute("src");
+      $("me-pic-clear").classList.toggle("hidden", !r.ref);
+    } catch (e) { $("me-pic-box").classList.add("hidden"); }
+  }
+  function squarePic(file) {
+    return new Promise((ok, no) => {
+      const url = URL.createObjectURL(file);
+      const im = new Image();
+      im.onload = () => {
+        const S = 160, side = Math.min(im.naturalWidth, im.naturalHeight);
+        const cv = document.createElement("canvas"); cv.width = cv.height = S;
+        cv.getContext("2d").drawImage(im, (im.naturalWidth - side) / 2, (im.naturalHeight - side) / 2, side, side, 0, 0, S, S);
+        URL.revokeObjectURL(url);
+        let data = cv.toDataURL("image/png");
+        if (data.length > 120000) data = cv.toDataURL("image/jpeg", 0.85);   // photos: smaller as JPEG
+        ok(data.split(",")[1]);
+      };
+      im.onerror = () => { URL.revokeObjectURL(url); no(new Error("imagem")); };
+      im.src = url;
+    });
+  }
+  $("me-pic-file").addEventListener("change", async (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = "";
+    if (!f) return;
+    try {
+      await api("/api/friends/avatar", { png: await squarePic(f) });
+      toast("Foto trocada. Seus amigos já veem.");
+      loadMyPic();
+    } catch (err) { toast("Não deu para usar essa imagem"); }
+  });
+  $("me-pic-clear").addEventListener("click", async () => {
+    try { await api("/api/friends/avatar", { clear: true }); loadMyPic(); } catch (err) {}
+  });
   async function cfgApply(body, okMsg) {
     cfgStatus("Aplicando…");
     try {

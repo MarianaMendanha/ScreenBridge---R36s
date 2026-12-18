@@ -10,7 +10,7 @@ const OPEN_ROUTES = ["/v1/live/watch", "/v1/live/watch/ready"];
 const CORS = { "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
   "access-control-allow-headers": "content-type", "access-control-max-age": "86400" };
 
-const TG_SETUP_VERSION = "2";  // bump to send the bot's commands and texts again
+const TG_SETUP_VERSION = "3";  // bump to send the bot's commands and texts again
 
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 
@@ -91,7 +91,8 @@ export class FriendsHub extends DurableObject {
     let body = {};
     if (request.method === "POST") {
       const text = await request.text();
-      if (text.length > (url.pathname.startsWith("/v1/live/") ? 24576 : 8192)) return new Response(JSON.stringify({ ok: false, error: "grande demais" }), { status: 413, headers: JSON_HEADERS });
+      const cap = url.pathname === "/v1/avatar" ? 140000 : url.pathname.startsWith("/v1/live/") ? 24576 : 8192;
+      if (text.length > cap) return new Response(JSON.stringify({ ok: false, error: "grande demais" }), { status: 413, headers: JSON_HEADERS });
       try { body = text ? JSON.parse(text) : {}; } catch { body = {}; }
     }
     const r = await this.hub.handle(request.method, url.pathname, body, auth, ip);

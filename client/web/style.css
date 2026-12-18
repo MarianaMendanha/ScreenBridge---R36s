@@ -287,8 +287,17 @@ body.immersive #stage { margin: 0; }
 body.immersive.pwa:not(.idle) .wallpaper { opacity: 0; }
 body.immersive.pwa:not(.idle), html:has(> body.immersive.pwa:not(.idle)) { background: var(--bg); }
 html:has(> body.pwa) { background: var(--bg); }
-body.immersive #screen { border-radius: 0; box-shadow: none; }
+body.immersive #screen { border-radius: 10px; box-shadow: none; }   /* a small curve, like a screen */
 body.immersive .panel { top: calc(10px + env(safe-area-inset-top)); }
+/* "Cores do jogo em volta" (app.js placeAmbient): a tiny copy of the frame, blurred, fading in
+   straight lines from the picture's edges to black at the screen's edges (two masks crossed) */
+#ambient { position: absolute; inset: 0; z-index: 0; display: none; overflow: hidden; pointer-events: none;
+  -webkit-mask-image: var(--amb-mx), var(--amb-my); mask-image: var(--amb-mx), var(--amb-my);
+  -webkit-mask-composite: source-in; mask-composite: intersect; }
+#ambient canvas { position: absolute; filter: blur(var(--amb-blur, 40px)) saturate(1.5); opacity: .9; }
+body.ambient:not(.idle) #ambient { display: block; }
+body.ambient:not(.idle) #stage { background: #000; }
+body.ambient:not(.idle) #screen { box-shadow: none; }
 .mini { position: absolute; top: calc(10px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right));
   display: none; gap: 2px; padding: 4px; border-radius: 16px; z-index: 5; transition: opacity .3s; }
 body.immersive:not(.idle) .mini { display: flex; opacity: 0; pointer-events: none; }
@@ -447,6 +456,10 @@ body.adjusting .mini, body.adjusting .hud, body.adjusting .overlay { display: no
 .save-head:focus-visible { outline: 2px solid var(--accent, #8b5cf6); outline-offset: -2px; }
 .saves-fold-row { justify-content: flex-end; margin: 4px 0 -4px; }
 .small-btn { font-size: 12px; padding: 4px 10px; }
+.me-pic { display: flex; gap: 14px; align-items: center; margin: 6px 0 12px; }
+.me-pic img { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; background: var(--glass-border); flex: none; }
+.me-pic-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.me-pic .row { margin-top: 4px; }
 .saves-console { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); margin-right: auto; }
 .saves-console select { font: inherit; font-size: 12px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--glass-border);
   background: var(--field-2, transparent); color: var(--text, inherit); max-width: 200px; }

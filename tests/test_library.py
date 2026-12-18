@@ -6,6 +6,8 @@ import json
 import os
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -16,6 +18,15 @@ from screenbridge import library as L  # noqa: E402
 from screenbridge.console_ui import __main__ as menu  # noqa: E402
 from screenbridge.console_ui import thumbs as T  # noqa: E402
 from screenbridge.console_ui.render import Canvas  # noqa: E402
+
+
+def wait_for(cond, limit: float = 5.0) -> None:
+    """The link/code screens work in a thread: wait until it is done."""
+    end = time.monotonic() + limit
+    while not cond():
+        if time.monotonic() > end:
+            raise AssertionError("timed out")
+        time.sleep(0.01)
 
 
 def touch(path: Path, data: bytes = b"x") -> Path:
@@ -344,19 +355,50 @@ class TestMenuScreen(unittest.TestCase):
     def test_players_choice_and_hide(self):
         a = self.app()
         g = a.game_view()[0]
-        a.act("start")
-        a.act("down")  # Jogadores
+        a.act("start")  # Ajustes, on Jogadores
         a.act("right")  # automatic -> 1
         self.assertEqual((g["players"], g["source"]), (1, "voce"))
         self.assertNotIn(g, a.game_view())  # one player: off the list
         a.act("back")
         g2 = a.game_view()[0]
         a.act("start")
-        a.act("down")
-        a.act("down")  # Tirar da lista
+        a.act("down")  # Aparece na lista: Sim
         a.act("ok")
         self.assertTrue(g2["hidden"])
         self.assertNotIn(g2, a.game_view())
+        self.assertIsNone(a.g_menu)  # it left the list: the panel closes
+
+    def test_start_panel_holds_settings_only_in_two_groups(self):
+        a = self.app()
+        g = a.game_view()[0]
+        groups = a.game_option_groups(g)
+        self.assertEqual([h for h, _ in groups], ["Este jogo", "Lista de jogos", "Som"])
+        keys = [k for k, _l, _v in a.game_options(g)]
+        self.assertEqual(keys, ["players", "hide", "sys", "all", "rescan", "music"])   # playing is A, never here
+        self.assertEqual([k for k, _l, _v in a.game_options(None)], ["sys", "all", "rescan", "music"])
+        a.act("x")      # X (blue) opens Ajustes
+        self.assertEqual(a.g_menu, 0)
+        a.draw(Canvas(menu.W, menu.H))
+        a.act("x")      # X again closes it
+        self.assertIsNone(a.g_menu)
+
+    def test_link_cable_games_offer_the_cable_on_a(self):
+        a = self.app()
+        a.act("left")  # Outro console
+        g = a.game_view()[0]
+        self.assertTrue(g["link"])
+        a.act("ok")
+        self.assertEqual(a.screen, "gplay")
+        self.assertEqual([c["key"] for c in menu.gamemenu.play_cards(g)], ["solo", "cable"])
+        a.draw(Canvas(menu.W, menu.H))
+        a.gp_sel = 1
+        with mock.patch.object(a, "friends_store", return_value=None):
+            a.act("ok")       # no friends: a hint, stays on the list
+        self.assertEqual(a.screen, "games")
+        a.act("ok")
+        a.gp_sel = 1
+        a.act("ok")           # the demo has friends: choose who to call
+        self.assertEqual((a.screen, a.f_link[0]), ("flink", g))
 
     def test_play_in_demo_only_warns(self):
         a = self.app()
@@ -372,8 +414,8 @@ class TestMenuScreen(unittest.TestCase):
         a.ctl.lobby.return_value = None
         a.st.update(running=True, room_on=True)
         with mock.patch.object(menu.library, "can_launch", return_value=True):
-            a.act("start")
-            self.assertTrue(a.act("ok"))  # 2P with the room open: the lobby, not the game yet
+            # 2P with the room open: the lobby, not the game yet
+            self.assertFalse(a.try_launch(a.game_view()[0]))
         self.assertIsNone(a.launch)
         self.assertEqual(a.g_wait.game["name"], "Contra")
         a.draw(Canvas(menu.W, menu.H))
@@ -383,8 +425,7 @@ class TestMenuScreen(unittest.TestCase):
         self.assertIsNone(a.g_wait)
         self.assertEqual(a.screen, "games")
         with mock.patch.object(menu.library, "can_launch", return_value=True):
-            a.act("start")
-            a.act("ok")
+            a.try_launch(a.game_view()[0])
             a.g_wait.seated = 2           # a guest took P2
             self.assertFalse(a.act("ok"))
         self.assertEqual(a.launch["name"], "Contra")
@@ -449,10 +490,16 @@ class TestJogarJunto(unittest.TestCase):
         a.act("back")
         a.act("ok")
         a.gp_sel = 3                                  # Alguém do seu lado: lobby + a code
-        with mock.patch.object(a, "run_bg") as bg:
+
+        def host():
+            a.q_code = "ABCDEF"
+            return True, ""
+        with mock.patch.object(a, "cloud", return_value=object()), \
+                mock.patch.object(a, "_quick_host", side_effect=host):
             a.act("ok")
-        bg.assert_called_once_with(a._quick_host)
+            wait_for(lambda: not a.share.get("busy"))
         self.assertEqual((a.screen, a.share), ("share", {"kind": "code"}))
+        self.assertEqual(a.q_code, "ABCDEF")
         self.assertIs(a.g_wait.game, g)
         a.draw(c)
         a.act("back")
@@ -498,6 +545,77 @@ class TestJogarJunto(unittest.TestCase):
             a.act("y")
         no.assert_called_once_with("a1b2c3d4e5f60718")
 
+    def test_no_invites_stays_on_join(self):
+        a = self.app()
+        a.screen, a.jn_sel = "join", 1
+        a.act("ok")                                   # nothing to answer: a hint, no empty list
+        self.assertEqual(a.screen, "join")
+        self.assertIn("Nenhum convite", a.toast[0])
+        a.draw(Canvas(menu.W, menu.H))
+
+    def test_code_failure_shows_on_the_screen_and_a_tries_again(self):
+        a = self.app()
+        a.screen = "games"
+        a.q_code = ""
+        with mock.patch.object(a, "cloud", return_value=None):
+            a._start_code()
+            wait_for(lambda: not a.share.get("busy"))
+        self.assertEqual(a.screen, "share")
+        self.assertIn("não está configurado", a.share["error"])
+        a.draw(Canvas(menu.W, menu.H))
+        with mock.patch.object(a, "cloud", return_value=object()), \
+                mock.patch.object(a, "_quick_host", side_effect=OSError("offline")):
+            a.act("ok")                               # A: try again
+            wait_for(lambda: not a.share.get("busy"))
+        self.assertIn("internet", a.share["error"])
+        with mock.patch.object(a, "cloud", return_value=object()), \
+                mock.patch.object(a, "_quick_host", side_effect=ValueError("x")):
+            a.act("ok")
+            wait_for(lambda: not a.share.get("busy"))
+        self.assertIn("Tente de novo", a.share["error"])   # never stuck on "gerando código…"
+        a.act("back")
+        self.assertEqual(a.screen, "games")
+
+    def test_room_link_without_tailscale_points_to_the_room_page(self):
+        a = self.app()
+        a.screen = "games"
+        a.funnel_st = {"state": "missing"}
+        with mock.patch.object(a, "check_funnel"):
+            a._room_link(a.game_view()[0])
+            self.assertEqual((a.screen, a.share.get("fix")), ("share", "qr"))
+            a.draw(Canvas(menu.W, menu.H))
+            a.act("ok")                               # A: the room page, to connect
+        self.assertEqual((a.screen, a.qr_page), ("qr", len(a.qr_pages()) - 1))
+
+    def test_room_link_error_goes_back_to_the_games_not_home(self):
+        a = self.app()
+        a.screen = "games"
+        a.funnel_st = None
+        with mock.patch.object(a, "funnel", return_value=None):
+            a._room_link(a.game_view()[0])
+            wait_for(lambda: not a.share.get("busy"))
+        self.assertIn("desligada", a.share["error"])
+        a.act("back")
+        self.assertEqual(a.screen, "games")
+        self.assertIsNone(a.g_wait)
+
+    def test_leaving_while_the_room_turns_on_opens_no_lobby(self):
+        a = self.app()
+        a.screen = "games"
+        a.funnel_st = None
+        go = threading.Event()
+        f = mock.Mock()
+        f.status.side_effect = lambda: (go.wait(5), {"on": True})[1]
+        a.ctl.room_invite.return_value = {"ok": True, "url": "https://x.ts.net/#sala=a", "pin": "1234"}
+        with mock.patch.object(a, "funnel", return_value=f):
+            a._room_link(a.game_view()[0])
+            a.act("back")                             # B while "Ligando a Sala…"
+            self.assertEqual(a.screen, "games")
+            sh = a.share
+            go.set()
+            wait_for(lambda: not sh.get("busy"))
+        self.assertIsNone(a.g_wait)
+
     def test_y_enters_a_code(self):
         a = self.app()
         a.screen = "together"
@@ -515,10 +633,10 @@ class TestJogarJunto(unittest.TestCase):
             self.assertFalse(a.try_launch(g))
             lob.assert_called_once_with(g, 2)
         a.j_mode = "code"
-        with mock.patch.object(a, "open_lobby") as lob, mock.patch.object(a, "run_bg") as bg:
+        with mock.patch.object(a, "open_lobby") as lob, mock.patch.object(a, "_start_code") as code:
             self.assertFalse(a.try_launch(g))
             lob.assert_called_once()
-            bg.assert_called_once()
+            code.assert_called_once()   # the code on its own screen
         with mock.patch.object(a, "open_lobby") as lob:
             self.assertFalse(a.try_launch(dict(g, players=1)))
             lob.assert_not_called()
@@ -564,19 +682,18 @@ class TestTelegramRow(unittest.TestCase):
         a.sel = keys.index("f_me")                               # Amigos > you: nickname, presence, Telegram
         a.act("ok")
         self.assertEqual(a.screen, "fopts")
-        self.assertEqual([r[0] for r in a.fopts_rows()], ["f_nick", "f_show"])  # no bot on the hub: no Telegram row
+        self.assertEqual([r[0] for r in a.fopts_rows()], ["f_pic", "f_nick", "f_code", "f_show"])  # no bot: no Telegram row
         a.f_tg = (True, False)
-        self.assertEqual([r[0] for r in a.fopts_rows()], ["f_nick", "f_show", "f_tg"])
+        self.assertEqual([r[0] for r in a.fopts_rows()], ["f_pic", "f_nick", "f_code", "f_show", "f_tg"])
         a.run_bg = lambda fn, done_msg=None: fn()
-        a.act("down")
-        a.act("down")
+        a.o_sel = 4
         a.act("ok")
         self.assertEqual((a.screen, a.tg_url), ("tglink", "https://t.me/sb_bot?start=abc"))
         a.draw(Canvas(menu.W, menu.H))
         a.act("back")
         self.assertEqual(a.screen, "main")
         a.f_tg = (True, True)
-        a.screen, a.o_sel = "fopts", 2
+        a.screen, a.o_sel = "fopts", 4   # picture, nick, code, show, Telegram
         a.act("ok")
         cl.tg_off.assert_called_once()
         self.assertEqual(a.f_tg, (True, False))

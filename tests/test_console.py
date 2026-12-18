@@ -629,7 +629,7 @@ class TestMenu(unittest.TestCase):
         self.assertIn("conn", [k for k, *_ in self.app.items()])
         self.app.act("tab_prev")
         self.app.act("tab_prev")   # wraps to the last tab: Amigos
-        self.assertEqual([k for k, *_ in self.app.items()][-3:], ["f_add", "f_nick", "f_code"])
+        self.assertEqual([k for k, *_ in self.app.items()][-2:], ["f_add", "f_me"])
         self.app.act("tab_prev")
         self.assertEqual([k for k, *_ in self.app.items()], ["update", "diag"])
         every = {k for _n, keys in menu.TABS for k in keys}
@@ -646,7 +646,7 @@ class TestMenu(unittest.TestCase):
         self.app.act("down")
         self.assertEqual(self.app.sel, 0)
 
-    def test_friends_through_the_hub_merge_and_quick_match_row(self):
+    def test_friends_through_the_hub_merge(self):
         app = menu.MenuApp(FakeCtl(), demo=True)
 
         class Hub:
@@ -673,28 +673,30 @@ class TestMenu(unittest.TestCase):
                 break
             time.sleep(0.02)
         rows = {k: (label, v) for k, label, v in app.items()}
-        self.assertEqual(rows["friend:c1"], ("Nuvem", "online"))
+        self.assertEqual(rows["f_all"], ("Lista de amigos", "1 online"))   # Nuvem, behind the list
+        self.assertEqual([fid for fid, _f in app.fall_list()], ["c1"])
         self.assertIn("inc:c2", rows)
         self.assertEqual(rows["call:c1"][0], "Nuvem quer jogar")
-        self.assertEqual(len(rows), 6)
+        self.assertEqual(len(rows), 5)
         self.assertEqual(rows["f_me"][1], "HUB234")                 # this console's code at the hub
-        self.assertEqual(list(rows)[-3:], ["f_add", "q", "f_me"])
+        self.assertEqual(list(rows)[-2:], ["f_add", "f_me"])        # the quick-match code is in Jogos/Início
         self.assertTrue(app.friends_store().data["friends"]["c1"]["cloud"])
-        app.sel = [k for k, *_ in app.items()].index("q")
-        app.act("y")                                                  # Y: type a quick-match code
-        self.assertEqual((app.screen, app.f_mode), ("fedit", "match"))
 
     def test_friends_tab_rows_nick_and_code_editor(self):
         app = menu.MenuApp(FakeCtl(), demo=True)
         while menu.TABS[app.tab][0] != "Amigos":
             app.act("tab_next")
         keys = [k for k, *_ in app.items()]
-        self.assertEqual(keys[-3:], ["f_add", "f_nick", "f_code"])
+        self.assertEqual(keys[-2:], ["f_add", "f_me"])
         self.assertIn("inc:1122334455667788", keys)
-        self.assertIn("friend:a1b2c3d4e5f60718", keys)
-        self.assertEqual(dict((k, v) for k, _l, v in app.items())["friend:a1b2c3d4e5f60718"], "online")
-        # Meu apelido: type "Ana", "pronto" saves it
-        app.sel = keys.index("f_nick")
+        self.assertIn("f_all", keys)
+        self.assertEqual(app.fall_list()[0][0], "a1b2c3d4e5f60718")     # online and playing: on top
+        # Você > Meu apelido: type "Ana", "pronto" saves it
+        app.sel = keys.index("f_me")
+        app.act("ok")
+        self.assertEqual(app.screen, "fopts")
+        self.assertEqual([r[0] for r in app.fopts_rows()][:3], ["f_pic", "f_nick", "f_code"])
+        app.o_sel = 1
         app.act("ok")
         self.assertEqual(app.screen, "fedit")
         app.f_text = ""
@@ -705,9 +707,17 @@ class TestMenu(unittest.TestCase):
         app.act("ok")
         self.assertEqual(app.screen, "main")
         self.assertEqual(app.friends_store().me["nick"], "Ana")
-        # Adicionar amigo: codes skip I/O/0/1 and stop at 6 letters
+        # Adicionar amigo > Digitar código: codes skip I/O/0/1 and stop at 6 letters
         app.sel = keys.index("f_add")
         app.act("ok")
+        self.assertEqual(app.screen, "fnear")
+        for _ in range(100):
+            if not app.near["busy"]:
+                break
+            time.sleep(0.02)
+        app.nr_sel = len(app.near_rows()) - 1
+        app.act("ok")
+        self.assertEqual((app.screen, app.f_mode), ("fedit", "code"))
         app.f_edit = menu.ED_CHARS.index("O")
         app.act("ok")
         self.assertEqual(app.f_text, "")
@@ -775,14 +785,22 @@ class TestMenu(unittest.TestCase):
         rows = app.system_counts()
         self.assertEqual(rows[0][0], None)
         self.assertEqual(rows[0][2], sum(n for _s, _l, n in rows[1:]))
-        # X: one console
-        app.act("x")
+        # X: Ajustes › Console: one console
+
+        def console_chooser():
+            app.act("x")
+            keys = [k for k, _l, _v in app.game_options(app.game_view()[0])]
+            app.g_menu = keys.index("sys")
+            app.act("ok")
+            self.assertIsNone(app.g_menu)
+            self.assertIsNotNone(app.g_sys_pick)
+        console_chooser()
         snes = next(i for i, r in enumerate(rows) if r[0] == "snes")
         app.g_sys_pick = snes
         app.act("ok")
         self.assertEqual({g["system"] for g in app.game_view()}, {"snes"})
         self.assertEqual(len(app.game_view()), rows[snes][2])
-        app.act("x")
+        console_chooser()
         app.g_sys_pick = 0
         app.act("ok")
         self.assertIsNone(app.g_sys)

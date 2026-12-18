@@ -24,13 +24,23 @@ INCLUDE = ["server", "client", "config", "scripts", "docs", "tests", "README.md"
 STAGING = "/tmp/screenbridge-upload"
 
 
+def _skip(ti: tarfile.TarInfo):
+    """No caches, and from config/ only the shipped defaults: a friends.json or cloud.json made
+    while testing on this PC must never land on a console."""
+    if "__pycache__" in ti.name:
+        return None
+    if ti.name.startswith("config/") and not ti.name.endswith(".default"):
+        return None
+    return ti
+
+
 def build_tar() -> bytes:
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         for name in INCLUDE:
             p = ROOT / name
             if p.exists():
-                tar.add(p, arcname=name, filter=lambda ti: None if "__pycache__" in ti.name else ti)
+                tar.add(p, arcname=name, filter=_skip)
     return buf.getvalue()
 
 

@@ -32,6 +32,7 @@ from .qr import QrCode
 from .render import Canvas, font, mix
 from .thumbs import Loader
 from . import lobby as lobby_mod
+from . import faces as faces_mod
 from . import together
 from . import gamemenu
 from .. import netplay
@@ -315,6 +316,32 @@ TABS = (("Início", ("power", "join", "games", "qr", "quit")),
         ("Amigos", ()))   # rows from friends.json: see friend_items()
 TAB_ICONS = ("home", "link", "image", "sliders", "people")
 FRIEND_ROWS = 6  # what fits in the sheet
+
+
+def ago(ts) -> str:
+    """"agora", "há 5 min", "há 3 h", "ontem", "há 4 dias", or the date."""
+    if not ts:
+        return ""
+    d = max(0, time.time() - float(ts))
+    if d < 120:
+        return "agora"
+    if d < 3600:
+        return f"há {int(d // 60)} min"
+    if d < 86400:
+        return f"há {int(d // 3600)} h"
+    if d < 2 * 86400:
+        return "ontem"
+    if d < 7 * 86400:
+        return f"há {int(d // 86400)} dias"
+    return "em " + day(ts)
+
+
+def day(ts) -> str:
+    return time.strftime("%d/%m/%Y", time.localtime(float(ts or 0)))
+
+
+def day_time(ts) -> str:
+    return ago(ts) + time.strftime(" (%d/%m, %H:%M)", time.localtime(float(ts)))
 BANNER_S = 12.0   # an invitation's banner stays this long (the call itself lasts longer)
 ANIM = 0.32  # tab slide and selection pill, seconds
 CONN_LABELS = {"wifi": "Wi-Fi", "ethernet": "Cabo de rede", "usb": "Cabo USB", "hotspot": "Rede do console"}
@@ -473,6 +500,14 @@ class MenuApp:
         self.lm_sel = 0        # the lobby's "Chamar mais gente" (gamemenu.MORE)
         self.share = None      # link + PIN or a code, big: {"kind", "url", "pin", "error"}
         self.jn_sel = self.ji_sel = 0   # "Entrar numa partida", its list of invites
+        self.near = {"busy": False, "rows": [], "sent": set()}   # "Adicionar amigo": consoles nearby
+        self.nr_sel = 0
+        self.f_near_sock = None
+        self.fl_kind, self.fl_sel = "friends", 0   # the list behind a row of the Amigos tab
+        self.fa_sel, self.fa_query, self.fa_edit = 0, "", None   # "Lista de amigos": choice, search
+        self.fp_fid = None         # the friend whose profile is open
+        self.pic_sel = 0           # "Minha foto": the chosen ready-made picture
+        self.faces = faces_mod.Faces(fetch=self._fetch_face, on_ready=self._faces_ready)
         self.gp_thumbs = Loader(44, 44, on_ready=self._redraw)
         self.j_mode = None     # how the next game is shared: None / friends / link / code
         self.j_game = None     # friends: the game whose invitations are being marked
@@ -557,6 +592,9 @@ class MenuApp:
         self.f_server = None
         self.f_cloud = None        # cloud.Cloud when a friends hub is configured
         self.f_cloud_code = ""     # this console's code at the hub
+        self.f_cloud_id = ""       # and its id there
+        self.f_prev = None         # (friends, incoming) at the last poll: who accepted my request
+        self.f_started = time.monotonic()
         self.f_tg = (False, False)  # (the hub has a Telegram bot, invitations go to my Telegram)
         self.tg_url = ""           # the link shown on the "tglink" screen
         self.f_cloud_next = 0.0
@@ -580,10 +618,25 @@ class MenuApp:
             if self.demo:
                 with self.fr.edit() as d:
                     d["me"]["nick"], d["me"]["code"] = "Mariana", "K7PX4M"
-                    d["friends"] = {"a1b2c3d4e5f60718": {"nick": "Lucas", "host": "100.64.0.2", "since": 0},
-                                    "0f1e2d3c4b5a6978": {"nick": "Bia", "host": "100.64.0.3", "since": 0}}
+                    now = int(time.time())
+                    d["me"]["avatar"] = "preset:flor"
+                    d["friends"] = {
+                        "a1b2c3d4e5f60718": {"nick": "Lucas", "host": "100.64.0.2", "since": now - 86400 * 40,
+                                             "avatar": "preset:foguete", "seen_at": now,
+                                             "playing": {"name": "Street Fighter II", "system": "snes"}},
+                        "0f1e2d3c4b5a6978": {"nick": "Bia", "host": "100.64.0.3", "since": now - 86400 * 95,
+                                             "avatar": "preset:gato", "seen_at": now - 3600 * 5},
+                        "5e5e5e5e5e5e5e5e": {"nick": "Teo", "host": "100.64.0.5", "since": now - 86400 * 12,
+                                             "avatar": "", "seen_at": now - 120},
+                        "7a7a7a7a7a7a7a7a": {"nick": "Duda", "host": "100.64.0.6", "since": now - 86400 * 3,
+                                             "avatar": "preset:estrela", "seen_at": now - 86400 * 3}}
+                    d["history"] = {"0f1e2d3c4b5a6978": [
+                        {"game": "Contra III", "system": "snes", "t": now - 86400 * 30},
+                        {"game": "Sonic 2", "system": "megadrive", "t": now - 86400 * 9},
+                        {"game": "Mario Kart", "system": "snes", "t": now - 86400 * 2}]}
                     d["incoming"] = {"1122334455667788": {"nick": "Rafa", "host": "100.64.0.4", "t": time.time()}}
-                self.f_pres = {"a1b2c3d4e5f60718": "online", "0f1e2d3c4b5a6978": "away"}
+                self.f_pres = {"a1b2c3d4e5f60718": "online", "0f1e2d3c4b5a6978": "away",
+                               "5e5e5e5e5e5e5e5e": "online", "7a7a7a7a7a7a7a7a": "away"}
         return self.fr
 
     def friend_items(self) -> list:
@@ -592,30 +645,401 @@ class MenuApp:
         if not fr:
             return [("f_none", "Amigos indisponíveis", "")]
         d, me = fr.data, fr.me
+        # news first, one row per kind: the one itself when alone, "N ..." opening a list when more
         rows = []
-        for fid, cl in d.get("calls", {}).items():
+        calls, reqs = self.call_rows(), self.request_rows()
+        if len(calls) == 1:
+            rows.append(calls[0])
+        elif calls:
+            rows.append(("f_calls", f"{len(calls)} convites para jogar", "A ver"))
+        if len(reqs) == 1:
+            rows.append(reqs[0])
+        elif reqs:
+            rows.append(("f_reqs", f"{len(reqs)} pedidos de amizade", "A ver"))
+        # then one row for every friend: the list (online first, pictures, games) opens from it
+        n = len(d.get("friends", {}))
+        on = self.online_friends_n()
+        rows.append(("f_all", "Lista de amigos",
+                     (f"{on} online" if on else "ninguém online") if n else "nenhum ainda"))
+        # the quick-match code lives in Jogos ("Alguém do seu lado") and Início ("Digitar código")
+        return rows + [("f_add", "Adicionar amigo", ""), ("f_me", f"Você: {me.get('nick', '')}", self.my_code() or "…")]
+
+    def new_friend_code(self) -> None:
+        """Another friend code; the old one stops working (requests already sent stay)."""
+        if self.cloud():
+            self.run_bg(lambda: (True, f"Código novo: {self._cloud_new_code()}. O anterior não vale mais."))
+        else:
+            self.notify(f"Código novo: {self.friends_store().regenerate_code()}. O anterior não vale mais.", OK)
+
+    def my_code(self) -> str:
+        """The friend code to give: the hub's when it is on, otherwise this console's own."""
+        fr = self.friends_store()
+        return self.f_cloud_code if self.cloud() else (fr.me.get("code", "") if fr else "")
+
+    def call_rows(self) -> list:
+        """[(key, label, value)]: friends calling to play."""
+        from ..friends import LINK_TEXT
+        fr = self.friends_store()
+        rows = []
+        for fid, cl in (fr.data.get("calls", {}) if fr else {}).items():
             if cl.get("link"):
-                from ..friends import LINK_TEXT
                 game = (cl.get("game") or {}).get("name") or "um jogo"
                 rows.append(("call:" + fid, f"{cl.get('nick', 'Amigo')}: cabo link em {game}",
                              LINK_TEXT.get(self.f_match.get(fid), "conferindo…")))
             else:
-                rows.append(("call:" + fid, f"{cl.get('nick', 'Amigo')} quer jogar", "A entrar"))
-        for fid, rq in d.get("incoming", {}).items():
-            rows.append(("inc:" + fid, f"{rq.get('nick', 'Amigo')} quer ser seu amigo", "A aceitar"))
-        for fid, f in sorted(d.get("friends", {}).items(), key=lambda kv: kv[1].get("nick", "").lower()):
-            rows.append(("friend:" + fid, f.get("nick", "Amigo"), self._friend_status(fid, f, PRESENCE_TEXT)))
-        room = FRIEND_ROWS - 3
-        if len(rows) > room:
-            rows = rows[:room - 1] + [("f_more", f"+{len(rows) - room + 1} amigos", "")]
+                game = (cl.get("game") or {}).get("name")
+                rows.append(("call:" + fid, f"{cl.get('nick', 'Amigo')} quer jogar" + (f" {game}" if game else ""),
+                             "A entrar"))
+        return rows
+
+    def request_rows(self) -> list:
+        """[(key, label, value)]: friend requests waiting for my A."""
+        fr = self.friends_store()
+        inc = fr.data.get("incoming", {}) if fr else {}
+        return [("inc:" + fid, f"{rq.get('nick', 'Amigo')} quer ser seu amigo", "A aceitar")
+                for fid, rq in sorted(inc.items(), key=lambda kv: kv[1].get("t", 0))]
+
+    def friend_rows(self) -> list:
+        """[(key, nick, status)]: every friend, online first, then by nickname."""
+        from ..friends import PRESENCE_TEXT
+        fr = self.friends_store()
+        items = (fr.data.get("friends", {}) if fr else {}).items()
+        items = sorted(items, key=lambda kv: (self.f_pres.get(kv[0]) != "online", kv[1].get("nick", "").lower()))
+        return [("friend:" + fid, f.get("nick", "Amigo"), self._friend_status(fid, f, PRESENCE_TEXT))
+                for fid, f in items]
+
+    # -- a list behind a row of the tab: calls, requests or every friend ----------------------
+    FLIST_TITLES = {"calls": "Convites para jogar", "reqs": "Pedidos de amizade", "friends": "Seus amigos"}
+    FLIST_EMPTY = {"calls": "Nenhum convite agora.", "reqs": "Nenhum pedido agora.", "friends": "Nenhum amigo ainda."}
+
+    def flist_rows(self) -> list:
+        return {"calls": self.call_rows, "reqs": self.request_rows, "friends": self.friend_rows}[self.fl_kind]()
+
+    def open_flist(self, kind: str) -> None:
+        self.screen, self.fl_kind, self.fl_sel = "flist", kind, 0
+
+    def _act_flist(self, action: str) -> bool:
+        rows = self.flist_rows()
+        n = len(rows)
+        if action == "back":
+            self.screen = "main"
+        elif action in ("up", "down") and n:
+            self.fl_sel = (self.fl_sel + (1 if action == "down" else -1)) % n
+        elif action in ("ok", "y") and n:
+            key = rows[self.fl_sel % n][0]
+            self.screen = "main"
+            self._act_friends(key, action)
+            if self.screen == "main":   # still here: back to the list while it has something
+                self.screen = "flist" if (len(self.flist_rows()) or self.fl_kind == "friends") else "main"
+        return True
+
+    def _draw_flist(self, c: Canvas, P: dict) -> None:
+        c.fill(P["BG"])
+        rows = self.flist_rows()
+        c.text(20, 14, self.FLIST_TITLES[self.fl_kind], 20, P["TEXT"], P["BG"])
+        if rows:
+            c.text(620, 18, str(len(rows)), 16, P["MUTED"], P["BG"], align="right")
+        else:
+            c.text(320, 200, self.FLIST_EMPTY[self.fl_kind], 16, P["MUTED"], P["BG"], align="center")
+        sel = self.fl_sel % max(1, len(rows))
+        top = max(0, min(sel - 3, len(rows) - 7))
+        for i in range(top, min(len(rows), top + 7)):
+            key, label, value = rows[i]
+            y = 56 + (i - top) * 52
+            on = i == sel
+            bg = mix(P["PANEL"], gamemenu.PINK, 0.18) if on else P["PANEL"]
+            c.round_rect(20, y, 600, 46, gamemenu.PINK if on else P["LINE"], 14)
+            c.round_rect(22 if on else 21, y + (2 if on else 1), 596 if on else 598, 42 if on else 44, bg, 12)
+            btn, _, rest = value.partition(" ")
+            if btn in ("A", "B", "X", "Y") and rest:
+                vw = c.text(604, y + 14, rest, 14, P["ACCENT"], bg, align="right")
+                draw_button(c, 604 - vw - 6 - 12, y + 23, btn, bg, 24)
+            else:
+                col = OK if value == "online" else P["MUTED"]
+                c.text(604, y + 14, value, 14, col, bg, align="right", max_w=230)
+            c.text(36, y + 12, label, 16, P["TEXT"], bg, max_w=330)
+        hint = {"calls": "Cima/Baixo Escolher   A Entrar   Y Recusar   B Voltar",
+                "reqs": "Cima/Baixo Escolher   A Aceitar   Y Recusar   B Voltar",
+                "friends": "Cima/Baixo Escolher   A Chamar para jogar   Y Tirar   B Voltar"}[self.fl_kind]
+        gamemenu.footer(c, P, draw_hint, hint if rows else "B Voltar")
+
+    # -- "Lista de amigos": online first, pictures, what they play; Y searches -------------------
+    def _faces_ready(self) -> None:
+        self.dirty = True
+
+    def _fetch_face(self, fid: str, h: str):
+        """A friend's own picture: from its console (same network or Tailscale) or the hub."""
+        import base64
+        fr = self.friends_store()
+        f = (fr.data["friends"].get(fid) if fr else None) or {}
+        if f.get("host"):
+            st, r = friends_post(f["host"], "/friends/avatar", {"id": fr.me["id"]})
+            if st == 200 and r.get("png"):
+                return base64.b64decode(r["png"])
+        cl = self.cloud()
+        if f.get("cloud") and cl:
+            return cl.avatar_get(fid, h)
+        return None
+
+    def fall_list(self) -> list:
+        """[(fid, friend)] online first (playing first among them), then by nickname; filtered."""
+        fr = self.friends_store()
+        items = list((fr.data.get("friends", {}) if fr else {}).items())
+        q = self.fa_query.strip().lower()
+        if q:
+            items = [kv for kv in items if q in kv[1].get("nick", "").lower()]
+
+        def order(kv):
+            fid, f = kv
+            on = self.f_pres.get(fid) == "online"
+            return (not on, not (on and f.get("playing")), f.get("nick", "").lower())
+        return sorted(items, key=order)
+
+    def open_fall(self) -> None:
+        self.screen, self.fa_sel, self.fa_query, self.fa_edit = "fall", 0, "", None
+        self.f_next_poll = 0.0   # fresh presence now
+
+    def _act_fall(self, action: str) -> bool:
+        if self.fa_edit is not None:   # the search line
+            n = len(ED_CHARS)
+            if action in ("left", "right"):
+                self.fa_edit = (self.fa_edit + (1 if action == "right" else -1)) % n
+            elif action == "ok":
+                ch = ED_CHARS[self.fa_edit]
+                if ch == "pronto":
+                    self.fa_edit = None
+                elif len(self.fa_query) < 16:
+                    self.fa_query += ch.lower()
+                    self.fa_sel = 0
+            elif action == "y":
+                self.fa_query, self.fa_sel = self.fa_query[:-1], 0
+            elif action == "back":
+                self.fa_query, self.fa_edit, self.fa_sel = "", None, 0
+            elif action in ("up", "down"):
+                self.fa_edit = None
+                return self._act_fall(action)
+            return True
+        rows = self.fall_list()
+        n = len(rows)
+        if action == "back":
+            if self.fa_query:
+                self.fa_query, self.fa_sel = "", 0
+            else:
+                self.screen = "main"
+        elif action in ("up", "down") and n:
+            self.fa_sel = (self.fa_sel + (1 if action == "down" else -1)) % n
+        elif action == "y":
+            self.fa_edit = 0
+        elif action == "ok" and n:
+            self.fp_fid = rows[self.fa_sel % n][0]
+            self.screen = "fprof"
+        elif action == "ok":
+            self.open_near()
+        return True
+
+    def friend_line(self, fid: str, f: dict) -> tuple:
+        """(text, colour kind) under a friend's name: playing / online / last seen."""
+        pres = self.f_pres.get(fid)
+        p = f.get("playing")
+        if pres == "online" and p and p.get("name"):
+            sys_ = self.system_short(p.get("system", ""))
+            return "jogando " + p["name"] + (f" ({sys_})" if sys_ else ""), "play"
+        if pres == "online":
+            return "online agora", "on"
+        seen = f.get("seen_at")
+        if pres == "off":
+            return "ScreenBridge desligado" + (f" · visto {ago(seen)}" if seen else ""), "off"
+        return (f"visto {ago(seen)}" if seen else "offline"), "off"
+
+    def _draw_fall(self, c: Canvas, P: dict) -> None:
+        c.fill(P["BG"])
+        rows = self.fall_list()
+        fr = self.friends_store()
+        total = len(fr.data.get("friends", {})) if fr else 0
+        on = self.online_friends_n()
+        c.text(20, 14, "Seus amigos", 20, P["TEXT"], P["BG"])
+        c.text(620, 18, f"{on} online · {total} {'amigo' if total == 1 else 'amigos'}", 16, P["MUTED"], P["BG"],
+               align="right")
+        # the search bar
+        c.round_rect(20, 50, 600, 34, P["LINE"], 17)
+        c.round_rect(21, 51, 598, 32, P["PANEL"], 16)
+        if self.fa_query or self.fa_edit is not None:
+            c.text(40, 58, "Buscar: " + (self.fa_query or "") + ("_" if self.fa_edit is not None else ""), 16,
+                   P["ACCENT"], P["PANEL"], max_w=440)
+        else:
+            c.text(40, 58, "Buscar amigo", 16, P["MUTED"], P["PANEL"])
+        draw_button(c, 588, 67, "Y", P["PANEL"], 24)
         if not rows:
-            rows.append(("f_empty", "Nenhum amigo ainda", ""))
-        if self.cloud():
-            return rows + [("f_add", "Adicionar amigo", ""),
-                           ("q", "Partida rápida (código)", self.q_code or ""),
-                           ("f_me", me.get("nick", ""), self.f_cloud_code or "…")]
-        return rows + [("f_add", "Adicionar amigo", ""), ("f_nick", "Meu apelido", me.get("nick", "")),
-                       ("f_code", "Meu código", me.get("code", ""))]
+            msg = (f"Nenhum amigo com \"{self.fa_query}\"." if self.fa_query else
+                   "Nenhum amigo ainda. A abre Adicionar amigo.")
+            c.text(320, 220, msg, 16, P["MUTED"], P["BG"], align="center", max_w=560)
+        sel = self.fa_sel % max(1, len(rows))
+        shown = 5
+        top = max(0, min(sel - 2, len(rows) - shown))
+        for i in range(top, min(len(rows), top + shown)):
+            fid, f = rows[i]
+            y = 96 + (i - top) * 64
+            on_ = i == sel
+            bg = mix(P["PANEL"], gamemenu.PINK, 0.18) if on_ else P["PANEL"]
+            c.round_rect(20, y, 600, 58, gamemenu.PINK if on_ else P["LINE"], 14)
+            c.round_rect(22 if on_ else 21, y + (2 if on_ else 1), 596 if on_ else 598, 54 if on_ else 56, bg, 12)
+            self.faces.draw(c, 54, y + 29, f.get("avatar", ""), f.get("nick", "?"), 42, bg, text_mid, fid=fid)
+            online = self.f_pres.get(fid) == "online"
+            if online:   # a green dot on the picture
+                c.round_rect(68, y + 38, 14, 14, bg, 7)
+                c.round_rect(70, y + 40, 10, 10, OK, 5)
+            c.text(88, y + 8, f.get("nick", "Amigo"), 16, P["TEXT"], bg, max_w=500)
+            line, kind = self.friend_line(fid, f)
+            col = {"play": P["ACCENT"], "on": OK}.get(kind, P["MUTED"])
+            c.text(88, y + 32, line, 14, col, bg, max_w=500)
+        if len(rows) > shown:
+            c.text(620, 418, f"{sel + 1}/{len(rows)}", 14, P["MUTED"], P["BG"], align="right")
+        if self.fa_edit is not None:
+            self._draw_letters(c, 380, self.fa_edit)
+            gamemenu.footer(c, P, draw_hint, "Esq/Dir Letra   A Pôr   Y Apagar   B Limpar")
+        else:
+            gamemenu.footer(c, P, draw_hint, "Cima/Baixo Escolher   A Ver perfil   Y Buscar   B Voltar" if rows
+                            else "A Adicionar amigo   Y Buscar   B Voltar")
+
+    # -- a friend's profile -------------------------------------------------------------------
+    def _act_fprof(self, action: str) -> bool:
+        fr = self.friends_store()
+        fid = self.fp_fid
+        if not fr or fid not in fr.data.get("friends", {}):
+            self.screen = "fall"
+            return True
+        if action == "back":
+            self.screen = "fall"
+        elif action in ("ok", "y"):
+            self.screen = "main"
+            self._act_friends("friend:" + fid, action)
+            if self.screen == "main":
+                gone = fid not in self.friends_store().data.get("friends", {})
+                self.screen = "fall" if gone else "fprof"
+        return True
+
+    def _draw_fprof(self, c: Canvas, P: dict) -> None:
+        c.fill(P["BG"])
+        fr = self.friends_store()
+        fid = self.fp_fid
+        f = (fr.data.get("friends", {}).get(fid) if fr else None) or {}
+        self.faces.draw(c, 112, 140, f.get("avatar", ""), f.get("nick", "?"), 150, P["BG"], text_mid,
+                        ring=OK if self.f_pres.get(fid) == "online" else None, fid=fid)
+        x = 214
+        c.text(x, 70, f.get("nick", "Amigo"), 30, P["TEXT"], P["BG"], max_w=400)
+        line, kind = self.friend_line(fid, f)
+        if kind == "off":   # the when goes on the line below
+            line = "ScreenBridge desligado" if self.f_pres.get(fid) == "off" else "offline"
+        col = {"play": P["ACCENT"], "on": OK}.get(kind, P["MUTED"])
+        c.text(x, 114, line[0].upper() + line[1:], 16, col, P["BG"], max_w=400)
+        seen = f.get("seen_at")
+        if kind != "off" or not seen:
+            c.text(x, 144, "Última conexão: " + ("agora" if kind != "off" else "ainda não vista"), 16,
+                   P["MUTED"], P["BG"], max_w=400)
+        else:
+            c.text(x, 144, "Última conexão: " + day_time(seen), 16, P["MUTED"], P["BG"], max_w=400)
+        since = f.get("since")
+        c.text(x, 174, ("Amigos desde " + day(since)) if since else "Amigos", 16, P["MUTED"], P["BG"], max_w=400)
+        # games together
+        hist = list(reversed((fr.data.get("history", {}) if fr else {}).get(fid, [])))
+        c.text(20, 238, "Jogaram juntos", 20, P["TEXT"], P["BG"])
+        if hist:
+            c.text(620, 242, f"{len(hist)} {'vez' if len(hist) == 1 else 'vezes'}", 16, P["MUTED"], P["BG"],
+                   align="right")
+            for i, h in enumerate(hist[:4]):
+                y = 272 + i * 40
+                c.round_rect(20, y, 600, 34, P["PANEL"], 10)
+                sys_ = self.system_short(h.get("system", ""))
+                c.text(36, y + 8, h.get("game", "Jogo") + (f" · {sys_}" if sys_ else ""), 16, P["TEXT"],
+                       P["PANEL"], max_w=420)
+                c.text(604, y + 9, day(h.get("t", 0)), 14, P["MUTED"], P["PANEL"], align="right")
+        else:
+            c.text(20, 276, "Ainda não jogaram juntos. A chama para jogar.", 16, P["MUTED"], P["BG"])
+        gamemenu.footer(c, P, draw_hint, "A Chamar para jogar   Y Tirar da lista   B Voltar")
+
+    # -- "Minha foto": a ready-made one, or my own from the phone/PC page or Telegram ---------
+    def open_fpic(self) -> None:
+        names = faces_mod.presets()
+        cur = str(self.friends_store().me.get("avatar") or "")
+        self.pic_sel = names.index(cur[7:]) if cur.startswith("preset:") and cur[7:] in names else 0
+        self.screen = "fpic"
+
+    def _act_fpic(self, action: str) -> bool:
+        names = faces_mod.presets()
+        n = len(names) + 1   # the last cell: no picture (the initial)
+        cols = 6
+        if action == "back":
+            self.screen = "fopts"
+        elif action == "left":
+            self.pic_sel = (self.pic_sel - 1) % n
+        elif action == "right":
+            self.pic_sel = (self.pic_sel + 1) % n
+        elif action in ("up", "down"):
+            self.pic_sel = (self.pic_sel + (cols if action == "down" else -cols)) % n
+        elif action == "ok":
+            ref = ("preset:" + names[self.pic_sel]) if self.pic_sel < len(names) else ""
+            self.set_my_avatar(ref)
+            self.notify("Foto escolhida" if ref else "Sem foto: aparece a sua inicial", OK)
+            self.screen = "fopts"
+        return True
+
+    def set_my_avatar(self, ref: str) -> None:
+        fr = self.friends_store()
+        with fr.edit() as d:
+            d["me"]["avatar"], d["me"]["avatar_dirty"] = ref, True   # the hub hears it next sync
+        self.f_cloud_next = 0.0
+
+    def _sync_avatar(self, cl, hub_me: dict) -> None:
+        """My picture, one place of truth: a change made here goes up; one made elsewhere (the
+        Telegram bot) comes down. The hub's time decides, never this console's clock."""
+        fr = self.friends_store()
+        me = fr.me
+        ref = str(me.get("avatar") or "")
+        if me.get("avatar_dirty"):
+            png = fr.own_picture() if ref.startswith("img:") else None
+            r = cl.set_avatar(ref, png)
+            with fr.edit() as d:
+                d["me"]["avatar_dirty"], d["me"]["avatar_hub_t"] = False, int(r.get("t") or 0)
+            return
+        hub_ref, hub_t = str(hub_me.get("avatar") or ""), int(hub_me.get("avatar_t") or 0)
+        if hub_t <= int(me.get("avatar_hub_t") or 0) or hub_ref == ref:
+            if hub_t > int(me.get("avatar_hub_t") or 0):
+                with fr.edit() as d:
+                    d["me"]["avatar_hub_t"] = hub_t
+            return
+        if hub_ref.startswith("img:"):
+            data = cl.avatar_get(hub_me.get("id", ""), hub_ref[4:])
+            if not data or faces_mod.save_own(data) != hub_ref:
+                return
+        with fr.edit() as d:
+            d["me"]["avatar"], d["me"]["avatar_hub_t"] = faces_mod.clean_ref(hub_ref) or hub_ref, hub_t
+        self.faces.cache.clear()
+        self.notify("Sua foto de perfil mudou", OK)
+
+    def _draw_fpic(self, c: Canvas, P: dict) -> None:
+        c.fill(P["BG"])
+        c.text(20, 14, "Minha foto", 20, P["TEXT"], P["BG"])
+        names = faces_mod.presets()
+        fr = self.friends_store()
+        nick = fr.me.get("nick", "?")
+        cells = [("preset:" + nm) for nm in names] + [""]
+        for i, ref in enumerate(cells):
+            col, row = i % 6, i // 6
+            cx, cy = 70 + col * 100, 86 + row * 80
+            on = i == self.pic_sel % len(cells)
+            if on:
+                c.round_rect(cx - 38, cy - 38, 76, 76, gamemenu.PINK, 20)
+                c.round_rect(cx - 35, cy - 35, 70, 70, P["BG"], 18)
+            self.faces.draw(c, cx, cy, ref, nick, 60, P["BG"], text_mid)
+        own = str(fr.me.get("avatar") or "").startswith("img:")
+        y = 86 + ((len(cells) - 1) // 6) * 80 + 46
+        c.round_rect(20, y, 600, 94, P["PANEL"], 14)
+        c.text(36, y + 10, "Foto sua" + (" (em uso)" if own else ""), 16, P["TEXT"], P["PANEL"])
+        lines = ["Celular ou PC: abra a página do ScreenBridge, Console > Minha foto.",
+                 "Telegram: mande a foto para o bot do ScreenBridge (com os avisos ligados)."]
+        for k, t in enumerate(lines):
+            c.text(36, y + 38 + k * 24, t, 14, P["MUTED"], P["PANEL"], max_w=570)
+        gamemenu.footer(c, P, draw_hint, "Direcionais Escolher   A Usar esta   B Voltar")
 
     # -- friends through the hub (cloud.py): when [friends] hub_url is set ----------------------
     @staticmethod
@@ -635,7 +1059,12 @@ class MenuApp:
 
     def fopts_rows(self) -> list:
         fr = self.friends_store()
-        rows = [("f_nick", "Meu apelido", fr.me.get("nick", ""), "Como você aparece para os amigos."),
+        pic = str(fr.me.get("avatar") or "")
+        rows = [("f_pic", "Minha foto", "própria" if pic.startswith("img:") else "escolhida" if pic else "inicial",
+                 "Escolha uma pronta aqui, ou mande a sua pelo celular, PC ou Telegram."),
+                ("f_nick", "Meu apelido", fr.me.get("nick", ""), "Como você aparece para os amigos."),
+                ("f_code", "Meu código de amigo", self.my_code() or "…",
+                 "Quem tem este código pode te pedir amizade. A gera outro."),
                 ("f_show", "Mostrar o que estou jogando", "Sim" if fr.me.get("show_game") else "Não",
                  "Seus amigos veem o nome e o console do jogo aberto.")]
         ig = self.ingame_state()
@@ -644,7 +1073,7 @@ class MenuApp:
                          "Uma linha no jogo do RetroArch quando um amigo chama."))
         if self.f_tg[0]:
             rows.append(("f_tg", "Avisos no Telegram", "Ligados" if self.f_tg[1] else "Desligados",
-                         "Convites com Aceitar ou Agora não no seu Telegram."))
+                         "Convites e pedidos de amizade no seu Telegram."))
         return rows
 
     def ingame_state(self) -> dict:
@@ -663,16 +1092,25 @@ class MenuApp:
 
     def _draw_fopts(self, c: Canvas) -> None:
         c.text(24, 62, "Você e seus avisos", 20, TEXT, BG)
-        y = 110
-        for i, (_k, label, val, note) in enumerate(self.fopts_rows()):
+        y = 98
+        rows = self.fopts_rows()
+        step = min(66, 340 // max(1, len(rows)))
+        rh = step - 6
+        for i, (k, label, val, note) in enumerate(rows):
             sel = i == self.o_sel
-            c.round_rect(16, y, W - 32, 64, PANEL if sel else BG, 10)
+            bg = PANEL if sel else BG
+            c.round_rect(16, y, W - 32, rh, bg, 10)
             if sel:
-                c.round_rect(16, y, 5, 64, ACCENT, 2)
-            c.text(34, y + 10, label, 20, TEXT, PANEL if sel else BG, max_w=W - 200)
-            c.text(34, y + 38, note, 14, MUTED, PANEL if sel else BG, max_w=W - 200)
-            c.text(W - 34, y + 20, val, 16, ACCENT, PANEL if sel else BG, align="right")
-            y += 76
+                c.round_rect(16, y, 5, rh, ACCENT, 2)
+            c.text(34, y + 6, label, 16, TEXT, bg, max_w=W - 200)
+            c.text(34, y + rh - 22, note, 14, MUTED, bg, max_w=W - 100)
+            if k == "f_pic":   # the picture itself
+                me = self.friends_store().me
+                self.faces.draw(c, W - 56, y + rh // 2, str(me.get("avatar") or ""), me.get("nick", "?"),
+                                rh - 10, bg, text_mid)
+            else:
+                c.text(W - 34, y + 6, val, 16, ACCENT, bg, align="right")
+            y += step
 
     def set_show_game(self, on: bool) -> None:
         fr = self.friends_store()
@@ -706,10 +1144,15 @@ class MenuApp:
             try:
                 st = cl.heartbeat("")
                 self.f_cloud_code = (st.get("me") or {}).get("code", "")
+                self.f_cloud_id = (st.get("me") or {}).get("id", "")
+                try:
+                    self._sync_avatar(cl, st.get("me") or {})
+                except Exception as e:  # noqa: BLE001 - next time
+                    print(f"friends hub avatar: {e}", file=sys.stderr)
                 tg = (bool(st.get("tg_bot")), bool(st.get("tg")))
                 if tg[1] and not self.f_tg[1] and self.screen == "tglink":
                     self.screen = "main"
-                    self.notify("Pronto: os convites vão chegar no seu Telegram", OK)
+                    self.notify("Pronto: convites e pedidos vão chegar no seu Telegram", OK)
                 self.f_tg = tg
                 fr = self.friends_store()
                 with fr.edit() as d:
@@ -720,10 +1163,19 @@ class MenuApp:
                         old = d["friends"].get(f["id"]) or {"host": "", "since": int(time.time())}
                         d["friends"][f["id"]] = dict(old, nick=f["nick"], cloud=True,
                                                      playing=f.get("game") if isinstance(f.get("game"), dict) else None)
+                        nf = d["friends"][f["id"]]
+                        if "avatar" in f:
+                            nf["avatar"] = faces_mod.clean_ref(f.get("avatar"))
+                        if f.get("seen"):
+                            nf["seen_at"] = max(int(f["seen"]), int(nf.get("seen_at") or 0))
+                        if f.get("since") and (not nf.get("since") or f["since"] < nf["since"]):
+                            nf["since"] = int(f["since"])
                         self.f_pres[f["id"]] = "online" if f.get("online") else "away"
-                    d["incoming"] = {k: v for k, v in d["incoming"].items() if not v.get("cloud")}
+                    was = d["incoming"]
+                    d["incoming"] = {k: v for k, v in was.items() if not v.get("cloud")}
                     for r in st.get("incoming", []):
-                        d["incoming"][r["id"]] = {"nick": r["nick"], "host": "", "t": time.time(), "cloud": True}
+                        t = (was.get(r["id"]) or {}).get("t") or time.time()   # first seen, kept
+                        d["incoming"][r["id"]] = {"nick": r["nick"], "host": "", "t": t, "cloud": True}
                     d["calls"] = {k: v for k, v in d["calls"].items() if not v.get("cloud")}
                     for c in st.get("calls", []):
                         d["calls"][c["from"]] = {"nick": c["nick"], "t": c.get("t") or time.time(), "cloud": True,
@@ -855,7 +1307,7 @@ class MenuApp:
             self.screen, self.o_sel = "fopts", 0
             return
         if key == "f_me" and action == "y":
-            self.run_bg(lambda: (True, f"Código novo: {self._cloud_new_code()}. O anterior não vale mais."))
+            self.new_friend_code()
             return
         if key == "q" and action == "ok":
             self.run_bg(self._quick_host)
@@ -900,7 +1352,15 @@ class MenuApp:
                 fr.drop_call(fid)
 
                 def join():
-                    session = cl.invite_answer(c["invite"], True)["session"]
+                    from ..cloud import CloudError
+                    try:
+                        session = cl.invite_answer(c["invite"], True)["session"]
+                    except CloudError as e:
+                        self.f_cloud_next = 0.0
+                        if e.status in (403, 404, 410):
+                            return False, (f"Esse convite já acabou: {c.get('nick', 'o amigo')} fechou o lobby "
+                                           "ou o tempo passou")
+                        return False, "Sem conexão com o servidor de amigos. Tente de novo"
                     self._pad_through_hub(c.get("nick", "Amigo"), session)
                     return True, f"Entrando no jogo de {c.get('nick', 'Amigo')}…"
                 self.run_bg(join)
@@ -917,12 +1377,21 @@ class MenuApp:
                 return
             if action == "y" and self.f_rm[0] == fid and time.monotonic() - self.f_rm[1] < 3:
                 threading.Thread(target=lambda: cl.remove(fid), daemon=True).start()
+        if key == "f_all" and action == "ok":
+            self.open_fall()
+            return
+        if key in ("f_calls", "f_reqs") and action == "ok":
+            self.open_flist({"f_calls": "calls", "f_reqs": "reqs"}[key])
+            return
+        if key == "f_pic" and action == "ok":
+            self.open_fpic()
+            return
         if key == "f_nick" and action == "ok":
             self._open_fedit("nick", me.get("nick", ""))
         elif key == "f_add" and action == "ok":
-            self._open_fedit("code", "")
+            self.open_near()
         elif key == "f_code" and action == "ok":
-            self.notify(f"Código novo: {fr.regenerate_code()}. O anterior não vale mais.", OK)
+            self.new_friend_code()
         elif key.startswith("inc:") and action in ("ok", "y"):
             fid = key[4:]
             self.run_bg(lambda: self._answer_request(fid, action == "ok"))
@@ -1011,7 +1480,7 @@ class MenuApp:
                 return True, f"{nick} já era seu amigo"
             if r.get("friends"):
                 return True, f"{nick} agora é seu amigo"
-            return True, f"Pedido enviado. Confirme no console de {nick} (Amigos > A)"
+            return True, f"Pedido enviado para {nick}. Falta aceitar lá, em Amigos"
         if code == fr.me.get("code"):
             return False, "Esse é o código deste console"
         peers = tailnet_peers()
@@ -1028,7 +1497,7 @@ class MenuApp:
         if r.get("already"):
             fr.handle("/friends/answer", {"id": found["id"], "ok": True, "nick": found["nick"]})
             return True, f"{found['nick']} já era seu amigo"
-        return True, f"Pedido enviado. Confirme no console de {found['nick']} (Amigos > A)"
+        return True, f"Pedido enviado para {found['nick']}. Falta aceitar lá, em Amigos"
 
     def _call_friend(self, fid: str, game: dict | None = None):
         fr = self.friends_store()
@@ -1215,6 +1684,7 @@ class MenuApp:
                     self.f_match.pop(fid, None)
                     threading.Thread(target=self._match_link, args=(fid, cl.get("game") or {}), daemon=True).start()
                 game = (cl.get("game") or {}).get("name")
+                self.alert("call")
                 self.banner = {"fid": fid, "nick": cl.get("nick", "Amigo"), "t0": time.monotonic(),
                                "until": time.monotonic() + BANNER_S,
                                "text": f"chamou para jogar {game}" if game else "quer jogar com você"}
@@ -1236,7 +1706,9 @@ class MenuApp:
         for fid, rq in d.get("incoming", {}).items():
             if ("inc", fid, rq.get("t")) not in self.f_known:
                 self.f_known.add(("inc", fid, rq.get("t")))
+                self.alert("friend")
                 self.notify(f"{rq.get('nick', 'Amigo')} quer ser seu amigo: veja em Amigos", OK)
+        self._accepted_alert(fr, d)
         for v in self.st.get("viewers") or []:
             if v.get("friend") and v.get("id") not in self.f_joined:
                 self.f_joined.add(v.get("id"))
@@ -1249,6 +1721,35 @@ class MenuApp:
         if sig != self.f_sig:
             self.f_sig = sig
             self.dirty = True
+
+    def _accepted_alert(self, fr, d: dict) -> None:
+        """A friend that was not a request answered here accepted mine: a sound and a toast,
+        also when it happened with the menu closed (friends.json keeps who was already seen)."""
+        friends, incoming = set(d.get("friends", {})), set(d.get("incoming", {}))
+        seen = d.get("seen")
+        if seen is None:            # first time with this version: nothing to tell
+            new = set()
+        else:
+            new = friends - set(seen) - (self.f_prev[1] if self.f_prev else set())
+        if new:
+            nicks = sorted(d["friends"][f].get("nick", "Amigo") for f in new)
+            who = nicks[0] if len(nicks) == 1 else f"{nicks[0]} e mais {len(nicks) - 1}"
+            what = "aceitou seu pedido de amizade" if len(nicks) == 1 else "aceitaram seus pedidos de amizade"
+            away = " enquanto você estava fora" if time.monotonic() - self.f_started < 60 else ""
+            self.alert("friend")
+            self.notify(f"{who} {what}{away}", OK)
+        if seen is None or set(seen) != friends:
+            try:
+                with fr.edit() as e:
+                    e["seen"] = sorted(set(e.get("friends", {})))
+            except OSError:
+                pass
+        self.f_prev = (friends, incoming)
+
+    def alert(self, name: str) -> None:
+        """The friend sounds: "friend" (a request, or yours accepted), "call" (come and play)."""
+        from . import ui_sound
+        ui_sound.play(name)
 
     def _match_link(self, fid: str, game: dict) -> None:
         """Is the friend's ROM (by sha256) on this console? Only hashes, the ROM never travels."""
@@ -1381,20 +1882,174 @@ class MenuApp:
             y += 50
 
     def _presence(self) -> None:
-        from ..friends import presence
+        from ..friends import presence_info
         fr = self.friends_store()
         peers = tailnet_peers() or []
         for fid, f in list(fr.data.get("friends", {}).items()):
             if f.get("cloud") and not f.get("host"):
                 continue
-            self.f_pres[fid] = presence(f, fr.me["id"], peers, send=friends_post)
+            state, r = presence_info(f, fr.me["id"], peers, send=friends_post)
+            self.f_pres[fid] = state
+            if state == "online":
+                g = r.get("game") if isinstance(r.get("game"), dict) else None
+                fr.note_friend(fid, avatar=faces_mod.clean_ref(r.get("avatar")), playing=g,
+                               seen_at=int(time.time()))
+            elif f.get("playing"):
+                fr.note_friend(fid, playing=None)
         self.f_next_poll = 0.0  # show it now
 
     def start_friend_server(self) -> None:
-        from ..friends import serve
+        from ..friends import near_listen, serve
         fr = self.friends_store()
         if fr and not self.demo:
             self.f_server = serve(fr)
+            self.f_near_sock = near_listen(self.near_info)   # "Adicionar amigo" on other consoles
+
+    # -- "Adicionar amigo": consoles nearby (same Wi-Fi), then a code ---------------------------
+    def near_info(self):
+        """What this console tells the local network: nickname and friend codes. With the hub
+        on, only once its code is known (a request then goes through the hub)."""
+        fr = self.friends_store()
+        if not fr:
+            return None
+        me = fr.me
+        hub = bool(self.cloud())
+        if hub and not self.f_cloud_code:
+            return None
+        return {"id": me["id"], "nick": me.get("nick", ""), "code": me.get("code", ""),
+                "hub_code": self.f_cloud_code if hub else "", "hub_id": self.f_cloud_id if hub else ""}
+
+    def open_near(self) -> None:
+        self.screen, self.nr_sel = "fnear", 0
+        self.scan_near()
+
+    def scan_near(self) -> None:
+        nr = self.near
+        if nr["busy"]:
+            return
+        nr["busy"] = True
+        self.dirty = True
+        fr = self.friends_store()
+        mine = {fr.me["id"]} if fr else set()
+
+        def work():
+            try:
+                if self.demo:
+                    time.sleep(0.4)
+                    rows = [{"id": "5a5a5a5a5a5a5a5a", "nick": "Console da Bia", "code": "BKA234", "hub_code": "",
+                             "hub_id": "", "host": "192.168.0.23"},
+                            {"id": "a1b2c3d4e5f60718", "nick": "Lia", "code": "LKA234", "hub_code": "",
+                             "hub_id": "", "host": "192.168.0.31"}]
+                else:
+                    from ..friends import near_scan
+                    rows = near_scan(exclude=mine)
+            except OSError:
+                rows = []
+            nr["rows"], nr["busy"] = rows, False
+            self.dirty = True
+        threading.Thread(target=work, daemon=True).start()
+
+    def near_rows(self) -> list:
+        """[(key, nick, status)]: the consoles found, then "Digitar código"."""
+        fr = self.friends_store()
+        friends = fr.data["friends"] if fr else {}
+        outgoing = fr.data.get("outgoing", {}) if fr else {}
+        rows = []
+        for p in self.near["rows"]:
+            if p["id"] in friends or (p["hub_id"] and p["hub_id"] in friends):
+                st = "já é amigo"
+            elif p["id"] in self.near["sent"] or p["id"] in outgoing:
+                st = "pedido enviado"
+            elif not (p["code"] or p["hub_code"]):
+                st = "indisponível"
+            else:
+                st = "pedir amizade"
+            rows.append(("near:" + p["id"], p["nick"], st))
+        return rows + [("code", "Digitar código", "de um amigo longe")]
+
+    def request_near(self, p: dict):
+        """A friend request to a console found nearby: through the hub when both use it,
+        otherwise straight to it on the local network. It still waits for its A."""
+        fr = self.friends_store()
+        cl = self.cloud()
+        if cl and p["hub_code"]:
+            ok, msg = self._send_request(p["hub_code"])
+        elif p["code"]:
+            st, r = friends_post(p["host"], "/friends/request",
+                                 {"code": p["code"], "id": fr.me["id"], "nick": fr.me["nick"]})
+            if st != 200 or not r.get("ok"):
+                return False, f"{p['nick']} não recebeu o pedido agora. Tente de novo"
+            fr.asked(p["id"], p["nick"], p["host"])
+            if r.get("already"):
+                fr.handle("/friends/answer", {"id": p["id"], "ok": True, "nick": p["nick"]})
+                return True, f"{p['nick']} já era seu amigo"
+            ok, msg = True, f"Pedido enviado para {p['nick']}. Falta aceitar lá, em Amigos"
+        else:
+            return False, "Esse console não aceita pedidos agora"
+        if ok:
+            self.near["sent"].add(p["id"])
+        return ok, msg
+
+    def _act_fnear(self, action: str) -> bool:
+        rows = self.near_rows()
+        n = len(rows)
+        if action == "back":
+            self.screen = "main"
+        elif action in ("up", "down"):
+            self.nr_sel = (self.nr_sel + (1 if action == "down" else -1)) % n
+        elif action == "y":
+            self.scan_near()
+        elif action == "ok":
+            key, nick, st = rows[self.nr_sel % n]
+            if key == "code":
+                self._open_fedit("code", "")
+            elif st == "já é amigo":
+                self.notify(f"{nick} já é seu amigo", MUTED)
+            elif st == "pedido enviado":
+                self.notify(f"Pedido já enviado. Falta {nick} aceitar no console", MUTED)
+            elif st == "indisponível":
+                self.notify("Esse console não aceita pedidos agora", MUTED)
+            elif self.demo:
+                self.near["sent"].add(key[5:])
+                self.notify(f"Pedido enviado para {nick}. Falta aceitar lá, em Amigos", OK)
+            else:
+                p = next((p for p in self.near["rows"] if p["id"] == key[5:]), None)
+                if p:
+                    self.run_bg(lambda: self.request_near(p))
+        return True
+
+    def _draw_fnear(self, c: Canvas, P: dict) -> None:
+        c.fill(P["BG"])
+        c.text(20, 14, "Adicionar amigo", 20, P["TEXT"], P["BG"])
+        c.text(20, 44, "Consoles com o ScreenBridge aberto na mesma rede Wi-Fi", 14, P["MUTED"], P["BG"])
+        rows = self.near_rows()
+        found = len(rows) - 1
+        sel = self.nr_sel % len(rows)
+        y = 76
+        if self.near["busy"] and not found:
+            c.text(320, y + 34, "Procurando consoles por perto…", 16, P["MUTED"], P["BG"], align="center")
+            y += 84
+        elif not found:
+            c.text(320, y + 22, "Nenhum console por perto agora.", 16, P["TEXT"], P["BG"], align="center")
+            c.text(320, y + 48, "No outro console, abra o ScreenBridge e aperte Y aqui.",
+                   14, P["MUTED"], P["BG"], align="center")
+            y += 84
+        first = max(0, min(sel - 4, found - 5))   # up to 6 consoles in view, the selected one among them
+        shown = [(i, r) for i, r in enumerate(rows[:-1]) if first <= i < first + 6] + [(found, rows[-1])]
+        for i, (key, nick, st) in shown:
+            on = i == sel
+            if key == "code" and found:
+                y += 10   # the code sits apart from the consoles found
+            bg = mix(P["PANEL"], gamemenu.PINK, 0.18) if on else P["PANEL"]
+            c.round_rect(20, y, 600, 46, gamemenu.PINK if on else P["LINE"], 14)
+            c.round_rect(22 if on else 21, y + (2 if on else 1), 596 if on else 598, 42 if on else 44, bg, 12)
+            c.text(36, y + 12, nick, 16, P["TEXT"], bg, max_w=360)
+            col = P["ACCENT"] if st == "pedir amizade" else P["MUTED"]
+            c.text(604, y + 14, st, 14, col, bg, align="right")
+            y += 52
+        what = {"code": "Digitar código", "pedir amizade": "Pedir amizade"}.get(
+            rows[sel][0] if rows[sel][0] == "code" else rows[sel][2], "Escolher")
+        gamemenu.footer(c, P, draw_hint, f"Cima/Baixo Escolher   A {what}   Y Procurar de novo   B Voltar")
 
     def _draw_fedit(self, c: Canvas) -> None:
         code = self.f_mode in ("code", "match")
@@ -1656,7 +2311,7 @@ class MenuApp:
                 "pen": self.pairing.enabled, "ppin": self.pairing.pin}
 
     def _ui_chirp(self, action: str, before: dict) -> None:
-        """ArchR Grafite blips: page for tabs, move for the cursor, toggle when a
+        """Menu blips (ui_sound, our own): page for tabs, move for the cursor, toggle when a
         value changes, select to open, back to leave."""
         from . import ui_sound
         after = self._ui_snap()
@@ -1710,6 +2365,8 @@ class MenuApp:
                     self._toggle_ingame(not self.ingame_state().get("on"))
                 elif key == "f_nick":
                     self._open_fedit("nick", self.friends_store().me.get("nick", ""))
+                elif key == "f_code":
+                    self.new_friend_code()
                 else:
                     self.screen = "main"
                     self._act_friends(key, "ok")
@@ -1753,7 +2410,7 @@ class MenuApp:
             self._act_together(action)
             self.dirty = True
             return True
-        if self.screen in ("gplay", "lmore", "share", "join", "jinv"):
+        if self.screen in ("gplay", "lmore", "share", "join", "jinv", "fnear", "flist", "fall", "fprof", "fpic"):
             self.dirty = True
             return getattr(self, "_act_" + self.screen)(action)
         if self.screen == "jpick":
@@ -2078,18 +2735,53 @@ class MenuApp:
             if n_view:
                 self.g_sel = (self.g_sel + (-1 if action == "up" else 1)) % n_view
 
-    def game_options(self, g) -> list:
-        """(key, label, value) of the options panel; g None = the list is empty."""
-        opts = []
+    def game_option_groups(self, g) -> list:
+        """X on the list: [(heading, [(key, label, value)])]. Only settings live here:
+        playing (alone or with someone) is A, so nothing in this panel repeats it.
+        g None = the list is empty (only the list's own settings)."""
+        groups = []
         if g:
-            opts.append(("play", "Jogar agora" if (self.demo or library.can_launch()) else "Jogar (só no ArchR)", ""))
             auto = g["source"] != "voce"
-            opts.append(("players", "Jogadores", f"{g['players'] or '?'}" + (" (automático)" if auto else " (você)")))
-            opts.append(("hide", "Voltar para a lista" if g["hidden"] else "Tirar da lista", ""))
-            opts.append(("link", "Chamar amigo (cabo link)", ""))
-        opts.append(("all", "Mostrar todos os jogos", "Sim" if self.g_all else "Não"))
-        opts.append(("rescan", "Procurar jogos de novo", ""))
-        return opts
+            groups.append(("Este jogo", [
+                ("players", "Jogadores", f"{g['players'] or '?'}" + (" (automático)" if auto else " (você)")),
+                ("hide", "Aparece na lista", "Não" if g["hidden"] else "Sim")]))
+        sys_label = next((label for s, label, _n in self.system_counts() if s == self.g_sys), "Todos os consoles")
+        groups.append(("Lista de jogos", [
+            ("sys", "Console", sys_label),
+            ("all", "Mostrar todos os jogos", "Sim" if self.g_all else "Não"),
+            ("rescan", "Procurar jogos novos", "")]))
+        groups.append(("Som", [("music", "Música no lobby", "Sim" if self.lobby_music() else "Não")]))
+        return groups
+
+    # -- the lobby's music (ui_sound.music): on by default, a setting in X Ajustes ------------
+    def _menu_prefs_path(self):
+        from .. import config as config_mod
+        return config_mod.PROJECT_ROOT / "config" / "menu.json"
+
+    def lobby_music(self) -> bool:
+        if self.demo:
+            return True
+        try:
+            return bool(json.loads(self._menu_prefs_path().read_text(encoding="utf-8")).get("lobby_music", True))
+        except (OSError, ValueError, AttributeError):
+            return True
+
+    def set_lobby_music(self, on: bool) -> None:
+        p = self._menu_prefs_path()
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            d = {}
+        d["lobby_music"] = bool(on)
+        try:
+            p.write_text(json.dumps(d), encoding="utf-8")
+        except OSError:
+            pass
+        self._music_pref = bool(on)
+
+    def game_options(self, g) -> list:
+        """(key, label, value) of the options panel, the rows that can be chosen, in order."""
+        return [row for _head, rows in self.game_option_groups(g) for row in rows]
 
     def room_players(self) -> list:
         """Guests already seated on P2–P4. Their virtual pad exists, so a game can open."""
@@ -2133,7 +2825,7 @@ class MenuApp:
                 return False
             self.open_lobby(g, top)
             if mode == "code":
-                self.run_bg(self._quick_host)
+                self._start_code()   # the code, big, on its own screen (with any error there too)
             return False
         if top >= 2 and self.st.get("running") and self.st.get("room_on") and not self.demo:
             self.open_lobby(g, top)
@@ -2189,15 +2881,38 @@ class MenuApp:
             self.ctl.lobby_open(None)  # the pages stop showing the lobby
         except Exception:  # noqa: BLE001
             pass
+        if not start:
+            self._cancel_invites(lb)
         if start:
             self.launch = lb.game
             self.j_mode = None
+            together_ids = [i["fid"] for i in lb.invited if i.get("ready") or i.get("state") == "aceitou, abrindo…"]
+            fr = self.friends_store()
+            if fr and together_ids:
+                fr.add_history(together_ids, lb.game)
             if lb.ready_invites():  # friends on their own consoles: this one hosts the netplay
                 fr = self.friends_store()
                 self.launch_extra = netplay.host_args(((fr.me if fr else {}) or {}).get("nick") or "ScreenBridge")
             return True
         self.dirty = True
         return False
+
+    def _cancel_invites(self, lb) -> None:
+        """The lobby closed: the friends still invited stop seeing "quer jogar" (hub: cancel;
+        local network: hangup, the same as a "no" from this side)."""
+        fr = self.friends_store()
+        if not fr:
+            return
+        cl = self.cloud()
+        for seat in list(getattr(lb, "invited", []) or []):
+            f = fr.data["friends"].get(seat.get("fid")) or {}
+            try:
+                if seat.get("invite") and cl:
+                    cl.invite_cancel(seat["invite"])
+                elif f.get("host"):
+                    friends_post(f["host"], "/friends/hangup", {"id": fr.me["id"]})
+            except Exception:  # noqa: BLE001 - it expires on its own anyway
+                pass
 
     def act_games(self, action: str) -> bool:
         if self.g_wait is not None:
@@ -2244,30 +2959,22 @@ class MenuApp:
                 self.g_menu = (self.g_menu - 1) % len(opts)
             elif action == "down":
                 self.g_menu = (self.g_menu + 1) % len(opts)
-            elif action == "back":
+            elif action in ("back", "x", "start"):
                 self.g_menu = None
+            elif action == "ok" and key == "sys":   # the console chooser, from Ajustes
+                self.g_menu = None
+                rows = self.system_counts()
+                self.g_sys_pick = next((i for i, r in enumerate(rows) if r[0] == self.g_sys), 0)
             elif key == "players" and action in ("ok", "left", "right"):
                 # automatic -> 1 -> 2 -> 3 -> 4 -> automatic
                 steps = [0, 1, 2, 3, 4]
                 cur = g["players"] if g["source"] == "voce" else 0
                 i = steps.index(cur) if cur in steps else 0
                 self.set_game(g, players=steps[(i + (-1 if action == "left" else 1)) % len(steps)])
-            elif action == "ok" and key == "play":
-                if self.demo or not library.can_launch():
-                    self.notify("Abrir jogos daqui só funciona no ArchR", BAD)
-                elif self.try_launch(g):
-                    return False
-            elif action == "ok" and key == "hide":
+            elif action in ("ok", "left", "right") and key == "hide":
                 self.set_game(g, hidden=not g["hidden"])
-                self.g_menu = None
-            elif action == "ok" and key == "link":
-                fr = self.friends_store()
-                if not fr or not fr.data.get("friends"):
-                    self.notify("Adicione um amigo primeiro (aba Amigos)", BAD)
-                else:
+                if g["hidden"] and not self.g_all:   # it left the list: nothing to adjust here now
                     self.g_menu = None
-                    self.f_link = (g, 0)
-                    self.screen = "flink"
             elif action in ("ok", "left", "right") and key == "all":
                 self.g_all = not self.g_all
                 self.g_sel = self.g_top = 0
@@ -2275,6 +2982,8 @@ class MenuApp:
             elif action == "ok" and key == "rescan":
                 self.g_menu = None
                 self.scan_games(force=True)
+            elif action in ("ok", "left", "right") and key == "music":
+                self.set_lobby_music(not self.lobby_music())
             return True
         if action == "up" and n:
             self.g_sel = (self.g_sel - 1) % n
@@ -2285,14 +2994,11 @@ class MenuApp:
             self.g_sel = self.g_top = 0
         elif action in ("tab_prev", "tab_next"):
             self._jump_letter(view, -1 if action == "tab_prev" else 1)
-        elif action == "x":
-            rows = self.system_counts()
-            self.g_sys_pick = next((i for i, r in enumerate(rows) if r[0] == self.g_sys), 0)
         elif action == "y":
             self.g_edit = 0
         elif action == "ok" and g and not self.j_mode:
             return self.open_play(g)
-        elif action in ("ok", "start"):
+        elif action in ("ok", "x", "start"):   # X (blue): Ajustes; START does the same
             self.g_menu = 0
         elif action == "back":
             if self.g_query:
@@ -2338,78 +3044,132 @@ class MenuApp:
         return False
 
     def _act_gplay(self, action: str) -> bool:
-        n = len(gamemenu.PLAY)
         g = self.gp_game
+        cards = gamemenu.play_cards(g)
+        n = len(cards)
         if action == "up":
             self.gp_sel = (self.gp_sel - 1) % n
         elif action == "down":
             self.gp_sel = (self.gp_sel + 1) % n
         elif action == "back":
             self.screen = "games"
+        elif action in ("x", "start"):   # the game's Ajustes, over the list
+            self.screen, self.g_menu = "games", 0
         elif action == "ok" and g is not None:
-            key = gamemenu.PLAY[self.gp_sel]["key"]
+            key = cards[self.gp_sel % n]["key"]
             self.screen = "games"
             if key == "solo":
                 return self._play_solo(g)
+            if key == "cable":
+                self._cable(g)
+                return True
             if key == "link":
                 self.j_mode = None
                 self._room_link(g)
+                return True
+            if key == "code" and self.demo:
+                self.open_lobby(g, min(int(g.get("players") or 2), 4))
+                self._start_code()
                 return True
             self.j_mode = key
             try:
                 if self.try_launch(g):
                     return False
             finally:
-                if key == "code" and self.g_wait is not None:
-                    self.share = {"kind": "code"}
-                    self.screen = "share"
                 self.j_mode = None   # the friends' list (jpick) only needs j_game
         return True
 
-    def _room_link(self, g=None) -> None:
-        """Turn the online room on here (if it is off), open the lobby of g (when given) and
-        show the link + PIN to send."""
-        fs = self.funnel_st or {}
-        if fs.get("state") in ("missing", "off", "login"):
-            self.notify("Antes, conecte o Tailscale em QR code e endereço, página Sala", BAD)
-            self.check_funnel()
+    def _cable(self, g) -> None:
+        """Game Boy / GBA link cable with a friend (each one on their own console)."""
+        fr = self.friends_store()
+        if not fr or not fr.data.get("friends"):
+            self.notify("O cabo link é com um amigo. Adicione um na aba Amigos.", BAD)
             return
-        self.share = {"kind": "link", "busy": "Ligando a Sala…"}
+        self.g_menu = None
+        self.f_link = (g, 0)
+        self.screen = "flink"
+
+    def _share_bg(self, sh: dict, fn) -> None:
+        """Run fn for the link/code screen off the UI loop. Its outcome is shown on that screen
+        (never a stuck "Ligando…"): any failure becomes sh["error"]."""
+        def work():
+            try:
+                fn()
+            except Exception as e:  # noqa: BLE001
+                sh["error"] = f"Não deu certo agora ({str(e)[:60] or type(e).__name__}). Tente de novo."
+            finally:
+                sh.pop("busy", None)
+                self.dirty = True
+        threading.Thread(target=work, daemon=True).start()
+
+    def _start_code(self) -> None:
+        """Show the 6-letter code for someone nearby, making a new one when there is none."""
+        sh = self.share = {"kind": "code", "busy": "gerando código…"}
         self.screen = "share"
-        if g is not None:
-            top = min(int(g.get("players") or 2), 4)
+        if self.q_code:
+            sh.pop("busy")
+            return
 
         def work():
             if self.demo:
-                self.share = {"kind": "link", "url": "https://r36s.tail1a2b3.ts.net/#sala=Qx7v2mPa", "pin": "4821"}
-                return True, ""
-            if not self.st.get("running"):
-                ok, msg = self.ctl.start()
-                if not ok:
-                    self.share = {"kind": "link", "error": msg}
-                    return False, msg
-            f = self.funnel()
-            if not f:
-                self.share = {"kind": "link", "error": "Sala desligada na configuração"}
-                return False, "Sala desligada na configuração"
-            st = f.status()
-            if not st.get("on"):
-                st = f.set(True)
-            self.funnel_st = st
-            if not st.get("on"):
-                err = ("Libere o Funnel na sua conta Tailscale (QR code e endereço, página Sala)" if st.get("approve")
-                       else (st.get("error") or "O Tailscale não ligou a Sala").splitlines()[0][:80])
-                self.share = {"kind": "link", "error": err}
-                return False, err
-            r = self.ctl.room_invite()
-            if not r.get("ok"):
-                self.share = {"kind": "link", "error": r.get("error") or "Sem link agora"}
-                return False, self.share["error"]
-            self.share = {"kind": "link", "url": r["url"], "pin": r.get("pin", "")}
-            if g is not None and self.g_wait is None:
-                self.open_lobby(g, top)
-            return True, "Sala ligada"
-        self.run_bg(work)
+                self.q_code = "KX7P2M"
+                return
+            if not self.cloud():
+                sh["error"] = "O servidor de partidas não está configurado neste console."
+                return
+            try:
+                ok, msg = self._quick_host()
+            except OSError:
+                sh["error"] = "Sem conexão com o servidor de partidas. Confira a internet e tente de novo."
+                return
+            if not ok:
+                sh["error"] = msg
+        self._share_bg(sh, work)
+
+    def _room_link(self, g=None) -> None:
+        """Turn the online room on here (if it is off), open the lobby of g (when given) and
+        show the link + PIN to send. Leaving the screen before it is ready opens no lobby."""
+        fs = self.funnel_st or {}
+        sh = self.share = {"kind": "link", "g": g}
+        self.screen = "share"
+        if fs.get("state") in ("missing", "off", "login"):
+            sh["error"] = "A Sala por link usa o Tailscale, que ainda não está conectado neste console."
+            sh["fix"] = "qr"
+            self.check_funnel()
+            return
+        sh["busy"] = "Ligando a Sala…"
+
+        def work():
+            if self.demo:
+                sh.update(url="https://r36s.tail1a2b3.ts.net/#sala=Qx7v2mPa", pin="4821")
+            else:
+                if not self.st.get("running"):
+                    ok, msg = self.ctl.start()
+                    if not ok:
+                        sh["error"] = msg
+                        return
+                f = self.funnel()
+                if not f:
+                    sh["error"] = "A Sala está desligada na configuração do ScreenBridge."
+                    return
+                st = f.status()
+                if not st.get("on"):
+                    st = f.set(True)
+                self.funnel_st = st
+                if not st.get("on"):
+                    if st.get("approve"):
+                        sh["error"], sh["fix"] = "Falta liberar o Funnel na sua conta Tailscale.", "qr"
+                    else:
+                        sh["error"] = (st.get("error") or "O Tailscale não ligou a Sala").splitlines()[0][:80]
+                    return
+                r = self.ctl.room_invite()
+                if not r.get("ok"):
+                    sh["error"] = r.get("error") or "A Sala ligou, mas não deu o link agora."
+                    return
+                sh.update(url=r["url"], pin=r.get("pin", ""))
+            if g is not None and self.g_wait is None and self.share is sh and self.screen == "share":
+                self.open_lobby(g, min(int(g.get("players") or 2), 4))
+        self._share_bg(sh, work)
 
     def _act_lmore(self, action: str) -> bool:
         n = len(gamemenu.MORE)
@@ -2429,14 +3189,26 @@ class MenuApp:
             elif key == "link":
                 self._room_link()
             else:
-                self.share, self.screen = {"kind": "code"}, "share"
-                if not self.q_code:
-                    self.run_bg(self._quick_host)
+                self._start_code()
         return True
 
     def _act_share(self, action: str) -> bool:
-        if action in ("back", "ok"):
-            self.screen = "games" if self.g_wait is not None else "main"
+        """Every way in comes from Jogos multiplayer (A on a game, or a lobby): back goes there.
+        With an error, A tries again or opens the page that fixes it."""
+        sh = self.share or {}
+        if action == "ok" and sh.get("error") and sh.get("fix") == "qr":
+            self.screen = "qr"
+            self.qr_page = len(self.qr_pages()) - 1   # the room page (Tailscale)
+            self.check_funnel()
+        elif action == "ok" and sh.get("error"):
+            if sh.get("kind") == "code":
+                self._start_code()
+            else:
+                self._room_link(sh.get("g"))
+        elif action in ("back", "ok") and not sh.get("busy"):
+            self.screen = "games"
+        elif action == "back":   # leaving while it works: it finishes, but opens no lobby
+            self.screen = "games"
         return True
 
     def _act_join(self, action: str) -> bool:
@@ -2446,6 +3218,8 @@ class MenuApp:
             self.screen = "main"
         elif action == "ok" and self.jn_sel == 0:
             self._open_fedit("match", "")
+        elif action == "ok" and not self.invite_rows():
+            self.notify("Nenhum convite agora. Quando um amigo te chamar, aparece aqui.", MUTED)
         elif action == "ok":
             self.screen, self.ji_sel = "jinv", 0
         return True
@@ -2480,23 +3254,39 @@ class MenuApp:
             gamemenu.draw_join(c, self.jn_sel, P, len(self.invite_rows()), draw_hint)
         elif self.screen == "jinv":
             self._draw_jinv(c, P)
+        elif self.screen == "fnear":
+            self._draw_fnear(c, P)
+        elif self.screen == "flist":
+            self._draw_flist(c, P)
+        elif self.screen in ("fall", "fprof", "fpic"):
+            getattr(self, "_draw_" + self.screen)(c, P)
         else:
             self._draw_share(c, P)
 
     def _draw_share(self, c: Canvas, P: dict) -> None:
         sh = self.share or {}
-        hint = "A ou B voltar ao lobby" if self.g_wait is not None else "A ou B voltar"
+        where = "lobby" if self.g_wait is not None else "jogos"
+        hint = f"A ou B voltar para {'o lobby' if where == 'lobby' else 'os jogos'}"
+        title = "Alguém do seu lado" if sh.get("kind") == "code" else "Sala por link"
+        if sh.get("error"):
+            lines = together.wrap(sh["error"], 16, 560, 3)
+            if sh.get("fix") == "qr":
+                lines += ["", "A página Sala (em QR code e endereço) mostra como conectar."]
+                hint = "A abrir a página Sala   B voltar"
+            else:
+                hint = "A tentar de novo   B voltar"
+            gamemenu.draw_share(c, P, title, "Não deu agora", lines, None, draw_hint, hint)
+            return
+        if sh.get("busy"):
+            gamemenu.draw_share(c, P, title, "", [sh["busy"]], None, draw_hint, "B voltar")
+            return
         if sh.get("kind") == "code":
-            code = self.q_code or ""
-            gamemenu.draw_share(c, P, "Alguém do seu lado", code or "gerando código…",
+            gamemenu.draw_share(c, P, title, self.q_code or "",
                                 ["No console da pessoa: Início, Entrar numa partida, Digitar código.",
                                  "Vale por 10 minutos. Quando ela entrar, aparece no lobby."], None, draw_hint, hint)
             return
-        if sh.get("error"):
-            gamemenu.draw_share(c, P, "Sala por link", "", [sh["error"]], None, draw_hint, hint)
-            return
         if not sh.get("url"):
-            gamemenu.draw_share(c, P, "Sala por link", "", [sh.get("busy") or "Ligando a Sala…"], None, draw_hint, hint)
+            gamemenu.draw_share(c, P, title, "", ["Ligando a Sala…"], None, draw_hint, "B voltar")
             return
         url = sh["url"]
         shown = url.replace("https://", "")
@@ -2517,7 +3307,7 @@ class MenuApp:
             c.round_rect(20, y, 600, 46, gamemenu.PINK if on else P["LINE"], 14)
             c.round_rect(22 if on else 21, y + (2 if on else 1), 596 if on else 598, 42 if on else 44, bg, 12)
             c.text(36, y + 12, text, 16, P["TEXT"], bg, max_w=560)
-        gamemenu.footer(c, P, draw_hint, "Cima/Baixo Escolher   A Entrar   Y Recusar   B Voltar")
+        gamemenu.footer(c, P, draw_hint, "Cima/Baixo Escolher   A Entrar   Y Recusar   B Voltar" if rows else "B Voltar")
 
     # -- "Jogar junto" ------------------------------------------------------------------------
     def _act_together(self, action: str) -> None:
@@ -2603,6 +3393,9 @@ class MenuApp:
             self._set_invite(fid, None)
             return
         inv = r["invite"]
+        for seat in (self.g_wait.invited if self.g_wait else []):
+            if seat["fid"] == fid:
+                seat["invite"] = inv          # closing the lobby cancels it
         if r.get("telegram"):
             self._set_invite(fid, "avisado no Telegram…")
         key = self.friends_store().make_key(fid)
@@ -2628,6 +3421,7 @@ class MenuApp:
                          daemon=True).start()
         wait = self.np_wait = {"fid": fid, "nick": nick, "host": host, "game": game, "t": time.monotonic()}
         self.screen = "npwait"
+        fr.add_history([fid], game)
 
         def run():
             if netplay.wait_for_host(host, limit=600.0, stop=lambda: self.np_wait is not wait):
@@ -2701,7 +3495,8 @@ class MenuApp:
                 return
         if hidden is not None:
             g["hidden"] = hidden
-            self.notify("Fora da lista" if hidden else "De volta na lista", OK)
+            self.notify("Fora da lista (volta em X, Mostrar todos os jogos)" if hidden
+                        else "De volta na lista", OK)
         if players is not None:
             if players:
                 g["players"], g["source"] = players, "voce"
@@ -2861,7 +3656,7 @@ class MenuApp:
 
     def _draw_tglink(self, c: Canvas) -> None:
         c.text(24, 62, "Avisos no Telegram", 20, TEXT, BG)
-        c.text(24, 90, "Receba no Telegram os convites dos amigos, com Aceitar ou Agora não.", 14, MUTED, BG,
+        c.text(24, 90, "Receba no Telegram os convites e os pedidos de amizade, e responda por lá.", 14, MUTED, BG,
                max_w=W - 48)
         if self.tg_url:
             c.qr(W // 2 - 110, 118, 220, QrCode(self.tg_url).modules)
@@ -2952,31 +3747,41 @@ class MenuApp:
             arrow(c, bx + bw - 30, by + bh - 10, MUTED, up=False)
 
     def _draw_game_menu(self, c: Canvas, g, part: str = "all"):
-        opts = self.game_options(g)
-        self.g_menu %= len(opts)
-        bw, rowh = 420, 40
-        bh = 56 + rowh * len(opts)
-        bx, by = (W - bw) // 2, max(64, (H - bh) // 2 - 10)
+        """START: "Ajustes", settings only, in groups with a small heading each (Este jogo /
+        Lista de jogos). part "box" = panel, title and headings; "rows" = the rows only."""
+        groups = self.game_option_groups(g)
+        n = sum(len(rows) for _h, rows in groups)
+        self.g_menu %= n
+        bw, rowh, headh = 440, 40, 28
+        bh = 64 + rowh * n + headh * len(groups) + 6 * (len(groups) - 1)
+        bx, by = (W - bw) // 2, max(56, (H - bh) // 2 - 10)
         if part != "rows":
             c.round_rect(bx - 2, by - 2, bw + 4, bh + 4, LINE, 14)
             c.round_rect(bx, by, bw, bh, PANEL, 12)
-            title = g["name"] if g else "Opções"
-            c.stamp(bx + bw // 2, by + 12, font(20).fit(title, bw - 32), 20, TEXT, PANEL, align="center")
-            if part == "box":
-                return
-        y = by + 48
-        for i, (key, label, value) in enumerate(opts):
-            sel = i == self.g_menu
-            bg = ACCENT if sel else PANEL
-            if sel:
-                c.round_rect(bx + 12, y, bw - 24, rowh - 4, ACCENT, 8)
-            cy = y + (rowh - 4) / 2
-            stamp_mid(c, bx + 26, cy, label, 20 if key == "play" else 16, DARK if sel else TEXT, bg,
-                     max_w=bw - 180)
-            if value:
-                shown = ("< " + value + " >") if sel and key in ("players", "all") else value
-                stamp_mid(c, bx + bw - 26, cy, shown, 16, DARK if sel else ACCENT, bg, align="right")
-            y += rowh
+            c.stamp(bx + bw // 2, by + 10, font(20).fit("Ajustes", bw - 32), 20, TEXT, PANEL, align="center")
+            if g:
+                c.stamp(bx + bw // 2, by + 36, font(14).fit(g["name"], bw - 40), 14, MUTED, PANEL, align="center")
+        y, i = by + 58, 0
+        for gi, (head, rows) in enumerate(groups):
+            if gi:
+                y += 6
+                if part != "rows":
+                    c.rect(bx + 20, y - 4, bw - 40, 1, LINE)
+            if part != "rows":
+                stamp_mid(c, bx + 26, y + headh / 2, head.upper(), 14, ACCENT, PANEL)
+            y += headh
+            for key, label, value in rows:
+                if part != "box":
+                    sel = i == self.g_menu
+                    bg = ACCENT if sel else PANEL
+                    c.round_rect(bx + 12, y, bw - 24, rowh - 4, bg, 8)
+                    cy = y + (rowh - 4) / 2
+                    stamp_mid(c, bx + 26, cy, label, 16, DARK if sel else TEXT, bg, max_w=bw - 190)
+                    if value:
+                        shown = ("< " + value + " >") if sel and key in ("players", "all", "hide") else value
+                        stamp_mid(c, bx + bw - 26, cy, shown, 16, DARK if sel else ACCENT, bg, align="right")
+                y += rowh
+                i += 1
 
     def _diagnose(self):
         lines = []
@@ -3042,7 +3847,7 @@ class MenuApp:
                 c.round_rect((W - w) // 2, H - 92, w, 34, TOAST, 17)
                 text_mid(c, W // 2, H - 75, msg, 16, col, TOAST, align="center")
             return
-        if self.screen in ("gplay", "lmore", "share", "join", "jinv"):
+        if self.screen in ("gplay", "lmore", "share", "join", "jinv", "fnear", "flist", "fall", "fprof", "fpic"):
             self._draw_gm(c)
             self._draw_toast(c)
             return
@@ -3215,12 +4020,16 @@ class MenuApp:
                 hint = "Cima/Baixo escolher   A chamar para jogar   Y tirar   L1/R1 abas"
             elif key.startswith(("inc:", "call:")):
                 hint = "Cima/Baixo escolher   A aceitar   Y recusar   L1/R1 abas"
+            elif key in ("f_calls", "f_reqs"):
+                hint = "Cima/Baixo escolher   A ver todos   L1/R1 abas"
+            elif key == "f_all":
+                hint = "Cima/Baixo escolher   A ver amigos   L1/R1 abas"
             elif key == "f_code":
                 hint = "Cima/Baixo escolher   A gerar outro código   L1/R1 abas"
             elif key == "q":
                 hint = "Cima/Baixo escolher   A criar código   Y entrar com código   L1/R1 abas"
             elif key == "f_me":
-                hint = "Cima/Baixo escolher   A você e avisos   Y código novo   L1/R1 abas"
+                hint = "Cima/Baixo escolher   A foto, apelido, código e avisos   L1/R1 abas"
         if self.screen == "fedit":
             hint = "Esq/Dir letra   A pôr   Y apagar   B cancelar"
         if self.screen == "flink":
@@ -3251,7 +4060,7 @@ class MenuApp:
             elif self.g_menu is not None:
                 hint = "Cima/Baixo escolher   Esq/Dir mudar   A usar   B fechar"
             else:
-                hint = "Cima/Baixo jogo   Esq/Dir filtro   L1/R1 letra   X console   Y buscar   A jogar   START opções"
+                hint = "Cima/Baixo jogo   Esq/Dir filtro   L1/R1 letra   X ajustes   Y buscar   A jogar"
         if self.screen == "together":
             hint = "Cima/Baixo escolher   A continuar   B voltar"
         elif self.screen == "jpick":
@@ -3786,7 +4595,16 @@ class MenuApp:
                 else:
                     cy = y + row_h / 2
                     vw = 0
-                    if value:
+                    btn, _, rest = value.partition(" ") if value else ("", "", "")
+                    if btn in ("A", "B", "X", "Y") and rest:   # "A aceitar": the red A, then the word
+                        top = int(round(cy - ink_mid(16, rest)))
+                        vw = self._sheet_text(c, row_x + row_w - 12, top, rest, 16, vcol, "right",
+                                              row_w // 2 - 40, fast, hy, hh, hi)
+                        on = hy <= cy <= hy + hh
+                        bwid = draw_button(c, row_x + row_w - 12 - vw - 6 - 12, int(round(cy)), btn,
+                                           hi if on else PANEL, 24)
+                        vw += 6 + bwid
+                    elif value:
                         top = int(round(cy - ink_mid(16, value)))
                         vw = self._sheet_text(c, row_x + row_w - 12, top, value, 16, vcol, "right",
                                               row_w // 2 - 8, fast, hy, hh, hi)
@@ -4536,6 +5354,8 @@ def main(argv=None, disp=None, prepared=None) -> int:
         disp.show(canvas)  # the first frame was drawn while the logo animated
     pads = Gamepads()
     app.start_friend_server()  # other consoles' friend requests and calls (port 8092)
+    from . import ui_sound
+    ui_sound.warm()            # the menu's sounds, made in the background
     cover.update_async(app.st.get("ui"))  # Ports cover in the current theme (only rewritten if it changed)
     app.check_update()  # one small request to GitHub; the menu says if there is a new version
     if args.start and not app.st["running"]:
@@ -4564,6 +5384,12 @@ def main(argv=None, disp=None, prepared=None) -> int:
             app.poll_friends()
             app.cloud_sync()
             app.poll_room_close()
+            if app.g_wait is None:
+                ui_sound.music(False)
+            else:   # while a lobby is open: calm music, if not turned off in X Ajustes
+                if getattr(app, "_music_pref", None) is None:
+                    app._music_pref = app.lobby_music()
+                ui_sound.music(app._music_pref)
             for a in actions:
                 if not app.act(a):
                     running = False

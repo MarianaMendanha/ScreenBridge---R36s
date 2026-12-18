@@ -206,6 +206,27 @@ class Cloud:
     def invite_answer(self, invite: str, accept: bool) -> dict:
         return self.call("POST", "/v1/invite/answer", {"invite": invite, "accept": bool(accept)})
 
+    def set_avatar(self, ref: str, png: bytes | None = None) -> dict:
+        """My profile picture on the hub: "preset:<name>", "img:<hash>" (with its bytes) or ""."""
+        import base64
+        body = {"ref": ref}
+        if png:
+            body["png"] = base64.b64encode(png).decode()
+        return self.call("POST", "/v1/avatar", body)
+
+    def avatar_get(self, fid: str, h: str = "") -> bytes | None:
+        """A friend's own picture (or mine), by its hash; None if the hub has another or none."""
+        import base64
+        try:
+            r = self.call("POST", "/v1/avatar/get", {"id": fid, "h": h})
+        except CloudError:
+            return None
+        return base64.b64decode(r.get("png") or "") or None
+
+    def invite_cancel(self, invite: str) -> dict:
+        """The host closed the lobby: the invitation leaves the friend's console at once."""
+        return self.call("POST", "/v1/invite/cancel", {"invite": invite})
+
     def invite_status(self, invite: str) -> dict:
         return self.call("POST", "/v1/invite/status", {"invite": invite})
 
