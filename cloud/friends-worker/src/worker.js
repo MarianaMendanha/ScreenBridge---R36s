@@ -10,7 +10,7 @@ const OPEN_ROUTES = ["/v1/live/watch", "/v1/live/watch/ready"];
 const CORS = { "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
   "access-control-allow-headers": "content-type", "access-control-max-age": "86400" };
 
-const TG_SETUP_VERSION = "3";  // bump to send the bot's commands and texts again
+const TG_SETUP_VERSION = "4";  // bump to send the bot's commands and texts again
 
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 
