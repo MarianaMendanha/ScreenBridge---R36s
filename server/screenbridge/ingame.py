@@ -32,6 +32,8 @@ CONFIGS = ("/storage/.config/retroarch/retroarch.cfg",        # ArchR, ROCKNIX, 
            "/home/ark/.config/retroarch/retroarch.cfg",       # ArkOS, dArkOS
            "/home/ark/.config/retroarch32/retroarch.cfg")
 KEY = "network_cmd_enable"
+ON_LINE = f'{KEY} = "true"'
+OFF_LINE = f'{KEY} = "false"'
 TAG = "screenbridge-ingame"
 STATE = config_mod.PROJECT_ROOT / "config" / "ingame.json"
 
@@ -131,7 +133,7 @@ def _restore(d: dict) -> None:
     for p, line in (d.get("before") or {}).items():
         if os.path.isfile(p):
             try:
-                _put(p, line)
+                _put(p, OFF_LINE if line == ON_LINE else line)
             except OSError:
                 pass
 
@@ -183,10 +185,14 @@ def enable(state=None, cfgs=None, fw_on=firewall_on, running=game_running, autos
     before = d.get("before") or {}
     for p in cfgs:
         if p not in before:
-            before[p] = _get(p)          # what to put back when it goes off
+            # what to put back when it goes off. "true" here is ours, not the person's:
+            # RetroArch saves its config on exit (config_save_on_exit), so a game that was open
+            # while this was on writes "true" back. Putting back "true" would leave the port on.
+            line = _get(p)
+            before[p] = OFF_LINE if line == ON_LINE else line
             shutil.copy2(p, p + ".antes-screenbridge")
-        _put(p, f'{KEY} = "true"')
-    d.update(on=True, asked=True, before=before)
+        _put(p, ON_LINE)
+    d.update(on=True, asked=True, before=before, touched=True)
     save(d, state)
     return True, "Convites dentro do jogo ligados"
 
@@ -207,12 +213,19 @@ def boot(state=None, fw_on=firewall_on, running=game_running) -> bool:
     port on; without the rule the setting goes back and the feature off."""
     d = load(state)
     if not d.get("on"):
+        if d.get("touched"):   # off, but a game closed after we stopped may have saved "true" back
+            for p in ra_configs():
+                try:
+                    if _get(p) == ON_LINE:
+                        _put(p, OFF_LINE)
+                except OSError:
+                    pass
         return False
     if fw_on():
         for p in d.get("before") or {}:
             if os.path.isfile(p):
                 try:
-                    _put(p, f'{KEY} = "true"')
+                    _put(p, ON_LINE)
                 except OSError:
                     pass
         return True

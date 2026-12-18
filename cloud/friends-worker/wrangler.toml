@@ -14,3 +14,6 @@ new_sqlite_classes = ["FriendsHub"]
 # invitations also go to the friend's Telegram (when linked): Aceitar / Agora não
 [vars]
 TG_INVITES = "1"
+# Cloudflare Realtime app for the room's spectators (src/live.js); its secret is the
+# Worker secret REALTIME_APP_TOKEN. The app id is not a secret.
+REALTIME_APP_ID = "cc29c230d58c2d3115aee91e4302ed13"

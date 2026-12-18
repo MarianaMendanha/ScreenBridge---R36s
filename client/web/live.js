@@ -33,9 +33,9 @@
       await gathered(pc, 3000);
       const ch = await post(live.hub, "/v1/live/watch/ready", { watch: live.watch, sessionId: s.sessionId, sdp: pc.localDescription.sdp });
       if (cur !== me) { pc.close(); return; }
-      const opts = { negotiated: true, id: ch.id, ordered: ch.ordered !== false };
-      if (ch.maxPacketLifeTime) opts.maxPacketLifeTime = ch.maxPacketLifeTime;
-      const dc = pc.createDataChannel(ch.channel || "frames", opts);
+      // Only the id: tried on Cloudflare (17/12/2026), a channel opened here with ordered /
+      // maxPacketLifeTime set was closed by the SFU at once; the defaults receive everything.
+      const dc = pc.createDataChannel(ch.channel || "frames", { negotiated: true, id: ch.id });
       dc.binaryType = "arraybuffer";
       me.dc = dc;
       const giveUp = setTimeout(() => { if (dc.readyState !== "open") fail(me, "não abriu"); }, 10000);
