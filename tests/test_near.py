@@ -1,0 +1,208 @@
+"""Consoles nearby: "Adicionar amigo" finds who has ScreenBridge open on the same Wi-Fi.
+
+Two consoles are simulated on this machine: each has its own friends.json, its own friend
+server (HTTP) and its own "who is near?" listener (UDP), on ports of its own."""
+
+import os
+import socket
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
+
+from screenbridge import friends as F  # noqa: E402
+from screenbridge.console_ui import __main__ as menu  # noqa: E402
+from screenbridge.console_ui.render import Canvas  # noqa: E402
+
+
+def free_port(kind=socket.SOCK_STREAM) -> int:
+    s = socket.socket(socket.AF_INET, kind)
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+def wait_for(cond, limit: float = 5.0) -> None:
+    end = time.monotonic() + limit
+    while not cond():
+        if time.monotonic() > end:
+            raise AssertionError("timed out")
+        time.sleep(0.02)
+
+
+class TestNearScan(unittest.TestCase):
+    def test_listen_answers_and_scan_finds_without_myself(self):
+        port = free_port(socket.SOCK_DGRAM)
+        info = {"id": "1111222233334444", "nick": "Console da Bia", "code": "BKA234", "hub_code": "",
+                "hub_id": ""}
+        sock = F.near_listen(lambda: info, port=port, host="127.0.0.1")
+        self.assertIsNotNone(sock)
+        try:
+            found = F.near_scan(port=port, wait=0.6, targets=["127.0.0.1"])
+            self.assertEqual([(p["nick"], p["code"], p["host"]) for p in found],
+                             [("Console da Bia", "BKA234", "127.0.0.1")])
+            self.assertEqual(F.near_scan(exclude={"1111222233334444"}, port=port, wait=0.4,
+                                         targets=["127.0.0.1"]), [])   # this console itself
+        finally:
+            sock.close()
+
+    def test_quiet_until_ready_and_junk_is_ignored(self):
+        port = free_port(socket.SOCK_DGRAM)
+        sock = F.near_listen(lambda: None, port=port, host="127.0.0.1")   # hub code not known yet
+        try:
+            self.assertEqual(F.near_scan(port=port, wait=0.4, targets=["127.0.0.1"]), [])
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.sendto(b"hello", ("127.0.0.1", port))   # not the question: no answer, no crash
+            s.close()
+        finally:
+            sock.close()
+
+    def test_a_bad_reply_is_dropped(self):
+        port = free_port(socket.SOCK_DGRAM)
+        sock = F.near_listen(lambda: {"id": "nothex!", "nick": "x"}, port=port, host="127.0.0.1")
+        try:
+            self.assertEqual(F.near_scan(port=port, wait=0.4, targets=["127.0.0.1"]), [])
+        finally:
+            sock.close()
+
+
+class Console:
+    """One simulated console: friends.json, friend server, nearby listener."""
+
+    def __init__(self, root: Path, nick: str):
+        self.store = F.Friends(root / f"{nick}.json")
+        self.store.set_nick(nick)
+        self.http = free_port()
+        self.srv = F.serve(self.store, port=self.http, host="127.0.0.1")
+
+    def close(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
+class TestTwoConsoles(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.mari = Console(root, "Mari")
+        self.bia = Console(root, "Bia")
+
+    def tearDown(self):
+        self.mari.close()
+        self.bia.close()
+        self.tmp.cleanup()
+
+    def menu_for(self, c: Console):
+        _args, a = menu.build(["--demo"])
+        a.demo = False                       # the real paths, with this console's own store
+        a.fr = c.store
+        a.f_cloud = False                    # no friends hub: straight over the local network
+        a.notify = mock.Mock()
+        return a
+
+    def test_find_bia_ask_and_she_accepts_on_her_console(self):
+        mari, bia = self.menu_for(self.mari), self.menu_for(self.bia)
+        udp = free_port(socket.SOCK_DGRAM)
+        listener = F.near_listen(bia.near_info, port=udp, host="127.0.0.1")
+        real_scan = F.near_scan
+        bia_http = self.bia.http
+
+        def post_to_bia(host, path, body, timeout=3.0):   # Bia's friend server, on its own port
+            return F.post(host, path, body, port=bia_http, timeout=timeout)
+        try:
+            with mock.patch.object(F, "near_scan",
+                                   lambda exclude=(): real_scan(exclude, port=udp, wait=0.5, targets=["127.0.0.1"])), \
+                    mock.patch.object(menu, "friends_post", post_to_bia):
+                mari.screen = "main"
+                mari.open_near()
+                self.assertEqual(mari.screen, "fnear")
+                mari.draw(Canvas(menu.W, menu.H))      # "Procurando consoles por perto…"
+                wait_for(lambda: not mari.near["busy"])
+                rows = mari.near_rows()
+                self.assertEqual([(k.split(":")[0], n, s) for k, n, s in rows],
+                                 [("near", "Bia", "pedir amizade"), ("code", "Digitar código", "de um amigo longe")])
+                mari.draw(Canvas(menu.W, menu.H))
+                ok, msg = mari.request_near(mari.near["rows"][0])
+                self.assertTrue(ok, msg)
+                self.assertIn("Pedido enviado para Bia", msg)
+                self.assertEqual(mari.near_rows()[0][2], "pedido enviado")
+                # Bia's console shows the request in Amigos; A accepts it there
+                self.bia.store.reload()
+                inc = self.bia.store.data["incoming"]
+                self.assertEqual([r["nick"] for r in inc.values()], ["Mari"])
+                self.assertEqual(list(inc.values())[0]["host"], "127.0.0.1")   # how Bia reaches Mari
+
+                def post_to_mari(host, path, body, timeout=3.0):
+                    return F.post(host, path, body, port=self.mari.http, timeout=timeout)
+                with mock.patch.object(menu, "friends_post", post_to_mari):
+                    keys = [k for k, *_ in bia.friend_items()]
+                    self.assertIn("inc:" + self.mari.store.me["id"], keys)
+                    ok, _msg = bia._answer_request(self.mari.store.me["id"], True)
+                    self.assertTrue(ok)
+                self.mari.store.reload()
+                self.bia.store.reload()
+                self.assertIn(self.bia.store.me["id"], self.mari.store.data["friends"])
+                self.assertIn(self.mari.store.me["id"], self.bia.store.data["friends"])
+                # scanning again: Bia shows as a friend already, A only says so
+                mari.scan_near()
+                wait_for(lambda: not mari.near["busy"])
+                self.assertEqual(mari.near_rows()[0][2], "já é amigo")
+        finally:
+            listener.close()
+
+    def test_the_last_row_types_a_code_and_b_goes_back(self):
+        a = self.menu_for(self.mari)
+        with mock.patch.object(F, "near_scan", lambda exclude=(): []):
+            a.screen = "main"
+            a.open_near()
+            wait_for(lambda: not a.near["busy"])
+        a.draw(Canvas(menu.W, menu.H))                    # "Nenhum console por perto agora."
+        self.assertEqual([k for k, *_ in a.near_rows()], ["code"])
+        a.act("ok")
+        self.assertEqual((a.screen, a.f_mode), ("fedit", "code"))
+        a.screen = "fnear"
+        a.act("back")
+        self.assertEqual(a.screen, "main")
+
+    def test_with_the_hub_it_answers_only_once_its_code_is_known(self):
+        a = self.menu_for(self.mari)
+        a.f_cloud = mock.Mock()
+        a.f_cloud_code, a.f_cloud_id = "", ""
+        self.assertIsNone(a.near_info())
+        a.f_cloud_code, a.f_cloud_id = "HUB234", "abcdef0123456789"
+        info = a.near_info()
+        self.assertEqual((info["hub_code"], info["hub_id"], info["nick"]), ("HUB234", "abcdef0123456789", "Mari"))
+
+    def test_both_on_the_hub_the_request_goes_through_it(self):
+        a = self.menu_for(self.mari)
+        a.f_cloud = mock.Mock()
+        p = {"id": "1111222233334444", "nick": "Bia", "code": "BKA234", "hub_code": "HUB234",
+             "hub_id": "abcdef0123456789", "host": "192.168.0.23"}
+        with mock.patch.object(a, "_send_request", return_value=(True, "Pedido enviado")) as send:
+            self.assertTrue(a.request_near(p)[0])
+        send.assert_called_once_with("HUB234")
+        a.near["rows"] = [p]
+        self.assertEqual(a.near_rows()[0][2], "pedido enviado")
+        with a.fr.edit() as d:
+            d["friends"]["abcdef0123456789"] = {"nick": "Bia", "host": "", "since": 1, "cloud": True}
+        self.assertEqual(a.near_rows()[0][2], "já é amigo")   # a hub friend, by its hub id
+
+
+class TestDemo(unittest.TestCase):
+    def test_demo_screen(self):
+        _args, a = menu.build(["--demo"])
+        a.friends_store()
+        a.open_near()
+        wait_for(lambda: not a.near["busy"])
+        a.draw(Canvas(menu.W, menu.H))
+        a.act("ok")
+        self.assertEqual(a.near_rows()[0][2], "pedido enviado")
+
+
+if __name__ == "__main__":
+    unittest.main()

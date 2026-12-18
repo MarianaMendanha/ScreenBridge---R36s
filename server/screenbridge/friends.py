@@ -389,6 +389,116 @@ def same_rom(wanted: dict, games: list, sha=rom_sha256) -> tuple:
 LINK_TEXT = {"same": "mesmo jogo", "different": "versão diferente", "missing": "você não tem"}
 
 
+# -- consoles nearby: who has ScreenBridge open on the same Wi-Fi ------------------------------
+# One UDP broadcast asks; each menu that is open answers with its nickname and friend codes, so
+# a friend request needs no typing. A request still waits for the other console's A.
+NEAR_PORT = 8093
+NEAR_ASK = b"SBNEAR?1"
+NEAR_REPLIES_PER_SEC = 20
+
+
+def near_listen(info, port: int = NEAR_PORT, host: str = "0.0.0.0"):
+    """Answer "who is near?" on the local network. info() -> dict, or None to stay quiet.
+    -> the socket, or None when the port is taken."""
+    import threading
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind((host, port))
+    except OSError:
+        return None
+
+    def loop():
+        sent: list[float] = []
+        while True:
+            try:
+                data, addr = sock.recvfrom(64)
+            except OSError:
+                return
+            if data != NEAR_ASK:
+                continue
+            now = time.monotonic()
+            sent[:] = [t for t in sent if now - t < 1.0]
+            if len(sent) >= NEAR_REPLIES_PER_SEC:
+                continue
+            try:
+                d = info()
+                if d:
+                    sent.append(now)
+                    sock.sendto(json.dumps(dict(d, sb="near", v=1)).encode(), addr)
+            except Exception:  # noqa: BLE001 - one bad reply never stops the listener
+                pass
+    threading.Thread(target=loop, daemon=True).start()
+    return sock
+
+
+def broadcast_addrs() -> list:
+    """The local networks' broadcast addresses (Wi-Fi, cable), never Tailscale's; at least
+    255.255.255.255."""
+    out = []
+    try:
+        import subprocess
+        txt = subprocess.run(["ip", "-4", "-o", "addr", "show"], capture_output=True, text=True,
+                             timeout=2).stdout
+        for line in txt.splitlines():
+            parts = line.split()
+            if len(parts) > 1 and (parts[1] == "lo" or parts[1].startswith("tailscale")):
+                continue
+            if "brd" in parts:
+                b = parts[parts.index("brd") + 1]
+                if b not in out:
+                    out.append(b)
+    except (OSError, ValueError, IndexError):
+        pass
+    return out + ["255.255.255.255"]
+
+
+def near_scan(exclude=(), port: int = NEAR_PORT, wait: float = 1.5, targets=None) -> list:
+    """Ask the local network who is near. -> [{"id", "nick", "code", "hub_code", "hub_id",
+    "host"}] by nickname, without the ids in `exclude` (this console)."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    found: dict = {}
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        end = time.monotonic() + wait
+        asks = [0.0, wait / 3]  # twice: one lost packet on Wi-Fi is common
+        start = time.monotonic()
+        while True:
+            now = time.monotonic()
+            while asks and now - start >= asks[0]:
+                asks.pop(0)
+                for t in targets or broadcast_addrs():
+                    try:
+                        sock.sendto(NEAR_ASK, (t, port))
+                    except OSError:
+                        pass
+            left = end - now
+            if left <= 0:
+                break
+            sock.settimeout(min(left, 0.1))
+            try:
+                data, addr = sock.recvfrom(2048)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            try:
+                d = json.loads(data)
+            except ValueError:
+                continue
+            if not isinstance(d, dict) or d.get("sb") != "near":
+                continue
+            fid = clean_id(d.get("id"))
+            if not fid or fid in exclude:
+                continue
+            found[fid] = {"id": fid, "nick": clean_nick(d.get("nick"), "Console"),
+                          "code": clean_code(d.get("code")), "hub_code": clean_code(d.get("hub_code")),
+                          "hub_id": clean_id(d.get("hub_id")), "host": addr[0]}
+    finally:
+        sock.close()
+    return sorted(found.values(), key=lambda p: p["nick"].lower())
+
+
 def serve(store: "Friends", port: int = PORT, host: str = "0.0.0.0"):
     """The menu's own listener for the routes above (the stream may be off). -> server or None."""
     import threading
