@@ -775,14 +775,22 @@ class TestMenu(unittest.TestCase):
         rows = app.system_counts()
         self.assertEqual(rows[0][0], None)
         self.assertEqual(rows[0][2], sum(n for _s, _l, n in rows[1:]))
-        # X: one console
-        app.act("x")
+        # X: Ajustes › Console: one console
+
+        def console_chooser():
+            app.act("x")
+            keys = [k for k, _l, _v in app.game_options(app.game_view()[0])]
+            app.g_menu = keys.index("sys")
+            app.act("ok")
+            self.assertIsNone(app.g_menu)
+            self.assertIsNotNone(app.g_sys_pick)
+        console_chooser()
         snes = next(i for i, r in enumerate(rows) if r[0] == "snes")
         app.g_sys_pick = snes
         app.act("ok")
         self.assertEqual({g["system"] for g in app.game_view()}, {"snes"})
         self.assertEqual(len(app.game_view()), rows[snes][2])
-        app.act("x")
+        console_chooser()
         app.g_sys_pick = 0
         app.act("ok")
         self.assertIsNone(app.g_sys)

@@ -2079,7 +2079,7 @@ class MenuApp:
                 self.g_sel = (self.g_sel + (-1 if action == "up" else 1)) % n_view
 
     def game_option_groups(self, g) -> list:
-        """START on the list: [(heading, [(key, label, value)])]. Only settings live here:
+        """X on the list: [(heading, [(key, label, value)])]. Only settings live here:
         playing (alone or with someone) is A, so nothing in this panel repeats it.
         g None = the list is empty (only the list's own settings)."""
         groups = []
@@ -2088,7 +2088,9 @@ class MenuApp:
             groups.append(("Este jogo", [
                 ("players", "Jogadores", f"{g['players'] or '?'}" + (" (automático)" if auto else " (você)")),
                 ("hide", "Aparece na lista", "Não" if g["hidden"] else "Sim")]))
+        sys_label = next((label for s, label, _n in self.system_counts() if s == self.g_sys), "Todos os consoles")
         groups.append(("Lista de jogos", [
+            ("sys", "Console", sys_label),
             ("all", "Mostrar todos os jogos", "Sim" if self.g_all else "Não"),
             ("rescan", "Procurar jogos novos", "")]))
         return groups
@@ -2250,8 +2252,12 @@ class MenuApp:
                 self.g_menu = (self.g_menu - 1) % len(opts)
             elif action == "down":
                 self.g_menu = (self.g_menu + 1) % len(opts)
-            elif action in ("back", "start"):
+            elif action in ("back", "x", "start"):
                 self.g_menu = None
+            elif action == "ok" and key == "sys":   # the console chooser, from Ajustes
+                self.g_menu = None
+                rows = self.system_counts()
+                self.g_sys_pick = next((i for i, r in enumerate(rows) if r[0] == self.g_sys), 0)
             elif key == "players" and action in ("ok", "left", "right"):
                 # automatic -> 1 -> 2 -> 3 -> 4 -> automatic
                 steps = [0, 1, 2, 3, 4]
@@ -2279,14 +2285,11 @@ class MenuApp:
             self.g_sel = self.g_top = 0
         elif action in ("tab_prev", "tab_next"):
             self._jump_letter(view, -1 if action == "tab_prev" else 1)
-        elif action == "x":
-            rows = self.system_counts()
-            self.g_sys_pick = next((i for i, r in enumerate(rows) if r[0] == self.g_sys), 0)
         elif action == "y":
             self.g_edit = 0
         elif action == "ok" and g and not self.j_mode:
             return self.open_play(g)
-        elif action in ("ok", "start"):
+        elif action in ("ok", "x", "start"):   # X (blue): Ajustes; START does the same
             self.g_menu = 0
         elif action == "back":
             if self.g_query:
@@ -2341,7 +2344,7 @@ class MenuApp:
             self.gp_sel = (self.gp_sel + 1) % n
         elif action == "back":
             self.screen = "games"
-        elif action == "start":   # the game's settings, over the list
+        elif action in ("x", "start"):   # the game's Ajustes, over the list
             self.screen, self.g_menu = "games", 0
         elif action == "ok" and g is not None:
             key = cards[self.gp_sel % n]["key"]
@@ -2773,7 +2776,7 @@ class MenuApp:
                 return
         if hidden is not None:
             g["hidden"] = hidden
-            self.notify("Fora da lista (volta em START, Mostrar todos os jogos)" if hidden
+            self.notify("Fora da lista (volta em X, Mostrar todos os jogos)" if hidden
                         else "De volta na lista", OK)
         if players is not None:
             if players:
@@ -3334,7 +3337,7 @@ class MenuApp:
             elif self.g_menu is not None:
                 hint = "Cima/Baixo escolher   Esq/Dir mudar   A usar   B fechar"
             else:
-                hint = "Cima/Baixo jogo   Esq/Dir filtro   L1/R1 letra   X console   Y buscar   A jogar   START ajustes"
+                hint = "Cima/Baixo jogo   Esq/Dir filtro   L1/R1 letra   X ajustes   Y buscar   A jogar"
         if self.screen == "together":
             hint = "Cima/Baixo escolher   A continuar   B voltar"
         elif self.screen == "jpick":

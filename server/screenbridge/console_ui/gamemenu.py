@@ -153,7 +153,7 @@ def draw_play(c: Canvas, g: dict, sel: int, P: dict, cover, online: int, draw_hi
         top += (bottom - top - (2 * h + CARD_GAP)) // 2
         bottom = top + 2 * h + CARD_GAP
     draw_cards(c, cards, sel, cards_box(len(cards), top, bottom), P, {"online": online_text(online)})
-    footer(c, P, draw_hint, "Cima/Baixo Escolher   A Continuar   START Ajustes   B Voltar")
+    footer(c, P, draw_hint, "Cima/Baixo Escolher   A Continuar   X Ajustes   B Voltar")
 
 
 def draw_more(c: Canvas, sel: int, P: dict, online: int, draw_hint) -> None:

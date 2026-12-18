@@ -374,11 +374,12 @@ class TestMenuScreen(unittest.TestCase):
         groups = a.game_option_groups(g)
         self.assertEqual([h for h, _ in groups], ["Este jogo", "Lista de jogos"])
         keys = [k for k, _l, _v in a.game_options(g)]
-        self.assertEqual(keys, ["players", "hide", "all", "rescan"])   # playing is A, never here
-        self.assertEqual([k for k, _l, _v in a.game_options(None)], ["all", "rescan"])
-        a.act("start")
+        self.assertEqual(keys, ["players", "hide", "sys", "all", "rescan"])   # playing is A, never here
+        self.assertEqual([k for k, _l, _v in a.game_options(None)], ["sys", "all", "rescan"])
+        a.act("x")      # X (blue) opens Ajustes
+        self.assertEqual(a.g_menu, 0)
         a.draw(Canvas(menu.W, menu.H))
-        a.act("start")  # START again closes it
+        a.act("x")      # X again closes it
         self.assertIsNone(a.g_menu)
 
     def test_link_cable_games_offer_the_cable_on_a(self):
