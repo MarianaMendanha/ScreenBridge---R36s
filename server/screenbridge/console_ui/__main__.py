@@ -957,6 +957,76 @@ class MenuApp:
             c.text(20, 276, "Ainda não jogaram juntos. A chama para jogar.", 16, P["MUTED"], P["BG"])
         gamemenu.footer(c, P, draw_hint, "A Chamar para jogar   Y Tirar da lista   B Voltar")
 
+    # -- "Meu perfil": my picture big, as friends see me, and my last games with friends -------
+    def recent_together(self, n: int = 4) -> list:
+        """[(game, system, [nicks], t)] newest first: the same game started together (within a
+        minute) with several friends is one line ("com Lucas e Teo")."""
+        fr = self.friends_store()
+        if not fr:
+            return []
+        friends = fr.data.get("friends", {})
+        items = []
+        for fid, hist in (fr.data.get("history", {}) or {}).items():
+            nick = (friends.get(fid) or {}).get("nick")
+            if not nick:
+                continue
+            for h in hist:
+                items.append((int(h.get("t", 0)), h.get("game", "Jogo"), h.get("system", ""), nick))
+        out = []
+        for t, game, system, nick in sorted(items, reverse=True):
+            last = out[-1] if out else None
+            if last and last[0] == game and last[1] == system and abs(last[3] - t) <= 60:
+                if nick not in last[2]:
+                    last[2].append(nick)
+                continue
+            if len(out) == n:
+                break
+            out.append([game, system, [nick], t])
+        return [tuple(x) for x in out]
+
+    def _act_fme(self, action: str) -> bool:
+        if action == "back":
+            self.screen = "main"
+        elif action == "ok":
+            self.screen, self.o_sel = "fopts", 0
+        return True
+
+    def _draw_fme(self, c: Canvas, P: dict) -> None:
+        c.fill(P["BG"])
+        fr = self.friends_store()
+        me = fr.me if fr else {}
+        rows = self.recent_together(4)
+        # the block (picture + list) centred in the space above the footer, which stays put
+        av, head_gap, title_h, row_h = 140, 22, 34, 40
+        block = av + head_gap + title_h + max(1, len(rows)) * row_h - 6
+        top = max(12, (432 - block) // 2)
+        cy = top + av // 2
+        self.faces.draw(c, 110, cy, str(me.get("avatar") or ""), me.get("nick", "?"), av, P["BG"], text_mid, ring=OK)
+        n = len(fr.data.get("friends", {})) if fr else 0
+        on = self.online_friends_n()
+        lines = [(me.get("nick", ""), 30, P["TEXT"], 42), ("Online agora", 16, OK, 30),
+                 ("Código de amigo: " + (self.my_code() or "…"), 16, P["MUTED"], 30),
+                 (f"{n} {'amigo' if n == 1 else 'amigos'} · {on} online agora", 16, P["MUTED"], 30),
+                 ("É assim que seus amigos te veem.", 14, P["ACCENT"], 22)]
+        y = cy - sum(h for *_x, h in lines) // 2 - 4
+        for t, fs, col, h in lines:
+            c.text(208, y, t, fs, col, P["BG"], max_w=410)
+            y += h
+        y = top + av + head_gap
+        c.text(20, y, "Últimos jogos com amigos", 20, P["TEXT"], P["BG"])
+        y += title_h
+        if not rows:
+            c.text(20, y + 6, "Ainda nenhum. Os jogos com amigos aparecem aqui.", 16, P["MUTED"], P["BG"])
+        for i, (game, system, nicks, t) in enumerate(rows):
+            yy = y + i * row_h
+            c.round_rect(20, yy, 600, 34, P["PANEL"], 10)
+            sys_ = self.system_short(system)
+            w = c.text(36, yy + 8, game + (f" · {sys_}" if sys_ else ""), 16, P["TEXT"], P["PANEL"], max_w=300)
+            who = "com " + (" e ".join(nicks) if len(nicks) <= 2 else ", ".join(nicks[:-1]) + " e " + nicks[-1])
+            c.text(36 + w + 12, yy + 9, who, 14, P["ACCENT"], P["PANEL"], max_w=max(40, 470 - w - 12 - 36))
+            c.text(604, yy + 9, day(t), 14, P["MUTED"], P["PANEL"], align="right")
+        gamemenu.footer(c, P, draw_hint, "A Ajustes (foto, apelido, avisos)   B Voltar")
+
     # -- "Minha foto": a ready-made one, or my own from the phone/PC page or Telegram ---------
     def open_fpic(self) -> None:
         names = faces_mod.presets()
@@ -1303,8 +1373,8 @@ class MenuApp:
         cl = self.cloud()
         cloud_friend = key.split(":", 1)[-1] in fr.data["friends"] and \
             fr.data["friends"][key.split(":", 1)[-1]].get("cloud")
-        if key == "f_me" and action == "ok":  # you: nickname, what friends see, Telegram
-            self.screen, self.o_sel = "fopts", 0
+        if key == "f_me" and action == "ok":  # my profile, as friends see it; A there: the settings
+            self.screen = "fme"
             return
         if key == "f_me" and action == "y":
             self.new_friend_code()
@@ -1551,6 +1621,7 @@ class MenuApp:
 
     def _open_fedit(self, mode: str, text: str) -> None:
         self.f_mode, self.f_text, self.f_edit = mode, text, 0
+        self.f_back = self.screen if self.screen != "fedit" else "main"   # B goes back to where it came from
         self.screen = "fedit"
 
     def _act_fedit(self, action: str) -> None:
@@ -1564,7 +1635,7 @@ class MenuApp:
         elif action == "y":
             self.f_text = self.f_text[:-1]
         elif action == "back":
-            self.screen = "main"
+            self.screen = getattr(self, "f_back", "main") or "main"
         elif action == "ok":
             ch = ED_CHARS[self.f_edit]
             if ch == "pronto":
@@ -1588,7 +1659,7 @@ class MenuApp:
                 self.notify("Apelido: " + nick, OK)
                 if self.cloud():
                     threading.Thread(target=lambda: self.cloud().set_nick(nick), daemon=True).start()
-            self.screen = "main"
+            self.screen = getattr(self, "f_back", "main") or "main"   # Você e seus avisos
             return
         if self.f_mode == "match":
             if len(self.f_text) != CODE_LEN:
@@ -2356,7 +2427,7 @@ class MenuApp:
             if action in ("up", "down"):
                 self.o_sel = (self.o_sel + (-1 if action == "up" else 1)) % len(rows)
             elif action == "back":
-                self.screen = "main"
+                self.screen = "fme"
             elif action == "ok":
                 key = rows[self.o_sel][0]
                 if key == "f_show":
@@ -2410,7 +2481,7 @@ class MenuApp:
             self._act_together(action)
             self.dirty = True
             return True
-        if self.screen in ("gplay", "lmore", "share", "join", "jinv", "fnear", "flist", "fall", "fprof", "fpic"):
+        if self.screen in ("gplay", "lmore", "share", "join", "jinv", "fnear", "flist", "fall", "fprof", "fpic", "fme"):
             self.dirty = True
             return getattr(self, "_act_" + self.screen)(action)
         if self.screen == "jpick":
@@ -3258,7 +3329,7 @@ class MenuApp:
             self._draw_fnear(c, P)
         elif self.screen == "flist":
             self._draw_flist(c, P)
-        elif self.screen in ("fall", "fprof", "fpic"):
+        elif self.screen in ("fall", "fprof", "fpic", "fme"):
             getattr(self, "_draw_" + self.screen)(c, P)
         else:
             self._draw_share(c, P)
@@ -3847,7 +3918,7 @@ class MenuApp:
                 c.round_rect((W - w) // 2, H - 92, w, 34, TOAST, 17)
                 text_mid(c, W // 2, H - 75, msg, 16, col, TOAST, align="center")
             return
-        if self.screen in ("gplay", "lmore", "share", "join", "jinv", "fnear", "flist", "fall", "fprof", "fpic"):
+        if self.screen in ("gplay", "lmore", "share", "join", "jinv", "fnear", "flist", "fall", "fprof", "fpic", "fme"):
             self._draw_gm(c)
             self._draw_toast(c)
             return
@@ -3957,8 +4028,16 @@ class MenuApp:
         pw, ph = 130, 28
         pill = PILL_ON if on else PILL_OFF
         py = (56 - ph) // 2
-        c.round_rect(W - pw - 16, py, pw, ph, pill, ph // 2)
-        text_mid(c, W - 16 - pw // 2, py + ph / 2, label, 16, OK if on else MUTED, pill, align="center")
+        px = W - pw - 16
+        fr = self.friends_store()
+        if fr:   # my picture at the right edge, 12 px after the pill
+            size = 38
+            cx = W - 16 - size // 2
+            px = cx - size // 2 - 12 - pw
+            me = fr.me
+            self.faces.draw(c, cx, 28, str(me.get("avatar") or ""), me.get("nick", "?"), size, PANEL, text_mid, ring=OK)
+        c.round_rect(px, py, pw, ph, pill, ph // 2)
+        text_mid(c, px + pw // 2, py + ph / 2, label, 16, OK if on else MUTED, pill, align="center")
         if self.screen == "qr":
             self._draw_qr_screen(c)
         elif self.screen == "diag":
@@ -4029,7 +4108,7 @@ class MenuApp:
             elif key == "q":
                 hint = "Cima/Baixo escolher   A criar código   Y entrar com código   L1/R1 abas"
             elif key == "f_me":
-                hint = "Cima/Baixo escolher   A foto, apelido, código e avisos   L1/R1 abas"
+                hint = "Cima/Baixo escolher   A meu perfil   L1/R1 abas"
         if self.screen == "fedit":
             hint = "Esq/Dir letra   A pôr   Y apagar   B cancelar"
         if self.screen == "flink":

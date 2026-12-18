@@ -681,6 +681,8 @@ class TestTelegramRow(unittest.TestCase):
         keys = [k for k, *_ in a.items()]
         a.sel = keys.index("f_me")                               # Amigos > you: nickname, presence, Telegram
         a.act("ok")
+        self.assertEqual(a.screen, "fme")
+        a.act("ok")
         self.assertEqual(a.screen, "fopts")
         self.assertEqual([r[0] for r in a.fopts_rows()], ["f_pic", "f_nick", "f_code", "f_show"])  # no bot: no Telegram row
         a.f_tg = (True, False)

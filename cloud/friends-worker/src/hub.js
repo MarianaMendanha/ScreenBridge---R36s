@@ -671,15 +671,15 @@ export class Hub {
       if (cmd === "/ajuda" || cmd === "/help") {
         await this.tg.send(chat,
           "Eu ligo o seu Telegram ao seu console com ScreenBridge, para avisar quando um amigo chamar você para jogar " +
-          "ou quando alguém pedir para ser seu amigo. " +
-          "Para ligar: no console, Amigos › Avisos no Telegram, e abra o link que aparece lá. Para desligar: /parar.");
+          "ou quando alguém pedir para ser seu amigo. Mande uma foto aqui para ela virar a sua foto de perfil. " +
+          "Para ligar: no console, Amigos › Você › Avisos no Telegram, e abra o link que aparece lá. Para desligar: /parar.");
         return { ok: true };
       }
       if (cmd === "/start" && arg) {
         const link = this.one("SELECT * FROM tg_links WHERE code = ? AND expires >= ?", arg, this.now());
         const d = link && this.one("SELECT nick FROM devices WHERE id = ?", link.dev);
         if (!d) {
-          await this.tg.send(chat, "Esse link venceu (vale 10 minutos). Gere outro no console: Amigos › Avisos no Telegram.");
+          await this.tg.send(chat, "Esse link venceu (vale 10 minutos). Gere outro no console: Amigos › Você › Avisos no Telegram.");
           return { ok: true };
         }
         await this.tg.send(chat,
@@ -692,7 +692,7 @@ export class Hub {
       }
       await this.tg.send(chat,
         "Eu aviso quando um amigo do ScreenBridge chama você para jogar no R36S. " +
-        "Para ativar, abra no seu console Amigos › Avisos no Telegram e use o link que aparece lá.");
+        "Para ativar, abra no seu console Amigos › Você › Avisos no Telegram e use o link que aparece lá.");
       return { ok: true };
     }
     const cb = update && update.callback_query;
@@ -713,7 +713,9 @@ export class Hub {
       this.sql("DELETE FROM tg_links WHERE code = ?", link.code);
       this.sql("INSERT OR REPLACE INTO tg_chats (dev, chat, created) VALUES (?, ?, ?)", link.dev, chat, this.now());
       await this.tg.answerButton(cb.id, "Avisos ativados");
-      await this.tg.send(chat, "Pronto! Quando um amigo chamar você para jogar, ou alguém pedir para ser seu amigo, eu aviso aqui.");
+      await this.tg.send(chat, "Pronto! Quando um amigo chamar você para jogar, ou alguém pedir para ser seu amigo, eu aviso aqui.\n\n" +
+        "📷 Quer uma foto de perfil? Mande uma foto aqui nesta conversa e ela vira a sua foto no ScreenBridge: " +
+        "seus amigos veem na lista de amigos do console.");
       return { ok: true };
     }
     const fr = /^fr:([yn]):([0-9a-f]{8,64})$/.exec(data);

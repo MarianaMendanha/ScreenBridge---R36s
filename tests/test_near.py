@@ -165,6 +165,8 @@ class TestTwoConsoles(unittest.TestCase):
         self.assertEqual([k for k, *_ in a.near_rows()], ["code"])
         a.act("ok")
         self.assertEqual((a.screen, a.f_mode), ("fedit", "code"))
+        a.act("back")
+        self.assertEqual(a.screen, "fnear")   # B in the code editor: back to the consoles nearby
         a.screen = "fnear"
         a.act("back")
         self.assertEqual(a.screen, "main")
@@ -485,6 +487,41 @@ class TestPresenceAndHistory(unittest.TestCase):
         self.fr.note_friend("a" * 16, since=50)
         self.fr.note_friend("a" * 16, since=900)                     # the earliest counts
         self.assertEqual(self.fr.data["friends"]["a" * 16]["since"], 50)
+
+
+class TestMyProfile(unittest.TestCase):
+    def setUp(self):
+        _args, self.a = menu.build(["--demo"])
+        fr = self.a.friends_store()
+        with fr.edit() as d:
+            d["friends"] = {}
+            d["friends"]["a" * 16] = {"nick": "Lia"}
+            d["friends"]["b" * 16] = {"nick": "Teo"}
+            d["history"] = {
+                "a" * 16: [{"game": "Contra", "system": "nes", "t": 1000}, {"game": "Tetris", "system": "gb", "t": 500}],
+                "b" * 16: [{"game": "Contra", "system": "nes", "t": 1030}, {"game": "Sonic", "system": "megadrive", "t": 800},
+                           {"game": "Doom", "system": "psx", "t": 300}, {"game": "Pong", "system": "nes", "t": 100}]}
+
+    def test_last_four_games_with_who_played(self):
+        rows = self.a.recent_together(4)
+        self.assertEqual([r[0] for r in rows], ["Contra", "Sonic", "Tetris", "Doom"])
+        self.assertEqual(sorted(rows[0][2]), ["Lia", "Teo"])       # started together: one line
+        self.assertEqual(rows[1][2], ["Teo"])
+
+    def test_opens_from_voce_and_draws(self):
+        a = self.a
+        a.screen = "fme"
+        a.draw(Canvas(menu.W, menu.H))
+        a.act("ok")
+        self.assertEqual(a.screen, "fopts")
+        a.act("back")
+        self.assertEqual(a.screen, "fme")
+        a.act("back")
+        self.assertEqual(a.screen, "main")
+        with a.friends_store().edit() as d:
+            d["history"] = {}
+        a.screen = "fme"
+        a.draw(Canvas(menu.W, menu.H))                              # "Ainda nenhum…"
 
 
 class TestLobbyMusic(unittest.TestCase):
