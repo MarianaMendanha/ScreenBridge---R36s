@@ -997,20 +997,24 @@ class MenuApp:
         me = fr.me if fr else {}
         rows = self.recent_together(4)
         # the block (picture + list) centred in the space above the footer, which stays put
-        av, head_gap, title_h, row_h = 140, 22, 34, 40
-        block = av + head_gap + title_h + max(1, len(rows)) * row_h - 6
+        av, head_gap, title_h, row_h = 170, 22, 34, 40
+        block = av + head_gap + title_h + 4 * row_h - 6       # room for 4 games, so it never jumps
         top = max(12, (432 - block) // 2)
         cy = top + av // 2
-        self.faces.draw(c, 110, cy, str(me.get("avatar") or ""), me.get("nick", "?"), av, P["BG"], text_mid, ring=OK)
         n = len(fr.data.get("friends", {})) if fr else 0
         on = self.online_friends_n()
         lines = [(me.get("nick", ""), 30, P["TEXT"], 42), ("Online agora", 16, OK, 30),
                  ("Código de amigo: " + (self.my_code() or "…"), 16, P["MUTED"], 30),
                  (f"{n} {'amigo' if n == 1 else 'amigos'} · {on} online agora", 16, P["MUTED"], 30),
                  ("É assim que seus amigos te veem.", 14, P["ACCENT"], 22)]
+        # picture and info as one group, centred across the screen
+        gap = 30
+        tw = min(600 - av - gap, max(font(fs).width(t) for t, fs, _c, _h in lines))
+        x0 = (W - (av + gap + tw)) // 2
+        self.faces.draw(c, x0 + av // 2, cy, str(me.get("avatar") or ""), me.get("nick", "?"), av, P["BG"], text_mid, ring=OK)
         y = cy - sum(h for *_x, h in lines) // 2 - 4
         for t, fs, col, h in lines:
-            c.text(208, y, t, fs, col, P["BG"], max_w=410)
+            c.text(x0 + av + gap, y, t, fs, col, P["BG"], max_w=tw)
             y += h
         y = top + av + head_gap
         c.text(20, y, "Últimos jogos com amigos", 20, P["TEXT"], P["BG"])
