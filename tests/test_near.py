@@ -193,6 +193,63 @@ class TestTwoConsoles(unittest.TestCase):
         self.assertEqual(a.near_rows()[0][2], "já é amigo")   # a hub friend, by its hub id
 
 
+class TestFriendSounds(unittest.TestCase):
+    """A request, an accepted request, a call: each one sound, once."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = F.Friends(Path(self.tmp.name) / "f.json")
+        _args, a = menu.build(["--demo"])
+        a.demo, a.fr, a.f_cloud = False, self.store, False
+        a.notify = mock.Mock()
+        a.alert = mock.Mock()
+        self.a = a
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def poll(self):
+        self.a.f_next_poll = 0.0
+        with mock.patch.object(self.a, "on_friends_tab", return_value=False):
+            self.a.poll_friends()
+
+    def sounds(self):
+        out = [c.args[0] for c in self.a.alert.call_args_list]
+        self.a.alert.reset_mock()
+        return out
+
+    def test_request_accepted_and_call(self):
+        self.poll()
+        self.assertEqual(self.sounds(), [])
+        with self.store.edit() as d:
+            d["incoming"]["1111222233334444"] = {"nick": "Bia", "host": "", "t": time.time()}
+        self.poll()
+        self.poll()                                   # still there: no second sound
+        self.assertEqual(self.sounds(), ["friend"])
+        self.store.accept_incoming("1111222233334444")   # I accepted it here: no sound
+        self.poll()
+        self.assertEqual(self.sounds(), [])
+        with self.store.edit() as d:                  # Teo accepted my request
+            d["friends"]["5555666677778888"] = {"nick": "Teo", "host": "", "since": 1}
+        self.poll()
+        self.assertEqual(self.sounds(), ["friend"])
+        self.assertIn("Teo aceitou seu pedido", self.a.notify.call_args.args[0])
+        with self.store.edit() as d:
+            d["calls"]["5555666677778888"] = {"nick": "Teo", "t": time.time(), "key": "", "port": 8090}
+        self.poll()
+        self.poll()
+        self.assertEqual(self.sounds(), ["call"])
+
+    def test_the_sounds_are_short_wavs(self):
+        import io
+        import wave
+        from screenbridge.console_ui import ui_sound
+        for name, notes in ui_sound._ALERTS.items():
+            with wave.open(io.BytesIO(ui_sound.alert_wav(notes))) as w:
+                secs = w.getnframes() / w.getframerate()
+            self.assertTrue(0.3 < secs < 2.0, (name, secs))
+
+
 class TestDemo(unittest.TestCase):
     def test_demo_screen(self):
         _args, a = menu.build(["--demo"])

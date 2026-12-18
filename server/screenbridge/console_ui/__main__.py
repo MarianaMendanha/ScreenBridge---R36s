@@ -561,6 +561,7 @@ class MenuApp:
         self.f_cloud = None        # cloud.Cloud when a friends hub is configured
         self.f_cloud_code = ""     # this console's code at the hub
         self.f_cloud_id = ""       # and its id there
+        self.f_prev = None         # (friends, incoming) at the last poll: who accepted my request
         self.f_tg = (False, False)  # (the hub has a Telegram bot, invitations go to my Telegram)
         self.tg_url = ""           # the link shown on the "tglink" screen
         self.f_cloud_next = 0.0
@@ -726,9 +727,11 @@ class MenuApp:
                         d["friends"][f["id"]] = dict(old, nick=f["nick"], cloud=True,
                                                      playing=f.get("game") if isinstance(f.get("game"), dict) else None)
                         self.f_pres[f["id"]] = "online" if f.get("online") else "away"
-                    d["incoming"] = {k: v for k, v in d["incoming"].items() if not v.get("cloud")}
+                    was = d["incoming"]
+                    d["incoming"] = {k: v for k, v in was.items() if not v.get("cloud")}
                     for r in st.get("incoming", []):
-                        d["incoming"][r["id"]] = {"nick": r["nick"], "host": "", "t": time.time(), "cloud": True}
+                        t = (was.get(r["id"]) or {}).get("t") or time.time()   # first seen, kept
+                        d["incoming"][r["id"]] = {"nick": r["nick"], "host": "", "t": t, "cloud": True}
                     d["calls"] = {k: v for k, v in d["calls"].items() if not v.get("cloud")}
                     for c in st.get("calls", []):
                         d["calls"][c["from"]] = {"nick": c["nick"], "t": c.get("t") or time.time(), "cloud": True,
@@ -1220,6 +1223,7 @@ class MenuApp:
                     self.f_match.pop(fid, None)
                     threading.Thread(target=self._match_link, args=(fid, cl.get("game") or {}), daemon=True).start()
                 game = (cl.get("game") or {}).get("name")
+                self.alert("call")
                 self.banner = {"fid": fid, "nick": cl.get("nick", "Amigo"), "t0": time.monotonic(),
                                "until": time.monotonic() + BANNER_S,
                                "text": f"chamou para jogar {game}" if game else "quer jogar com você"}
@@ -1241,7 +1245,15 @@ class MenuApp:
         for fid, rq in d.get("incoming", {}).items():
             if ("inc", fid, rq.get("t")) not in self.f_known:
                 self.f_known.add(("inc", fid, rq.get("t")))
+                self.alert("friend")
                 self.notify(f"{rq.get('nick', 'Amigo')} quer ser seu amigo: veja em Amigos", OK)
+        friends, incoming = set(d.get("friends", {})), set(d.get("incoming", {}))
+        if self.f_prev is not None:
+            # a new friend that was not a request on this screen: they accepted mine
+            for fid in friends - self.f_prev[0] - self.f_prev[1]:
+                self.alert("friend")
+                self.notify(f"{d['friends'][fid].get('nick', 'Amigo')} aceitou seu pedido de amizade", OK)
+        self.f_prev = (friends, incoming)
         for v in self.st.get("viewers") or []:
             if v.get("friend") and v.get("id") not in self.f_joined:
                 self.f_joined.add(v.get("id"))
@@ -1254,6 +1266,11 @@ class MenuApp:
         if sig != self.f_sig:
             self.f_sig = sig
             self.dirty = True
+
+    def alert(self, name: str) -> None:
+        """The friend sounds: "friend" (a request, or yours accepted), "call" (come and play)."""
+        from . import ui_sound
+        ui_sound.play(name)
 
     def _match_link(self, fid: str, game: dict) -> None:
         """Is the friend's ROM (by sha256) on this console? Only hashes, the ROM never travels."""
@@ -4026,7 +4043,16 @@ class MenuApp:
                 else:
                     cy = y + row_h / 2
                     vw = 0
-                    if value:
+                    btn, _, rest = value.partition(" ") if value else ("", "", "")
+                    if btn in ("A", "B", "X", "Y") and rest:   # "A aceitar": the red A, then the word
+                        top = int(round(cy - ink_mid(16, rest)))
+                        vw = self._sheet_text(c, row_x + row_w - 12, top, rest, 16, vcol, "right",
+                                              row_w // 2 - 40, fast, hy, hh, hi)
+                        on = hy <= cy <= hy + hh
+                        bwid = draw_button(c, row_x + row_w - 12 - vw - 6 - 12, int(round(cy)), btn,
+                                           hi if on else PANEL, 24)
+                        vw += 6 + bwid
+                    elif value:
                         top = int(round(cy - ink_mid(16, value)))
                         vw = self._sheet_text(c, row_x + row_w - 12, top, value, 16, vcol, "right",
                                               row_w // 2 - 8, fast, hy, hh, hi)

@@ -11,6 +11,10 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import io
+import math
+import struct
+import wave
 from pathlib import Path
 
 _DIR_CANDIDATES = (
@@ -19,6 +23,37 @@ _DIR_CANDIDATES = (
 )
 _NAMES = ("move", "page", "select", "toggle", "back")
 _NAV = {"move", "page"}  # a new one cuts the previous, like the launcher
+# Our own alerts, synthesized here (no files): a friend request arrived or was accepted, and a
+# friend calls to play. Notes as (Hz, start s, length s); they play on a channel of their own.
+_ALERTS = {
+    "friend": [(659.25, 0.0, 0.32), (987.77, 0.11, 0.5)],                      # E5, B5: "ding-dong" up
+    "call": [(523.25, 0.0, 0.18), (659.25, 0.09, 0.18), (783.99, 0.18, 0.18), (1046.5, 0.27, 0.42),
+             (523.25, 0.62, 0.18), (659.25, 0.71, 0.18), (783.99, 0.80, 0.18), (1046.5, 0.89, 0.5)],
+}
+_ALERT_CHANNEL = 2
+
+
+def alert_wav(notes, rate: int = 22050, volume: float = 0.32) -> bytes:
+    """A soft bell: sine plus a little octave, quick attack, exponential fade. -> WAV bytes."""
+    end = max(s + d for _f, s, d in notes)
+    n = int(rate * (end + 0.05))
+    buf = [0.0] * n
+    for f, s, d in notes:
+        i0, k = int(s * rate), int(d * rate)
+        for i in range(k):
+            t = i / rate
+            env = min(1.0, t / 0.006) * math.exp(-5.0 * t / d)
+            v = math.sin(2 * math.pi * f * t) + 0.25 * math.sin(4 * math.pi * f * t)
+            if i0 + i < n:
+                buf[i0 + i] += v * env
+    peak = max(1e-6, max(abs(x) for x in buf))
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(b"".join(struct.pack("<h", int(32767 * volume * x / peak)) for x in buf))
+    return out.getvalue()
 _MIX_INIT_OGG = 0x10
 _AUDIO_S16LSB = 0x8010
 _MAX_VOLUME = 128
@@ -30,9 +65,10 @@ class _Player:
         self._failed = False
         self._chunks: dict[str, int] = {}
         self._mix = None
+        self._keep: list = []   # the alerts' WAV bytes, which SDL reads in place
 
     def play(self, name: str) -> None:
-        if name not in _NAMES or self._failed:
+        if (name not in _NAMES and name not in _ALERTS) or self._failed:
             return
         try:
             if not self._ready and not self._open():
@@ -40,7 +76,7 @@ class _Player:
             chunk = self._chunks.get(name)
             if not chunk:
                 return
-            channel = 0 if name in _NAV else 1
+            channel = _ALERT_CHANNEL if name in _ALERTS else 0 if name in _NAV else 1
             self._mix.Mix_HaltChannel(channel)
             self._mix.Mix_PlayChannel(channel, ctypes.c_void_p(chunk), 0)
         except Exception:
@@ -68,6 +104,8 @@ class _Player:
         mix.Mix_LoadWAV_RW.restype = ctypes.c_void_p
         sdl.SDL_RWFromFile.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
         sdl.SDL_RWFromFile.restype = ctypes.c_void_p
+        sdl.SDL_RWFromConstMem.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        sdl.SDL_RWFromConstMem.restype = ctypes.c_void_p
         sdl.SDL_InitSubSystem.argtypes = [ctypes.c_uint32]
         sdl.SDL_InitSubSystem(0x00000010)  # AUDIO
         if (mix.Mix_Init(_MIX_INIT_OGG) & _MIX_INIT_OGG) == 0:
@@ -76,7 +114,7 @@ class _Player:
         if mix.Mix_OpenAudio(44100, _AUDIO_S16LSB, 2, 1024) != 0:
             self._failed = True
             return False
-        mix.Mix_AllocateChannels(2)
+        mix.Mix_AllocateChannels(3)
         # Launcher default for theme sounds is 60% (Settings › Sound volume).
         mix.Mix_Volume(-1, _MAX_VOLUME * 60 // 100)
         for name in _NAMES:
@@ -87,6 +125,13 @@ class _Player:
             if not rw:
                 continue
             chunk = mix.Mix_LoadWAV_RW(rw, 1)
+            if chunk:
+                self._chunks[name] = chunk
+        for name, notes in _ALERTS.items():
+            data = ctypes.create_string_buffer(alert_wav(notes))
+            self._keep.append(data)
+            rw = sdl.SDL_RWFromConstMem(ctypes.addressof(data), len(data.raw))
+            chunk = mix.Mix_LoadWAV_RW(rw, 1) if rw else None
             if chunk:
                 self._chunks[name] = chunk
         self._mix = mix
