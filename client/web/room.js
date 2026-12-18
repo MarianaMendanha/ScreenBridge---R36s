@@ -16,6 +16,7 @@
 
   // ---- the invite in the address (#sala=TOKEN): kept, then taken out of the address bar ----
   const m = location.hash.match(/sala=([\w-]{8,64})/);
+  const fromLink = !!m;   // false: the invite kept on this device from an earlier link
   if (m) {
     store.set("invite", m[1]);
     try { history.replaceState(null, "", location.pathname + location.search); } catch { /* old browser */ }
@@ -191,10 +192,12 @@
     if (!$("join-nick").value) $("join-nick").value = profile.nick || "";
     const err = msg.error === "wrong" ? `PIN errado. ${msg.left} tentativa(s) antes de uma pausa.`
       : msg.error === "wait" || msg.wait ? `Muitas tentativas. Tente de novo em ${msg.wait} s.`
-      : msg.error === "invite" ? "Este convite venceu ou não vale mais. Peça um link novo."
+      : msg.error === "invite" ? (fromLink ? "Este convite venceu ou não vale mais. Peça um link novo."
+        : "O convite guardado neste aparelho já venceu. Abra o link novo inteiro (com #sala=…) ou leia o QR da Sala online no console.")
       : msg.error === "full" || msg.full ? "A sala está cheia agora. Tente daqui a pouco."
       : msg.error === "nick" ? "Escreva um apelido." : "";
     $("join-err").textContent = err;
+    if (msg.error === "invite") store.set("invite", "");   // a dead invite is not tried again
     if (msg.error === "wrong") { $("join-pin").value = ""; $("join-pin").focus(); }
     else if (!$("join-nick").value) $("join-nick").focus();
     if (!store.get("invite", "")) $("join-err").textContent = err || "Abra o link do convite que mandaram para você.";

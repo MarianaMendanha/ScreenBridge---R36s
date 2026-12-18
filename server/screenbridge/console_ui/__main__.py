@@ -4886,32 +4886,39 @@ class MenuApp:
         if fs.get("approve") and not on and not self.busy:
             self._draw_funnel_approve(c, fs, cx, qw, top, h)
             return
-        c.text(cx, top + 34, "Sala na internet", 20, TEXT, PANEL, align="center")
-        pw, ph = 230, 54
-        px0, py0 = cx - pw // 2, top + 76
-        c.round_rect(px0, py0, pw, ph, PILL_ON if on else PILL_OFF, ph // 2)
-        knob = px0 + pw - ph + 5 if on else px0 + 5
-        c.round_rect(knob, py0 + 5, ph - 10, ph - 10, OK if on else MUTED, (ph - 10) // 2)
-        # the label centred in the free part of the pill, never against its edge
-        free0, free1 = (px0 + 18, px0 + pw - ph) if on else (px0 + ph, px0 + pw - 18)
-        text_mid(c, (free0 + free1) // 2, py0 + ph / 2, "LIGADA" if on else "DESLIGADA", 20,
-                 OK if on else MUTED, PILL_ON if on else PILL_OFF, align="center")
-        if on:   # the invite to send: the link with its token, and the PIN (the bare address lets nobody in)
+        if on:   # open: the invite to send, as a QR + PIN + link (the bare address lets nobody in)
+            label = "Sala na internet"
+            pill_w = font(16).width("LIGADA") + 30
+            gx = cx - (font(20).width(label) + 12 + pill_w) // 2
+            c.text(gx, top + 12, label, 20, TEXT, PANEL)
+            px0 = gx + font(20).width(label) + 12
+            c.round_rect(px0, top + 14, pill_w, 26, PILL_ON, 13)
+            text_mid(c, px0 + pill_w // 2, top + 27, "LIGADA", 16, OK, PILL_ON, align="center")
             inv = self.room_invite_info()
-            y = py0 + ph + 22
             if inv:
+                size = 128
+                qy = top + 56
+                c.round_rect(cx - size // 2 - 7, qy - 7, size + 14, size + 14, (255, 255, 255), 12)
+                c.qr(cx - size // 2, qy, size, QrCode(inv["url"]).modules)
+                y = qy + size + 14
                 c.text(cx, y, "PIN " + str(inv.get("pin", "")), 30, TEXT, PANEL, align="center")
-                y += 46
+                y += 42
                 link = inv["url"].replace("https://", "")
                 head, _, tok = link.partition("#")   # no spaces to wrap on: address, then the token
                 for t in ([head, "#" + tok] if tok else [link]):
-                    c.text(cx, y, t, 16, ACCENT, PANEL, max_w=qw - 24, align="center")
-                    y += 22
+                    c.text(cx, y, t, 14, ACCENT, PANEL, max_w=qw - 24, align="center")
+                    y += 18
             else:
                 err = getattr(self, "room_inv_err", "")
-                c.text(cx, y + 12, err[:60] if err else "Preparando o convite…", 16, BAD if err else MUTED, PANEL,
-                       max_w=qw - 24, align="center")
+                c.text(cx, top + h // 2 - 30, err[:60] if err else "Preparando o convite…", 16,
+                       BAD if err else MUTED, PANEL, max_w=qw - 24, align="center")
         else:
+            c.text(cx, top + 34, "Sala na internet", 20, TEXT, PANEL, align="center")
+            pw, ph = 230, 54
+            px0, py0 = cx - pw // 2, top + 76
+            c.round_rect(px0, py0, pw, ph, PILL_OFF, ph // 2)
+            c.round_rect(px0 + 5, py0 + 5, ph - 10, ph - 10, MUTED, (ph - 10) // 2)
+            text_mid(c, (px0 + ph + px0 + pw - 18) // 2, py0 + ph / 2, "DESLIGADA", 20, MUTED, PILL_OFF, align="center")
             for i, t in enumerate(["Fechada: ninguém de fora", "consegue entrar."]):
                 c.text(cx, py0 + ph + 30 + i * 26, t, 16, MUTED, PANEL, max_w=qw - 24, align="center")
         if fs.get("error"):
