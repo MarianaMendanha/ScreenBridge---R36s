@@ -226,6 +226,7 @@ class Client:
         self.friend = ""        # a friend's console that came with a play key (friends.py)
         self.player = 0         # the player a guest plays (2..4; 0 = watches only)
         self.watch = False      # the guest chose to watch (the lobby's "down" arrow)
+        self.live = False       # this page takes the picture from Cloudflare (live.py), not from here
         self.nick = ""
         self.avatar: dict = {}
         self.joined = 0.0
@@ -478,6 +479,7 @@ class App:
         from .friends import Friends
         self.friends = Friends(config_mod.PROJECT_ROOT / "config" / "friends.json")
         self.start_presence(cfg)
+        self.live = self.make_live(cfg)   # many spectators through Cloudflare (live.py), or None
         if sys.platform.startswith("linux"):  # "Convites dentro do jogo": the port's rule again after a reboot
             from . import ingame
             threading.Thread(target=ingame.boot, daemon=True).start()
@@ -519,13 +521,20 @@ class App:
     # -- frame distribution ----------------------------------------------------
     def publish(self, ef: EncodedFrame):
         self.last_frame = ef
+        viewers = 0
         for c in list(self.clients.values()):
             if not c.streaming:
+                continue
+            if c.live:   # its picture comes from Cloudflare: one copy for all of them
+                viewers += 1
                 continue
             if c.inflight < self.settings.max_inflight:
                 self._send_frame(c, ef)
             else:
                 c.pending = ef  # newest wins; older pending frame is dropped
+        if self.live is not None:
+            self.live.viewers = viewers
+            self.live.offer(ef)
         self.update_demand()
 
     def _send_frame(self, c: Client, ef: EncodedFrame):
@@ -755,7 +764,7 @@ class App:
             c.ack_wait = 0.0
             c.need_all = True
             self.force_frame = True
-            if self.last_frame is not None and c.inflight < self.settings.max_inflight:
+            if self.last_frame is not None and c.inflight < self.settings.max_inflight and not c.live:
                 self._send_frame(c, self.last_frame)
             self.update_demand()
             self.update_audio()
@@ -837,6 +846,17 @@ class App:
             return False
         if t == "room_seat":  # the guest's arrows: up = play (a free P2-P4), down = watch
             self.seat_guest(c, bool(msg.get("play")))
+            return False
+        if t in ("live_on", "live_off"):   # the page watches through Cloudflare, or stopped
+            c.live = t == "live_on" and self.live is not None and self.live.state == "live"
+            if c.live:
+                self.live.key_now()
+            else:
+                c.need_all = True
+            c.pending, c.inflight = None, 0
+            c.unacked.clear()
+            self.force_frame = True
+            self.update_demand()
             return False
         if t == "room_leave":
             c.authed = False
@@ -963,6 +983,26 @@ class App:
         if changes:
             self.broadcast_json(self.input.players_state())
         self.broadcast_room()
+
+    def fill_seats(self) -> bool:
+        """A pad nobody holds goes to the first guest in line who wants to play (not one who
+        chose to watch, not a friend's console). -> True when someone moved up."""
+        moved = False
+        while True:
+            free = self.free_players()
+            waiting = [o for o in self.guest_queue() if not o.player and not o.watch and not o.friend and o.authed]
+            if not free or not waiting:
+                return moved
+            o, new = waiting[0], free[0]
+            o.player = new
+            self.lobby_slot[o.gkey] = new
+            self.input.players_msg(o.id, {"use": [new]}, label=o.nick or "Convidado")
+            try:
+                o.ws.send_text(json.dumps({"t": "room_player", "player": new}))
+            except Exception:  # noqa: BLE001
+                pass
+            self.broadcast_json(self.input.players_state())
+            moved = True
 
     def seat_guest(self, c: Client, play: bool) -> None:
         """A guest picks playing or watching. Nobody else changes seat: a pad in use keeps its
@@ -1128,21 +1168,64 @@ class App:
                    "player": o.player if o.guest else 0, "since": int(o.joined or o.since)}
             if o.guest:
                 row["queue"] = qpos.get(o.id, 0)
+                row["watch"] = bool(o.watch)
             out.append(row)
         return out
 
+    def make_live(self, cfg):
+        """The room's stream through Cloudflare: only with the friends hub, the WebRTC library
+        and a console the menu registered there. The Worker says whether Realtime is set up."""
+        url = cfg.get("friends", "hub_url")
+        if not url or not sys.platform.startswith("linux"):
+            return None
+        from .streaming.rtc import RtcLib
+        rtc = RtcLib.load()
+        if rtc is None:
+            return None
+        from .cloud import Cloud
+        from .live import Publisher, SfuPeer
+        cl = Cloud(url, config_mod.PROJECT_ROOT / "config" / "cloud.json", nick=self.friends.me.get("nick") or "Console")
+        if not cl._load().get("token"):
+            return None
+        pub = Publisher(cl, lambda on_event: SfuPeer(rtc, on_event))
+
+        def changed():
+            if self.loop is not None:
+                self.loop.call_soon_threadsafe(self.broadcast_room)
+        pub.on_change = changed
+        return pub
+
+    def live_tick(self, guests: int) -> dict:
+        """Guests in the room: the stream is up (or being tried); none: it ends. -> what pages need."""
+        if self.live is None:
+            return {}
+        if guests and self.guest_port:
+            self.live.start()
+        elif self.live.state != "off":
+            self.live.stop()
+            for c in self.clients.values():
+                c.live = False
+        if self.live.state != "live":
+            for c in self.clients.values():
+                if c.live:          # Cloudflare went away: back to the WebSocket
+                    c.live, c.need_all = False, True
+        return self.live.info()
+
     def broadcast_room(self):
+        self.fill_seats()   # someone left or stopped playing: the next in line plays
         people = self.room_people()
         base = {"t": "room", "people": people, "max_guests": self.cfg.getint("room", "max_guests"),
                 "auto_off": self.room.auto_off, "closing_in": self.auto_off.left(),
                 "max_players": self.input.max_players, "lobby": self.lobby, "seated": self.lobby_seated(),
                 "in_game": self.in_game, "guest_input": self.cfg.get("room", "guest_input"),
                 "guests_here": sum(1 for p in people if p["role"] == "guest")}
+        live = self.live_tick(base["guests_here"])
         for c in list(self.clients.values()):
             if not c.authed or (c.local and not c.sid):
                 continue
             try:
-                c.ws.send_text(json.dumps({**base, "me": c.id, "owner": not c.guest}))
+                c.ws.send_text(json.dumps({**base, "me": c.id, "owner": not c.guest,
+                                           **({"live": live} if c.guest and not c.friend else {})}))
             except Exception:  # noqa: BLE001
                 pass
 
@@ -1530,6 +1613,9 @@ class App:
             self.reap(now, self.console_addresses())
             if self.guest_port:
                 await self.watch_game()
+            lv = self.live
+            if lv is not None and lv.state in ("failed", "refused") and now >= lv.retry_at and self.guests():
+                self.broadcast_room()   # try Cloudflare again (live_tick)
             for c in list(self.clients.values()):
                 c.sent.roll()
                 # Lost ack watchdog: never stall forever.
@@ -2117,6 +2203,8 @@ class App:
         if guest_srv is not None:
             guest_srv.close()
         log.info("shutting down")
+        if self.live is not None:
+            self.live.stop()
         if sys.platform.startswith("linux"):
             try:  # RetroArch's command port goes back off with ScreenBridge (ingame.py)
                 from . import ingame

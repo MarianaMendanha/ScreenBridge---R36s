@@ -123,5 +123,22 @@ class TestNeverLeftOpen(unittest.TestCase):
         self.assertEqual(self.line(), 'network_cmd_enable = "false"')
 
 
+class TestNeverPutsBackOn(unittest.TestCase):
+    def test_a_true_found_is_ours_and_off_stays_off(self):
+        d = tempfile.mkdtemp()
+        cfg, state = os.path.join(d, "retroarch.cfg"), os.path.join(d, "ingame.json")
+        open(cfg, "w").write('network_cmd_enable = "true"\n')   # RetroArch saved ours on exit
+        ok, _ = ingame.enable(state, [cfg], fw_on=lambda: True, running=lambda: False, autostart=lambda: True)
+        self.assertTrue(ok)
+        ingame.rest(state)
+        self.assertEqual(ingame._get(cfg), 'network_cmd_enable = "false"')
+        # turned off, then a game that was open saves "true" again: the next start fixes it
+        ingame.disable(state, fw_off=lambda: None, running=lambda: False)
+        open(cfg, "w").write('network_cmd_enable = "true"\n')
+        with mock.patch.object(ingame, "ra_configs", lambda: [cfg]):
+            self.assertFalse(ingame.boot(state))
+        self.assertEqual(ingame._get(cfg), 'network_cmd_enable = "false"')
+
+
 if __name__ == "__main__":
     unittest.main()

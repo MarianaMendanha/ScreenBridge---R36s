@@ -5,6 +5,7 @@
 // and hands out single-use sessions that two consoles then use to reach each other
 // (WebRTC signalling or, when that fails, a small relay of button presses).
 // It never sees a token in clear after registering, a ROM, or where a ROM is on the card.
+import { Live, SfuError } from "./live.js";
 
 export const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no I, O, 0, 1 (same as friends.py)
 export const CODE_LEN = 6;
@@ -19,6 +20,7 @@ export const LIMITS = {
   code_dev: [10, 600],                // friend or match codes typed by one console
   code_ip: [30, 600],
   invite_dev: [30, 600],
+  watch_ip: [60, 600],                // spectators' pages opening the room's stream
 };
 
 const SCHEMA = `
@@ -102,7 +104,7 @@ class HttpError extends Error {
 export class Hub {
   /** sql(query, ...params) -> array of row objects; now() -> seconds;
    *  tg: a Telegram client (src/telegram.js) or null when the bot is not set up */
-  constructor(sql, now = () => Math.floor(Date.now() / 1000), tg = null) {
+  constructor(sql, now = () => Math.floor(Date.now() / 1000), tg = null, sfu = null) {
     this.sql = sql;
     this.now = now;
     this.tg = tg;
@@ -110,6 +112,11 @@ export class Hub {
     // added after the first release: a console the admin blocked
     if (!this.sql("PRAGMA table_info(devices)").some((c) => c.name === "blocked"))
       this.sql("ALTER TABLE devices ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0");
+    this.live = new Live(this, sfu);   // spectators through Cloudflare Realtime (src/live.js)
+  }
+
+  newWatch() {
+    return b64url(randomBytes(18));
   }
 
   meta(key, value) {
@@ -194,6 +201,9 @@ export class Hub {
       if (method === "GET" && path === "/v1/health") return { status: 200, body: { ok: true, service: "screenbridge-friends" } };
       if (this.meta("paused") === "1") throw new HttpError(503, "servidor em pausa, tente mais tarde");
       if (method === "POST" && path === "/v1/register") return { status: 200, body: await this.register(body, ip) };
+      // a spectator's page: no console token, the room's watch key
+      if (method === "POST" && path === "/v1/live/watch") return { status: 200, body: await this.live.watch(body, ip) };
+      if (method === "POST" && path === "/v1/live/watch/ready") return { status: 200, body: await this.live.watchReady(body) };
       const dev = await this.device(auth);
       const route = `${method} ${path}`;
       const fn = {
@@ -212,12 +222,17 @@ export class Hub {
         "POST /v1/match/join": () => this.matchJoin(dev, body, ip),
         "POST /v1/tg/link": () => this.tgLink(dev),
         "POST /v1/tg/off": () => this.tgOff(dev),
+        "POST /v1/live/start": () => this.live.start(dev),
+        "POST /v1/live/ready": () => this.live.ready(dev, body),
+        "POST /v1/live/stop": () => this.live.stop(dev),
+        "POST /v1/live/report": () => this.live.report(dev, body),
       }[route];
       if (!fn) throw new HttpError(404, "rota desconhecida");
       this.touch(dev);
       return { status: 200, body: await fn() };
     } catch (e) {
       if (e instanceof HttpError) return { status: e.status, body: { ok: false, error: e.message, ...e.extra } };
+      if (e instanceof SfuError) return { status: e.status, body: { ok: false, error: e.message } };
       throw e;
     }
   }
@@ -241,6 +256,7 @@ export class Hub {
         sessions: n("SELECT COUNT(*) AS n FROM sessions WHERE expires >= ?", now),
         telegram: tg.size,
       },
+      live: this.live.adminState(),
       devices,
     };
   }
@@ -260,6 +276,7 @@ export class Hub {
       }
       return { ok: true, id: d.id, blocked: op === "block" };
     }
+    if (op === "live") return this.live.adminAction(body);
     if (op === "pause") return { ok: true, paused: this.meta("paused", body.on ? "1" : null) !== null };
     if (op === "limits") {
       const out = {};
@@ -280,7 +297,7 @@ export class Hub {
       if (method === "POST" && path === "/admin/action") return { status: 200, body: this.adminAction(body || {}) };
       throw new HttpError(404, "rota desconhecida");
     } catch (e) {
-      if (e instanceof HttpError) return { status: e.status, body: { ok: false, error: e.message } };
+      if (e instanceof HttpError || e instanceof SfuError) return { status: e.status, body: { ok: false, error: e.message } };
       throw e;
     }
   }

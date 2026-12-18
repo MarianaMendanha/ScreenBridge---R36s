@@ -440,11 +440,18 @@
       const who = document.createElement("div"); who.className = "who";
       const name = document.createElement("b"); name.textContent = p.nick + (p.id === st.me ? " (você)" : "");
       const tag = document.createElement("small");
-      tag.textContent = p.role === "host" ? "Quem convidou" : p.player ? `Jogador ${p.player}` : "Assistindo";
+      tag.textContent = p.role === "host" ? "Quem convidou" : p.player ? `Jogador ${p.player}` : p.watch ? "Assistindo" : "Na fila para jogar";
       who.append(name, tag);
       row.append(av, who);
       if (p.role === "guest" && p.player) {
         const b = document.createElement("span"); b.className = "badge ready"; b.textContent = "P" + p.player; row.append(b);
+      }
+      if (p.id === st.me && p.role === "guest") {   // my own seat: stop playing (the next in line takes it) or get in line
+        const seat = document.createElement("button");
+        seat.type = "button"; seat.className = "btn small-btn";
+        seat.textContent = p.player ? "Parar de jogar" : p.watch ? "Quero jogar" : "Só assistir";
+        seat.addEventListener("click", () => SB.send({ t: "room_seat", play: !p.player && !!p.watch }));
+        row.append(seat);
       }
       if (st.owner && p.role === "guest" && guests.length > 1) {
         const moves = document.createElement("span");

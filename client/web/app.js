@@ -442,6 +442,7 @@
     sock.onclose = () => {
       if (ws !== sock) return;
       ws = null; setPlaying(false); rtcClose(); if (pad) pad.releaseAll();
+      if (window.SBlive) window.SBlive.stop();
       if (leftRoom) { setStatus("bad", "Fora da sala"); return; }  // disconnected by the owner, or left: no reconnecting
       if (stopped) { setStatus("bad", "Desconectado"); return; }  // the console dropped this device
       setStatus("bad", "Desconectado");
@@ -507,6 +508,7 @@
       if (window.SBroom) window.SBroom.onMessage(m);
       return;
     }
+    if (m.t === "room" && window.SBlive) window.SBlive.onRoom(m);
     if (m.t === "room" || m.t === "room_net" || m.t === "room_closed" || m.t === "room_invite" || m.t === "chat" || m.t === "chat_history" || m.t === "chat_wait") { if (window.SBroom) window.SBroom.onMessage(m); return; }
     if (m.t === "paired") { store.set("pinkey:" + host, m.key); return; }
     if (m.t === "hello") {
@@ -658,8 +660,11 @@
     const done = job.then((f) => apply(f, seq, tc, w, h, performance.now() - t0));
     chain = chain.then(() => done).catch(() => send({ t: "ack", seq, tc, ok: false }));
   }
+  // Through Cloudflare (live.js) the frames come from the room's one stream: no acks to the
+  // console, and a missed patch waits for the next whole picture (at most ~2 s).
+  let liveOn = false;
   function apply(f, seq, tc, w, h, decodeMs) {
-    const ack = (ok) => send({ t: "ack", seq, tc, decode_ms: +decodeMs.toFixed(2), ok });
+    const ack = (ok) => { if (!liveOn) send({ t: "ack", seq, tc, decode_ms: +decodeMs.toFixed(2), ok }); };
     if (seq <= compSeq) { release(f); ack(true); return; } // older than what we show (WebRTC may reorder)
     let img;
     if (f.img) {
@@ -667,7 +672,7 @@
       compSize(w, h); compCtx.drawImage(img, 0, 0); // base for the next patches
     } else {
       if (f.base !== BASE_ALL && (compSeq < f.base || !comp || comp.width !== w || comp.height !== h)) {
-        release(f); ack(false); send({ t: "refresh" }); return; // missed a frame: ask for the whole picture
+        release(f); ack(false); if (!liveOn) send({ t: "refresh" }); return; // missed a frame: ask for the whole picture
       }
       compSize(w, h);
       for (const p of f.parts) { compCtx.drawImage(p.img, 0, p.y); if (p.img.close) p.img.close(); }
@@ -1285,6 +1290,7 @@
     return j;
   }
   window.SB = { send, store, host: () => host, isGuest: () => guest, leave() { leftRoom = true; },
+    frame: (buf) => onFrame(buf), setLive(on) { liveOn = !!on; if (!on) compSeq = -1; },
     openPanel(name) { setTab(name); $("panel").classList.remove("hidden"); $("saves-panel").classList.add("hidden"); $("chat-panel").classList.add("hidden"); $("room-panel").classList.add("hidden"); },
     toast: (t) => toast(t), name: () => (info && info.name) || "R36S",
     chatKey: () => (pad && pad.keyboard && pad.chatKey ? window.SBPad.keyName(pad.chatKey) : ""),

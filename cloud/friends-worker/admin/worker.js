@@ -93,6 +93,9 @@ input{background:#16131f;color:#eee;border:1px solid #3a3352;border-radius:6px;p
 <div class="cards" id="cards"></div>
 <section><b>Pausa de emergência</b> <span id="ps"></span> <button id="pause"></button>
 <p class="off">Em pausa, os consoles recebem "servidor em pausa" e nada muda nos dados.</p></section>
+<section><b>Espectadores pela Cloudflare</b> <span id="lvs"></span><br><span id="lvu"></span><br>
+limite do mês (GB) <input id="lcap" style="width:6em"> <button id="lsave">salvar</button> <button id="loff">desligar</button>
+<p class="off">O grátis é 1.000 GB por mês (Realtime). Passou do limite, novas transmissões e espectadores são recusados até o mês virar.</p></section>
 <section><b>Bloquear por código</b> <input id="code" maxlength="6" placeholder="ABC234"> <button id="blk" class="warn">bloquear</button> <button id="unblk">desbloquear</button></section>
 <section><b>Limites</b> (tentativas por janela, em segundos)<table id="lim"></table><button id="save">salvar limites</button> <button id="reset">voltar ao padrão</button></section>
 <section><b>Consoles</b><table id="devs"></table></section>
@@ -106,6 +109,9 @@ async function load(){S=await (await fetch("/api/state")).json();const c=S.count
  $("cards").innerHTML=[["consoles",c.consoles],["online",c.online],["bloqueados",c.blocked],["amizades",c.friendships],["convites abertos",c.invites],["sessões",c.sessions],["no Telegram",c.telegram]]
   .map(([k,v])=>"<div class=card><b>"+v+"</b><span>"+k+"</span></div>").join("");
  $("ps").textContent=S.paused?"(EM PAUSA)":"(funcionando)";$("pause").textContent=S.paused?"tirar da pausa":"pausar";$("pause").className=S.paused?"":"warn";
+ const L=S.live||{};$("lvs").textContent=!L.configured?"(não configurado)":L.off?"(DESLIGADO)":L.allowed?"(funcionando)":"(LIMITE ATINGIDO)";
+ $("lvu").textContent="Usado em "+(L.month||"?")+": "+(L.gb||0)+" GB de "+(L.cap_gb||0)+" GB · transmissões abertas: "+(L.streams||0);
+ if(document.activeElement!==$("lcap"))$("lcap").value=L.cap_gb||"";$("loff").textContent=L.off?"ligar":"desligar";$("loff").className=L.off?"":"warn";
  $("lim").innerHTML="<tr><th>limite</th><th>máximo</th><th>janela (s)</th><th>padrão</th></tr>"+Object.entries(S.limits).map(([k,[m,w]])=>
   "<tr><td>"+esc(k)+"</td><td><input data-k='"+esc(k)+"' data-i=0 value="+m+"></td><td><input data-k='"+esc(k)+"' data-i=1 value="+w+"></td><td class=off>"+S.defaults[k].join(" / ")+"</td></tr>").join("");
  $("devs").innerHTML="<tr><th>apelido</th><th>código</th><th>visto</th><th>desde</th><th>Telegram</th><th></th></tr>"+S.devices.map((d)=>
@@ -115,5 +121,7 @@ $("blk").onclick=()=>act({op:"block",code:$("code").value});$("unblk").onclick=(
 $("devs").onclick=(e)=>{const b=e.target.closest("button");if(b&&(b.dataset.b==="0"||confirm("Bloquear este console?")))act({op:b.dataset.b==="1"?"block":"unblock",id:b.dataset.id})};
 $("save").onclick=()=>{const l={};document.querySelectorAll("#lim input").forEach((i)=>{(l[i.dataset.k]=l[i.dataset.k]||[0,0])[+i.dataset.i]=+i.value});act({op:"limits",limits:l})};
 $("reset").onclick=()=>act({op:"limits",limits:{}});
+$("lsave").onclick=()=>act({op:"live",cap_gb:+$("lcap").value});
+$("loff").onclick=()=>{const L=S.live||{};if(L.off||confirm("Desligar os espectadores pela Cloudflare?"))act({op:"live",off:!L.off})};
 load();setInterval(load,30000);
 </script></body></html>`;
