@@ -229,6 +229,7 @@ export class Hub {
         "POST /v1/invite": () => this.invite(dev, body),
         "POST /v1/invite/answer": () => this.answerInvite(dev, body),
         "POST /v1/invite/status": () => this.inviteStatus(dev, body),
+        "POST /v1/invite/cancel": () => this.cancelInvite(dev, body),
         "POST /v1/match/new": () => this.matchNew(dev),
         "POST /v1/match/status": () => this.matchStatus(dev, body),
         "POST /v1/match/join": () => this.matchJoin(dev, body, ip),
@@ -502,6 +503,13 @@ export class Hub {
     const session = this.newSession(inv.from_id, dev.id);
     this.sql("UPDATE invites SET answer = 'yes', session = ? WHERE id = ?", session, inv.id);
     return { ok: true, session };
+  }
+
+  /** The host gave up (closed the lobby): the invitation leaves the friend's list at once. */
+  cancelInvite(dev, body) {
+    this.sql("UPDATE invites SET answer = 'cancel' WHERE id = ? AND from_id = ? AND answer = ''",
+      String(body.invite ?? ""), dev.id);
+    return { ok: true };
   }
 
   inviteStatus(dev, body) {

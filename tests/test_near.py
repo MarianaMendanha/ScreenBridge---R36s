@@ -347,6 +347,37 @@ class TestAcceptedWhileAway(unittest.TestCase):
         a.alert.assert_not_called()
 
 
+class TestInvitesEnd(unittest.TestCase):
+    def test_closing_the_lobby_cancels_every_invitation(self):
+        _args, a = menu.build(["--demo"])
+        a.friends_store()
+        with a.fr.edit() as d:
+            d["friends"]["cccc000000000001"] = {"nick": "Nuvem", "host": "", "since": 1, "cloud": True}
+            d["friends"]["aaaa000000000002"] = {"nick": "Lan", "host": "192.168.0.9", "since": 1}
+        hub = mock.Mock()
+        a.cloud = lambda: hub
+        a.ctl = mock.Mock()
+        lb = mock.Mock()
+        lb.invited = [{"fid": "cccc000000000001", "invite": "i" * 24}, {"fid": "aaaa000000000002"}]
+        a.g_wait = lb
+        with mock.patch.object(menu, "friends_post") as post:
+            self.assertFalse(a.close_lobby(False))
+        hub.invite_cancel.assert_called_once_with("i" * 24)
+        post.assert_called_once_with("192.168.0.9", "/friends/hangup", {"id": a.fr.me["id"]})
+
+    def test_starting_the_game_keeps_them(self):
+        _args, a = menu.build(["--demo"])
+        a.friends_store()
+        a.ctl = mock.Mock()
+        lb = mock.Mock()
+        lb.invited = [{"fid": "cccc000000000001", "invite": "i" * 24}]
+        lb.ready_invites.return_value = 0
+        a.g_wait = lb
+        with mock.patch.object(a, "_cancel_invites") as cancel:
+            self.assertTrue(a.close_lobby(True))
+        cancel.assert_not_called()
+
+
 class TestDemo(unittest.TestCase):
     def test_demo_screen(self):
         _args, a = menu.build(["--demo"])

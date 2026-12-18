@@ -231,6 +231,23 @@ test("telegram: invitations stay off until enabled", async () => {
   assert.match(tg.sent.at(-1).text, /Amigos/);
 });
 
+test("invite: the host cancels, the friend's list drops it, answering says it ended", async () => {
+  const hub = new Hub(sqliteAdapter(), () => 1_000_000, null);
+  const call = async (m, p, b = {}, t = "") => hub.handle(m, p, b, t ? `Bearer ${t}` : "", "1.1.1.1");
+  const a = (await call("POST", "/v1/register", { nick: "Mari" })).body;
+  const b = (await call("POST", "/v1/register", { nick: "Lia" })).body;
+  await call("POST", "/v1/friends/request", { code: b.code }, a.token);
+  await call("POST", "/v1/friends/request", { code: a.code }, b.token);
+  const inv = (await call("POST", "/v1/invite", { to: b.id, game: { name: "Contra" } }, a.token)).body;
+  assert.equal((await call("GET", "/v1/state", {}, b.token)).body.calls.length, 1);
+  // only the host can cancel it
+  await call("POST", "/v1/invite/cancel", { invite: inv.invite }, b.token);
+  assert.equal((await call("GET", "/v1/state", {}, b.token)).body.calls.length, 1);
+  await call("POST", "/v1/invite/cancel", { invite: inv.invite }, a.token);
+  assert.equal((await call("GET", "/v1/state", {}, b.token)).body.calls.length, 0);
+  assert.equal((await call("POST", "/v1/invite/answer", { invite: inv.invite, accept: true }, b.token)).status, 404);
+});
+
 test("telegram: no bot configured", async () => {
   const { call } = setup();
   const a = (await call("POST", "/v1/register", { nick: "Mari" })).body;

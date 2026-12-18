@@ -206,6 +206,10 @@ class Cloud:
     def invite_answer(self, invite: str, accept: bool) -> dict:
         return self.call("POST", "/v1/invite/answer", {"invite": invite, "accept": bool(accept)})
 
+    def invite_cancel(self, invite: str) -> dict:
+        """The host closed the lobby: the invitation leaves the friend's console at once."""
+        return self.call("POST", "/v1/invite/cancel", {"invite": invite})
+
     def invite_status(self, invite: str) -> dict:
         return self.call("POST", "/v1/invite/status", {"invite": invite})
 

@@ -1009,7 +1009,15 @@ class MenuApp:
                 fr.drop_call(fid)
 
                 def join():
-                    session = cl.invite_answer(c["invite"], True)["session"]
+                    from ..cloud import CloudError
+                    try:
+                        session = cl.invite_answer(c["invite"], True)["session"]
+                    except CloudError as e:
+                        self.f_cloud_next = 0.0
+                        if e.status in (403, 404, 410):
+                            return False, (f"Esse convite já acabou: {c.get('nick', 'o amigo')} fechou o lobby "
+                                           "ou o tempo passou")
+                        return False, "Sem conexão com o servidor de amigos. Tente de novo"
                     self._pad_through_hub(c.get("nick", "Amigo"), session)
                     return True, f"Entrando no jogo de {c.get('nick', 'Amigo')}…"
                 self.run_bg(join)
@@ -2490,6 +2498,8 @@ class MenuApp:
             self.ctl.lobby_open(None)  # the pages stop showing the lobby
         except Exception:  # noqa: BLE001
             pass
+        if not start:
+            self._cancel_invites(lb)
         if start:
             self.launch = lb.game
             self.j_mode = None
@@ -2499,6 +2509,23 @@ class MenuApp:
             return True
         self.dirty = True
         return False
+
+    def _cancel_invites(self, lb) -> None:
+        """The lobby closed: the friends still invited stop seeing "quer jogar" (hub: cancel;
+        local network: hangup, the same as a "no" from this side)."""
+        fr = self.friends_store()
+        if not fr:
+            return
+        cl = self.cloud()
+        for seat in list(getattr(lb, "invited", []) or []):
+            f = fr.data["friends"].get(seat.get("fid")) or {}
+            try:
+                if seat.get("invite") and cl:
+                    cl.invite_cancel(seat["invite"])
+                elif f.get("host"):
+                    friends_post(f["host"], "/friends/hangup", {"id": fr.me["id"]})
+            except Exception:  # noqa: BLE001 - it expires on its own anyway
+                pass
 
     def act_games(self, action: str) -> bool:
         if self.g_wait is not None:
@@ -2975,6 +3002,9 @@ class MenuApp:
             self._set_invite(fid, None)
             return
         inv = r["invite"]
+        for seat in (self.g_wait.invited if self.g_wait else []):
+            if seat["fid"] == fid:
+                seat["invite"] = inv          # closing the lobby cancels it
         if r.get("telegram"):
             self._set_invite(fid, "avisado no Telegram…")
         key = self.friends_store().make_key(fid)
