@@ -334,9 +334,10 @@
   }
 
   // ---- fullscreen "ambient": the game's colours carry on around the picture -------------
-  // A 32 px copy of the frame, stretched over the stage and blurred, ~8 times a second. It
-  // fades out in straight lines, like the screen: solid at the picture's edges, black at the
-  // stage's edges. PC and iPad in fullscreen only (a phone has no immersive mode).
+  // A 32 px copy of the frame, blurred, ~8 times a second, in a band of fixed width all round
+  // the picture: solid at the picture's edges, fading in straight lines (the screen's shape) to
+  // black. It follows the picture wherever it is and however big (the size is the user's); a
+  // band that runs past the stage's edge is simply cut there. PC and iPad in fullscreen only.
   // var: layout() may run before these lines do (no temporal dead zone then)
   var amb = $("ambient"), ambC = $("ambient-c"), ambCtx = ambC && ambC.getContext("2d", { alpha: false });
   var ambOn = false, ambLast = 0;
@@ -347,22 +348,21 @@
   }
   function placeAmbient(st, x, y, w, h) {
     if (!ambOn || !w || !h) return;
-    const W = st.width, H = st.height;
-    const k = Math.max(W / w, H / h) * 1.15;          // covers the stage, centred on the picture
+    const G = Math.round(Math.min(st.width, st.height) * 0.3);   // the band: same on every side
+    const k = Math.max((w + 2 * G) / w, (h + 2 * G) / h);         // the copy covers the band
     const aw = w * k, ah = h * k;
     Object.assign(ambC.style, { left: (x + w / 2 - aw / 2) + "px", top: (y + h / 2 - ah / 2) + "px",
       width: aw + "px", height: ah + "px" });
-    const fade = (dir, a0, a1, total) => {
-      a0 = Math.max(0, Math.min(total, a0)); a1 = Math.max(a0, Math.min(total, a1));
-      const p = (v) => (v / total * 100).toFixed(2) + "%";
-      const at = (from, to, f) => from + (to - from) * f;
-      return `linear-gradient(${dir}, transparent 0%, rgba(0,0,0,.12) ${p(at(0, a0, .35))}, ` +
-        `rgba(0,0,0,.45) ${p(at(0, a0, .7))}, #000 ${p(a0)}, #000 ${p(a1)}, ` +
-        `rgba(0,0,0,.45) ${p(at(total, a1, .7))}, rgba(0,0,0,.12) ${p(at(total, a1, .35))}, transparent 100%)`;
+    // stops in px from the stage's corner; a stop off the stage is fine (the band spills out)
+    const fade = (dir, a0, a1) => {
+      const px = (v) => Math.round(v) + "px";
+      return `linear-gradient(${dir}, transparent ${px(a0 - G)}, rgba(0,0,0,.12) ${px(a0 - G * .65)}, ` +
+        `rgba(0,0,0,.45) ${px(a0 - G * .3)}, #000 ${px(a0)}, #000 ${px(a1)}, ` +
+        `rgba(0,0,0,.45) ${px(a1 + G * .3)}, rgba(0,0,0,.12) ${px(a1 + G * .65)}, transparent ${px(a1 + G)})`;
     };
-    amb.style.setProperty("--amb-mx", fade("to right", x, x + w, W));
-    amb.style.setProperty("--amb-my", fade("to bottom", y, y + h, H));
-    amb.style.setProperty("--amb-blur", Math.round(Math.min(W, H) * 0.05) + "px");
+    amb.style.setProperty("--amb-mx", fade("to right", x, x + w));
+    amb.style.setProperty("--amb-my", fade("to bottom", y, y + h));
+    amb.style.setProperty("--amb-blur", Math.round(G * 0.16) + "px");
   }
   function paintAmbient() {
     if (!ambOn || !canvas.width) return;
