@@ -174,6 +174,47 @@ test("telegram: link by consent, invite with buttons, refuse tells the host, /pa
   assert.equal((await call("POST", "/v1/invite", { to: b.id }, a.token)).body.telegram, false);
 });
 
+test("telegram: a friend request reaches Telegram, and can be answered there", async () => {
+  const tg = fakeTelegram();
+  const hub = new Hub(sqliteAdapter(), () => 1_000_000, tg);
+  const call = async (m, p, b = {}, t = "") => hub.handle(m, p, b, t ? `Bearer ${t}` : "", "1.1.1.1");
+  const a = (await call("POST", "/v1/register", { nick: "Mari" })).body;
+  const b = (await call("POST", "/v1/register", { nick: "Lia" })).body;
+  const c = (await call("POST", "/v1/register", { nick: "Teo" })).body;
+  hub.sql("INSERT INTO tg_chats (dev, chat, created) VALUES (?, '77', 1)", b.id);   // Lia's Telegram
+  hub.sql("INSERT INTO tg_chats (dev, chat, created) VALUES (?, '55', 1)", a.id);   // Mari's
+  // Mari adds Lia: Lia's Telegram asks, with buttons; asking again sends nothing new
+  const r = (await call("POST", "/v1/friends/request", { code: b.code }, a.token)).body;
+  assert.equal(r.telegram, true);
+  const msg = tg.sent.at(-1);
+  assert.equal(msg.chat, "77");
+  assert.match(msg.text, /Mari quer ser seu amigo/);
+  assert.deepEqual(msg.buttons[0].map((x) => x.data), [`fr:y:${a.id}`, `fr:n:${a.id}`]);
+  const n = tg.sent.length;
+  assert.equal((await call("POST", "/v1/friends/request", { code: b.code }, a.token)).body.telegram, false);
+  assert.equal(tg.sent.length, n);
+  // another chat cannot answer for her
+  await hub.telegram({ callback_query: { id: "x", data: `fr:y:${a.id}`, message: { chat: { id: 99 }, message_id: 1 } } });
+  assert.equal((await call("GET", "/v1/state", {}, b.token)).body.friends.length, 0);
+  // Lia taps Aceitar: friends, and Mari's Telegram hears it
+  await hub.telegram({ callback_query: { id: "y", data: `fr:y:${a.id}`, message: { chat: { id: 77 }, message_id: 2 } } });
+  assert.deepEqual((await call("GET", "/v1/state", {}, b.token)).body.friends.map((f) => f.nick), ["Mari"]);
+  assert.ok(tg.sent.some((m) => m.chat === "55" && /Lia aceitou/.test(m.text)));
+  assert.match(tg.sent.at(-1).text, /agora são amigos/);
+  // the same button again: already friends, nothing breaks
+  await hub.telegram({ callback_query: { id: "z", data: `fr:y:${a.id}`, message: { chat: { id: 77 }, message_id: 2 } } });
+  // Teo asks, Lia taps Recusar: no friendship, the request is gone
+  await call("POST", "/v1/friends/request", { code: b.code }, c.token);
+  await hub.telegram({ callback_query: { id: "w", data: `fr:n:${c.id}`, message: { chat: { id: 77 }, message_id: 3 } } });
+  const st = (await call("GET", "/v1/state", {}, b.token)).body;
+  assert.deepEqual([st.friends.length, st.incoming.length], [1, 0]);
+  assert.match(tg.sent.at(-1).text, /recusei o pedido de Teo/);
+  // accepted on the console: the asker's Telegram hears it too
+  await call("POST", "/v1/friends/request", { code: a.code }, c.token);
+  await call("POST", "/v1/friends/answer", { id: c.id, accept: true }, a.token);
+  assert.equal(tg.sent.filter((m) => m.chat === "55" && /quer ser seu amigo/.test(m.text)).length, 1);
+});
+
 test("telegram: invitations stay off until enabled", async () => {
   const tg = fakeTelegram();
   tg.invites = false;

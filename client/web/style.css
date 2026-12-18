@@ -287,7 +287,7 @@ body.immersive #stage { margin: 0; }
 body.immersive.pwa:not(.idle) .wallpaper { opacity: 0; }
 body.immersive.pwa:not(.idle), html:has(> body.immersive.pwa:not(.idle)) { background: var(--bg); }
 html:has(> body.pwa) { background: var(--bg); }
-body.immersive #screen { border-radius: 0; box-shadow: none; }
+body.immersive #screen { border-radius: 10px; box-shadow: none; }   /* a small curve, like a screen */
 body.immersive .panel { top: calc(10px + env(safe-area-inset-top)); }
 /* "Cores do jogo em volta" (app.js placeAmbient): a tiny copy of the frame, blurred, fading in
    straight lines from the picture's edges to black at the screen's edges (two masks crossed) */

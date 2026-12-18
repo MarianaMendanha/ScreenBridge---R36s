@@ -644,7 +644,7 @@ class MenuApp:
                          "Uma linha no jogo do RetroArch quando um amigo chama."))
         if self.f_tg[0]:
             rows.append(("f_tg", "Avisos no Telegram", "Ligados" if self.f_tg[1] else "Desligados",
-                         "Convites com Aceitar ou Agora não no seu Telegram."))
+                         "Convites e pedidos de amizade no seu Telegram."))
         return rows
 
     def ingame_state(self) -> dict:
@@ -709,7 +709,7 @@ class MenuApp:
                 tg = (bool(st.get("tg_bot")), bool(st.get("tg")))
                 if tg[1] and not self.f_tg[1] and self.screen == "tglink":
                     self.screen = "main"
-                    self.notify("Pronto: os convites vão chegar no seu Telegram", OK)
+                    self.notify("Pronto: convites e pedidos vão chegar no seu Telegram", OK)
                 self.f_tg = tg
                 fr = self.friends_store()
                 with fr.edit() as d:
@@ -2937,7 +2937,7 @@ class MenuApp:
 
     def _draw_tglink(self, c: Canvas) -> None:
         c.text(24, 62, "Avisos no Telegram", 20, TEXT, BG)
-        c.text(24, 90, "Receba no Telegram os convites dos amigos, com Aceitar ou Agora não.", 14, MUTED, BG,
+        c.text(24, 90, "Receba no Telegram os convites e os pedidos de amizade, e responda por lá.", 14, MUTED, BG,
                max_w=W - 48)
         if self.tg_url:
             c.qr(W // 2 - 110, 118, 220, QrCode(self.tg_url).modules)

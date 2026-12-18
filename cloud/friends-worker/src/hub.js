@@ -437,7 +437,7 @@ export class Hub {
     this.sql("DELETE FROM requests WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?)", a, b, b, a);
   }
 
-  request(dev, body, ip) {
+  async request(dev, body, ip) {
     this.limit("code_dev", dev.id);
     this.limit("code_ip", ip || "?");
     const code = cleanCode(body.code);
@@ -447,18 +447,25 @@ export class Hub {
     if (this.isFriend(dev.id, other.id)) return { ok: true, already: true, friend: other };
     if (this.one("SELECT 1 AS x FROM requests WHERE from_id = ? AND to_id = ?", other.id, dev.id)) {
       this.befriend(dev.id, other.id);   // both asked: friends at once
+      await this.tgTell(other.id, `🤝 Você e ${dev.nick} agora são amigos no ScreenBridge.`);
       return { ok: true, friends: true, friend: other };
     }
+    const asked = this.one("SELECT 1 AS x FROM requests WHERE from_id = ? AND to_id = ?", dev.id, other.id);
     this.sql("INSERT OR IGNORE INTO requests (from_id, to_id, created) VALUES (?, ?, ?)", dev.id, other.id, this.now());
-    return { ok: true, pending: true, friend: { id: other.id, nick: other.nick } };
+    const told = asked ? false : await this.tgTell(other.id,   // once per request, not on every retry
+      `👋 ${dev.nick} quer ser seu amigo no ScreenBridge.`,
+      [[{ text: "Aceitar", data: `fr:y:${dev.id}` }, { text: "Recusar", data: `fr:n:${dev.id}` }]]);
+    return { ok: true, pending: true, friend: { id: other.id, nick: other.nick }, telegram: told };
   }
 
-  answer(dev, body) {
+  async answer(dev, body) {
     const from = String(body.id ?? "");
     if (!this.one("SELECT 1 AS x FROM requests WHERE from_id = ? AND to_id = ?", from, dev.id))
       throw new HttpError(404, "pedido não encontrado");
-    if (body.accept) this.befriend(dev.id, from);
-    else this.sql("DELETE FROM requests WHERE from_id = ? AND to_id = ?", from, dev.id);
+    if (body.accept) {
+      this.befriend(dev.id, from);
+      await this.tgTell(from, `🤝 ${dev.nick} aceitou o seu pedido de amizade no ScreenBridge.`);
+    } else this.sql("DELETE FROM requests WHERE from_id = ? AND to_id = ?", from, dev.id);
     return { ok: true };
   }
 
@@ -546,6 +553,18 @@ export class Hub {
     return { ok: true };
   }
 
+  /** A message to a console's linked Telegram, if it has one. Never fails the caller. */
+  async tgTell(to, text, buttons) {
+    const row = this.tg && this.tg.invites && this.one("SELECT chat FROM tg_chats WHERE dev = ?", to);
+    if (!row) return false;
+    try {
+      await this.tg.send(row.chat, text, buttons);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async tgInvite(dev, to, id, game) {
     const row = this.tg && this.tg.invites && this.one("SELECT chat FROM tg_chats WHERE dev = ?", to);
     if (!row) return false;
@@ -574,7 +593,8 @@ export class Hub {
       }
       if (cmd === "/ajuda" || cmd === "/help") {
         await this.tg.send(chat,
-          "Eu ligo o seu Telegram ao seu console com ScreenBridge, para avisar quando um amigo chamar você para jogar. " +
+          "Eu ligo o seu Telegram ao seu console com ScreenBridge, para avisar quando um amigo chamar você para jogar " +
+          "ou quando alguém pedir para ser seu amigo. " +
           "Para ligar: no console, Amigos › Avisos no Telegram, e abra o link que aparece lá. Para desligar: /parar.");
         return { ok: true };
       }
@@ -587,8 +607,8 @@ export class Hub {
         }
         await this.tg.send(chat,
           `Ativar avisos de convite para o console "${d.nick}"?\n\n` +
-          "Você vai receber aqui uma mensagem quando um amigo do ScreenBridge chamar você para jogar, " +
-          "com Aceitar ou Agora não. O ScreenBridge guarda só o número deste chat, ligado ao seu console, " +
+          "Você vai receber aqui uma mensagem quando um amigo do ScreenBridge chamar você para jogar " +
+          "ou quando alguém pedir para ser seu amigo, com botões para responder. O ScreenBridge guarda só o número deste chat, ligado ao seu console, " +
           "e mais nada do seu Telegram. Para parar, mande /parar.",
           [[{ text: "Ativar avisos", data: `link:${arg}` }, { text: "Agora não", data: "link:no" }]]);
         return { ok: true };
@@ -616,7 +636,24 @@ export class Hub {
       this.sql("DELETE FROM tg_links WHERE code = ?", link.code);
       this.sql("INSERT OR REPLACE INTO tg_chats (dev, chat, created) VALUES (?, ?, ?)", link.dev, chat, this.now());
       await this.tg.answerButton(cb.id, "Avisos ativados");
-      await this.tg.send(chat, "Pronto! Quando um amigo chamar você para jogar, eu aviso aqui.");
+      await this.tg.send(chat, "Pronto! Quando um amigo chamar você para jogar, ou alguém pedir para ser seu amigo, eu aviso aqui.");
+      return { ok: true };
+    }
+    const fr = /^fr:([yn]):([0-9a-f]{8,64})$/.exec(data);
+    if (fr) {   // a friend request, answered from Telegram: same as answering on the console
+      const me = this.one("SELECT d.id, d.nick FROM tg_chats c JOIN devices d ON d.id = c.dev WHERE c.chat = ?", chat);
+      const from = me && this.one(
+        "SELECT d.nick FROM requests r JOIN devices d ON d.id = r.from_id WHERE r.from_id = ? AND r.to_id = ?", fr[2], me.id);
+      if (!from) {
+        await this.tg.answerButton(cb.id, this.isFriend(me ? me.id : "", fr[2]) ? "Vocês já são amigos" : "Esse pedido já acabou");
+        return { ok: true };
+      }
+      const yes = fr[1] === "y";
+      await this.answer(me, { id: fr[2], accept: yes });
+      await this.tg.answerButton(cb.id, yes ? "Amigo adicionado" : "Tudo bem");
+      await this.tg.send(chat, yes
+        ? `Pronto, você e ${from.nick} agora são amigos. Já aparece na aba Amigos do seu console.`
+        : `Tudo bem, recusei o pedido de ${from.nick}.`);
       return { ok: true };
     }
     const m = /^inv:([yn]):([0-9a-f]{24})$/.exec(data);
