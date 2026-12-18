@@ -23,7 +23,7 @@
   };
   const prefs = {
     look: store.get("look", store.get("pixel", false) ? "pixel" : "sharp"), hud: store.get("hud", false),
-    autoplay: store.get("autoplay", true), autofs: store.get("autofs", false),
+    autoplay: store.get("autoplay", true), autofs: store.get("autofs", false), ambient: store.get("ambient", true),
     smooth: store.get("smooth", true), deblock: store.get("deblock", true), rtc: store.get("rtc2", false),
     appearance: store.get("appearance", "dark"), accent: store.get("accent", "ametista"), keep: store.get("keep", false),
     // false = follow the theme chosen on the console (until a theme is picked here)
@@ -330,6 +330,48 @@
     canvas.style.left = left + "px";
     canvas.style.top = top + "px";
     if (pad) pad.place(full, { x: left, y: top, w, h });
+    placeAmbient(full, left, top, w, h);
+  }
+
+  // ---- fullscreen "ambient": the game's colours carry on around the picture -------------
+  // A 32 px copy of the frame, stretched over the stage and blurred, ~8 times a second. It
+  // fades out in straight lines, like the screen: solid at the picture's edges, black at the
+  // stage's edges. PC and iPad in fullscreen only (a phone has no immersive mode).
+  // var: layout() may run before these lines do (no temporal dead zone then)
+  var amb = $("ambient"), ambC = $("ambient-c"), ambCtx = ambC && ambC.getContext("2d", { alpha: false });
+  var ambOn = false, ambLast = 0;
+  function syncAmbient() {
+    ambOn = !!prefs.ambient && document.body.classList.contains("immersive") && !phone;
+    document.body.classList.toggle("ambient", ambOn);
+    if (ambOn) { ambLast = 0; layout(); paintAmbient(); }
+  }
+  function placeAmbient(st, x, y, w, h) {
+    if (!ambOn || !w || !h) return;
+    const W = st.width, H = st.height;
+    const k = Math.max(W / w, H / h) * 1.15;          // covers the stage, centred on the picture
+    const aw = w * k, ah = h * k;
+    Object.assign(ambC.style, { left: (x + w / 2 - aw / 2) + "px", top: (y + h / 2 - ah / 2) + "px",
+      width: aw + "px", height: ah + "px" });
+    const fade = (dir, a0, a1, total) => {
+      a0 = Math.max(0, Math.min(total, a0)); a1 = Math.max(a0, Math.min(total, a1));
+      const p = (v) => (v / total * 100).toFixed(2) + "%";
+      const at = (from, to, f) => from + (to - from) * f;
+      return `linear-gradient(${dir}, transparent 0%, rgba(0,0,0,.12) ${p(at(0, a0, .35))}, ` +
+        `rgba(0,0,0,.45) ${p(at(0, a0, .7))}, #000 ${p(a0)}, #000 ${p(a1)}, ` +
+        `rgba(0,0,0,.45) ${p(at(total, a1, .7))}, rgba(0,0,0,.12) ${p(at(total, a1, .35))}, transparent 100%)`;
+    };
+    amb.style.setProperty("--amb-mx", fade("to right", x, x + w, W));
+    amb.style.setProperty("--amb-my", fade("to bottom", y, y + h, H));
+    amb.style.setProperty("--amb-blur", Math.round(Math.min(W, H) * 0.05) + "px");
+  }
+  function paintAmbient() {
+    if (!ambOn || !canvas.width) return;
+    const now = performance.now();
+    if (now - ambLast < 120) return;
+    ambLast = now;
+    const ah = Math.max(8, Math.min(64, Math.round(32 * canvas.height / canvas.width)));
+    if (ambC.width !== 32 || ambC.height !== ah) { ambC.width = 32; ambC.height = ah; }
+    try { ambCtx.drawImage(canvas, 0, 0, 32, ah); } catch { /* nothing drawn yet */ }
   }
 
   // Re-fit whenever the stage changes size (toolbar shown/hidden, iPad rotated,
@@ -803,6 +845,7 @@
     rotTransform(rot, canvas.width, canvas.height);
     ctx.imageSmoothingEnabled = prefs.look === "smooth" || (FILTERS.has(prefs.look) && src === img);
     ctx.drawImage(src, 0, 0, w * k, h * k);
+    paintAmbient();
     drawn++;
     if (!hasFrame) hasFrame = true;
     if (playing && (msg || document.body.classList.contains("idle"))) overlay(null);
@@ -1014,6 +1057,10 @@
   });
   $("in-autofs").checked = prefs.autofs;
   $("in-autofs").addEventListener("change", () => { prefs.autofs = $("in-autofs").checked; store.set("autofs", prefs.autofs); });
+  $("in-ambient").checked = prefs.ambient;
+  $("in-ambient").addEventListener("change", () => {
+    prefs.ambient = $("in-ambient").checked; store.set("ambient", prefs.ambient); syncAmbient();
+  });
   $("btn-play").addEventListener("click", () => {
     if (playing) stop();
     else { start(); if (prefs.autofs && !isFullscreen()) toggleFullscreen(); }
@@ -1068,6 +1115,7 @@
     $("panel").classList.add("hidden");
     $("room-panel").classList.add("hidden");
     if (on) pokeMini();
+    syncAmbient();
     setTimeout(layout, 60);
   }
   function toggleFullscreen() {

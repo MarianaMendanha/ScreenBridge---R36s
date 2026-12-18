@@ -85,6 +85,8 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
 </header>
 
 <main id="stage">
+  <!-- tela cheia: as cores do jogo continuam em volta da imagem e apagam até o preto -->
+  <div id="ambient" aria-hidden="true"><canvas id="ambient-c" width="32" height="24"></canvas></div>
   <canvas id="screen" width="640" height="480"></canvas>
   <div id="overlay" class="overlay hidden"><div class="overlay-box glass">
     <div id="overlay-title"></div>
@@ -311,6 +313,7 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
       <button id="panel-adjust" class="btn wide"><svg><use href="#i-adjust"/></svg><span>Ajustar imagem</span></button>
       <p class="muted small">Cada jeito de segurar a tela, em pé ou deitada, guarda o seu próprio ajuste.</p>
       <label class="check"><span>Entrar em tela cheia ao iniciar</span><input id="in-autofs" type="checkbox" class="switch"></label>
+      <label class="check"><span>Cores do jogo em volta na tela cheia</span><input id="in-ambient" type="checkbox" class="switch"></label>
       <label class="field"><span>Qualidade <output id="out-quality">70</output></span>
         <input id="in-quality" type="range" min="20" max="95" step="5" value="70"></label>
       <label class="field"><span>Cor</span>

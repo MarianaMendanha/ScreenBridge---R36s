@@ -2078,18 +2078,24 @@ class MenuApp:
             if n_view:
                 self.g_sel = (self.g_sel + (-1 if action == "up" else 1)) % n_view
 
-    def game_options(self, g) -> list:
-        """(key, label, value) of the options panel; g None = the list is empty."""
-        opts = []
+    def game_option_groups(self, g) -> list:
+        """START on the list: [(heading, [(key, label, value)])]. Only settings live here:
+        playing (alone or with someone) is A, so nothing in this panel repeats it.
+        g None = the list is empty (only the list's own settings)."""
+        groups = []
         if g:
-            opts.append(("play", "Jogar agora" if (self.demo or library.can_launch()) else "Jogar (só no ArchR)", ""))
             auto = g["source"] != "voce"
-            opts.append(("players", "Jogadores", f"{g['players'] or '?'}" + (" (automático)" if auto else " (você)")))
-            opts.append(("hide", "Voltar para a lista" if g["hidden"] else "Tirar da lista", ""))
-            opts.append(("link", "Chamar amigo (cabo link)", ""))
-        opts.append(("all", "Mostrar todos os jogos", "Sim" if self.g_all else "Não"))
-        opts.append(("rescan", "Procurar jogos de novo", ""))
-        return opts
+            groups.append(("Este jogo", [
+                ("players", "Jogadores", f"{g['players'] or '?'}" + (" (automático)" if auto else " (você)")),
+                ("hide", "Aparece na lista", "Não" if g["hidden"] else "Sim")]))
+        groups.append(("Lista de jogos", [
+            ("all", "Mostrar todos os jogos", "Sim" if self.g_all else "Não"),
+            ("rescan", "Procurar jogos novos", "")]))
+        return groups
+
+    def game_options(self, g) -> list:
+        """(key, label, value) of the options panel, the rows that can be chosen, in order."""
+        return [row for _head, rows in self.game_option_groups(g) for row in rows]
 
     def room_players(self) -> list:
         """Guests already seated on P2–P4. Their virtual pad exists, so a game can open."""
@@ -2133,7 +2139,7 @@ class MenuApp:
                 return False
             self.open_lobby(g, top)
             if mode == "code":
-                self.run_bg(self._quick_host)
+                self._start_code()   # the code, big, on its own screen (with any error there too)
             return False
         if top >= 2 and self.st.get("running") and self.st.get("room_on") and not self.demo:
             self.open_lobby(g, top)
@@ -2244,7 +2250,7 @@ class MenuApp:
                 self.g_menu = (self.g_menu - 1) % len(opts)
             elif action == "down":
                 self.g_menu = (self.g_menu + 1) % len(opts)
-            elif action == "back":
+            elif action in ("back", "start"):
                 self.g_menu = None
             elif key == "players" and action in ("ok", "left", "right"):
                 # automatic -> 1 -> 2 -> 3 -> 4 -> automatic
@@ -2252,22 +2258,10 @@ class MenuApp:
                 cur = g["players"] if g["source"] == "voce" else 0
                 i = steps.index(cur) if cur in steps else 0
                 self.set_game(g, players=steps[(i + (-1 if action == "left" else 1)) % len(steps)])
-            elif action == "ok" and key == "play":
-                if self.demo or not library.can_launch():
-                    self.notify("Abrir jogos daqui só funciona no ArchR", BAD)
-                elif self.try_launch(g):
-                    return False
-            elif action == "ok" and key == "hide":
+            elif action in ("ok", "left", "right") and key == "hide":
                 self.set_game(g, hidden=not g["hidden"])
-                self.g_menu = None
-            elif action == "ok" and key == "link":
-                fr = self.friends_store()
-                if not fr or not fr.data.get("friends"):
-                    self.notify("Adicione um amigo primeiro (aba Amigos)", BAD)
-                else:
+                if g["hidden"] and not self.g_all:   # it left the list: nothing to adjust here now
                     self.g_menu = None
-                    self.f_link = (g, 0)
-                    self.screen = "flink"
             elif action in ("ok", "left", "right") and key == "all":
                 self.g_all = not self.g_all
                 self.g_sel = self.g_top = 0
@@ -2338,78 +2332,132 @@ class MenuApp:
         return False
 
     def _act_gplay(self, action: str) -> bool:
-        n = len(gamemenu.PLAY)
         g = self.gp_game
+        cards = gamemenu.play_cards(g)
+        n = len(cards)
         if action == "up":
             self.gp_sel = (self.gp_sel - 1) % n
         elif action == "down":
             self.gp_sel = (self.gp_sel + 1) % n
         elif action == "back":
             self.screen = "games"
+        elif action == "start":   # the game's settings, over the list
+            self.screen, self.g_menu = "games", 0
         elif action == "ok" and g is not None:
-            key = gamemenu.PLAY[self.gp_sel]["key"]
+            key = cards[self.gp_sel % n]["key"]
             self.screen = "games"
             if key == "solo":
                 return self._play_solo(g)
+            if key == "cable":
+                self._cable(g)
+                return True
             if key == "link":
                 self.j_mode = None
                 self._room_link(g)
+                return True
+            if key == "code" and self.demo:
+                self.open_lobby(g, min(int(g.get("players") or 2), 4))
+                self._start_code()
                 return True
             self.j_mode = key
             try:
                 if self.try_launch(g):
                     return False
             finally:
-                if key == "code" and self.g_wait is not None:
-                    self.share = {"kind": "code"}
-                    self.screen = "share"
                 self.j_mode = None   # the friends' list (jpick) only needs j_game
         return True
 
-    def _room_link(self, g=None) -> None:
-        """Turn the online room on here (if it is off), open the lobby of g (when given) and
-        show the link + PIN to send."""
-        fs = self.funnel_st or {}
-        if fs.get("state") in ("missing", "off", "login"):
-            self.notify("Antes, conecte o Tailscale em QR code e endereço, página Sala", BAD)
-            self.check_funnel()
+    def _cable(self, g) -> None:
+        """Game Boy / GBA link cable with a friend (each one on their own console)."""
+        fr = self.friends_store()
+        if not fr or not fr.data.get("friends"):
+            self.notify("O cabo link é com um amigo. Adicione um na aba Amigos.", BAD)
             return
-        self.share = {"kind": "link", "busy": "Ligando a Sala…"}
+        self.g_menu = None
+        self.f_link = (g, 0)
+        self.screen = "flink"
+
+    def _share_bg(self, sh: dict, fn) -> None:
+        """Run fn for the link/code screen off the UI loop. Its outcome is shown on that screen
+        (never a stuck "Ligando…"): any failure becomes sh["error"]."""
+        def work():
+            try:
+                fn()
+            except Exception as e:  # noqa: BLE001
+                sh["error"] = f"Não deu certo agora ({str(e)[:60] or type(e).__name__}). Tente de novo."
+            finally:
+                sh.pop("busy", None)
+                self.dirty = True
+        threading.Thread(target=work, daemon=True).start()
+
+    def _start_code(self) -> None:
+        """Show the 6-letter code for someone nearby, making a new one when there is none."""
+        sh = self.share = {"kind": "code", "busy": "gerando código…"}
         self.screen = "share"
-        if g is not None:
-            top = min(int(g.get("players") or 2), 4)
+        if self.q_code:
+            sh.pop("busy")
+            return
 
         def work():
             if self.demo:
-                self.share = {"kind": "link", "url": "https://r36s.tail1a2b3.ts.net/#sala=Qx7v2mPa", "pin": "4821"}
-                return True, ""
-            if not self.st.get("running"):
-                ok, msg = self.ctl.start()
-                if not ok:
-                    self.share = {"kind": "link", "error": msg}
-                    return False, msg
-            f = self.funnel()
-            if not f:
-                self.share = {"kind": "link", "error": "Sala desligada na configuração"}
-                return False, "Sala desligada na configuração"
-            st = f.status()
-            if not st.get("on"):
-                st = f.set(True)
-            self.funnel_st = st
-            if not st.get("on"):
-                err = ("Libere o Funnel na sua conta Tailscale (QR code e endereço, página Sala)" if st.get("approve")
-                       else (st.get("error") or "O Tailscale não ligou a Sala").splitlines()[0][:80])
-                self.share = {"kind": "link", "error": err}
-                return False, err
-            r = self.ctl.room_invite()
-            if not r.get("ok"):
-                self.share = {"kind": "link", "error": r.get("error") or "Sem link agora"}
-                return False, self.share["error"]
-            self.share = {"kind": "link", "url": r["url"], "pin": r.get("pin", "")}
-            if g is not None and self.g_wait is None:
-                self.open_lobby(g, top)
-            return True, "Sala ligada"
-        self.run_bg(work)
+                self.q_code = "KX7P2M"
+                return
+            if not self.cloud():
+                sh["error"] = "O servidor de partidas não está configurado neste console."
+                return
+            try:
+                ok, msg = self._quick_host()
+            except OSError:
+                sh["error"] = "Sem conexão com o servidor de partidas. Confira a internet e tente de novo."
+                return
+            if not ok:
+                sh["error"] = msg
+        self._share_bg(sh, work)
+
+    def _room_link(self, g=None) -> None:
+        """Turn the online room on here (if it is off), open the lobby of g (when given) and
+        show the link + PIN to send. Leaving the screen before it is ready opens no lobby."""
+        fs = self.funnel_st or {}
+        sh = self.share = {"kind": "link", "g": g}
+        self.screen = "share"
+        if fs.get("state") in ("missing", "off", "login"):
+            sh["error"] = "A Sala por link usa o Tailscale, que ainda não está conectado neste console."
+            sh["fix"] = "qr"
+            self.check_funnel()
+            return
+        sh["busy"] = "Ligando a Sala…"
+
+        def work():
+            if self.demo:
+                sh.update(url="https://r36s.tail1a2b3.ts.net/#sala=Qx7v2mPa", pin="4821")
+            else:
+                if not self.st.get("running"):
+                    ok, msg = self.ctl.start()
+                    if not ok:
+                        sh["error"] = msg
+                        return
+                f = self.funnel()
+                if not f:
+                    sh["error"] = "A Sala está desligada na configuração do ScreenBridge."
+                    return
+                st = f.status()
+                if not st.get("on"):
+                    st = f.set(True)
+                self.funnel_st = st
+                if not st.get("on"):
+                    if st.get("approve"):
+                        sh["error"], sh["fix"] = "Falta liberar o Funnel na sua conta Tailscale.", "qr"
+                    else:
+                        sh["error"] = (st.get("error") or "O Tailscale não ligou a Sala").splitlines()[0][:80]
+                    return
+                r = self.ctl.room_invite()
+                if not r.get("ok"):
+                    sh["error"] = r.get("error") or "A Sala ligou, mas não deu o link agora."
+                    return
+                sh.update(url=r["url"], pin=r.get("pin", ""))
+            if g is not None and self.g_wait is None and self.share is sh and self.screen == "share":
+                self.open_lobby(g, min(int(g.get("players") or 2), 4))
+        self._share_bg(sh, work)
 
     def _act_lmore(self, action: str) -> bool:
         n = len(gamemenu.MORE)
@@ -2429,14 +2477,26 @@ class MenuApp:
             elif key == "link":
                 self._room_link()
             else:
-                self.share, self.screen = {"kind": "code"}, "share"
-                if not self.q_code:
-                    self.run_bg(self._quick_host)
+                self._start_code()
         return True
 
     def _act_share(self, action: str) -> bool:
-        if action in ("back", "ok"):
-            self.screen = "games" if self.g_wait is not None else "main"
+        """Every way in comes from Jogos multiplayer (A on a game, or a lobby): back goes there.
+        With an error, A tries again or opens the page that fixes it."""
+        sh = self.share or {}
+        if action == "ok" and sh.get("error") and sh.get("fix") == "qr":
+            self.screen = "qr"
+            self.qr_page = len(self.qr_pages()) - 1   # the room page (Tailscale)
+            self.check_funnel()
+        elif action == "ok" and sh.get("error"):
+            if sh.get("kind") == "code":
+                self._start_code()
+            else:
+                self._room_link(sh.get("g"))
+        elif action in ("back", "ok") and not sh.get("busy"):
+            self.screen = "games"
+        elif action == "back":   # leaving while it works: it finishes, but opens no lobby
+            self.screen = "games"
         return True
 
     def _act_join(self, action: str) -> bool:
@@ -2446,6 +2506,8 @@ class MenuApp:
             self.screen = "main"
         elif action == "ok" and self.jn_sel == 0:
             self._open_fedit("match", "")
+        elif action == "ok" and not self.invite_rows():
+            self.notify("Nenhum convite agora. Quando um amigo te chamar, aparece aqui.", MUTED)
         elif action == "ok":
             self.screen, self.ji_sel = "jinv", 0
         return True
@@ -2485,18 +2547,28 @@ class MenuApp:
 
     def _draw_share(self, c: Canvas, P: dict) -> None:
         sh = self.share or {}
-        hint = "A ou B voltar ao lobby" if self.g_wait is not None else "A ou B voltar"
+        where = "lobby" if self.g_wait is not None else "jogos"
+        hint = f"A ou B voltar para {'o lobby' if where == 'lobby' else 'os jogos'}"
+        title = "Alguém do seu lado" if sh.get("kind") == "code" else "Sala por link"
+        if sh.get("error"):
+            lines = together.wrap(sh["error"], 16, 560, 3)
+            if sh.get("fix") == "qr":
+                lines += ["", "A página Sala (em QR code e endereço) mostra como conectar."]
+                hint = "A abrir a página Sala   B voltar"
+            else:
+                hint = "A tentar de novo   B voltar"
+            gamemenu.draw_share(c, P, title, "Não deu agora", lines, None, draw_hint, hint)
+            return
+        if sh.get("busy"):
+            gamemenu.draw_share(c, P, title, "", [sh["busy"]], None, draw_hint, "B voltar")
+            return
         if sh.get("kind") == "code":
-            code = self.q_code or ""
-            gamemenu.draw_share(c, P, "Alguém do seu lado", code or "gerando código…",
+            gamemenu.draw_share(c, P, title, self.q_code or "",
                                 ["No console da pessoa: Início, Entrar numa partida, Digitar código.",
                                  "Vale por 10 minutos. Quando ela entrar, aparece no lobby."], None, draw_hint, hint)
             return
-        if sh.get("error"):
-            gamemenu.draw_share(c, P, "Sala por link", "", [sh["error"]], None, draw_hint, hint)
-            return
         if not sh.get("url"):
-            gamemenu.draw_share(c, P, "Sala por link", "", [sh.get("busy") or "Ligando a Sala…"], None, draw_hint, hint)
+            gamemenu.draw_share(c, P, title, "", ["Ligando a Sala…"], None, draw_hint, "B voltar")
             return
         url = sh["url"]
         shown = url.replace("https://", "")
@@ -2517,7 +2589,7 @@ class MenuApp:
             c.round_rect(20, y, 600, 46, gamemenu.PINK if on else P["LINE"], 14)
             c.round_rect(22 if on else 21, y + (2 if on else 1), 596 if on else 598, 42 if on else 44, bg, 12)
             c.text(36, y + 12, text, 16, P["TEXT"], bg, max_w=560)
-        gamemenu.footer(c, P, draw_hint, "Cima/Baixo Escolher   A Entrar   Y Recusar   B Voltar")
+        gamemenu.footer(c, P, draw_hint, "Cima/Baixo Escolher   A Entrar   Y Recusar   B Voltar" if rows else "B Voltar")
 
     # -- "Jogar junto" ------------------------------------------------------------------------
     def _act_together(self, action: str) -> None:
@@ -2701,7 +2773,8 @@ class MenuApp:
                 return
         if hidden is not None:
             g["hidden"] = hidden
-            self.notify("Fora da lista" if hidden else "De volta na lista", OK)
+            self.notify("Fora da lista (volta em START, Mostrar todos os jogos)" if hidden
+                        else "De volta na lista", OK)
         if players is not None:
             if players:
                 g["players"], g["source"] = players, "voce"
@@ -2952,31 +3025,41 @@ class MenuApp:
             arrow(c, bx + bw - 30, by + bh - 10, MUTED, up=False)
 
     def _draw_game_menu(self, c: Canvas, g, part: str = "all"):
-        opts = self.game_options(g)
-        self.g_menu %= len(opts)
-        bw, rowh = 420, 40
-        bh = 56 + rowh * len(opts)
-        bx, by = (W - bw) // 2, max(64, (H - bh) // 2 - 10)
+        """START: "Ajustes", settings only, in groups with a small heading each (Este jogo /
+        Lista de jogos). part "box" = panel, title and headings; "rows" = the rows only."""
+        groups = self.game_option_groups(g)
+        n = sum(len(rows) for _h, rows in groups)
+        self.g_menu %= n
+        bw, rowh, headh = 440, 40, 28
+        bh = 64 + rowh * n + headh * len(groups) + 6 * (len(groups) - 1)
+        bx, by = (W - bw) // 2, max(56, (H - bh) // 2 - 10)
         if part != "rows":
             c.round_rect(bx - 2, by - 2, bw + 4, bh + 4, LINE, 14)
             c.round_rect(bx, by, bw, bh, PANEL, 12)
-            title = g["name"] if g else "Opções"
-            c.stamp(bx + bw // 2, by + 12, font(20).fit(title, bw - 32), 20, TEXT, PANEL, align="center")
-            if part == "box":
-                return
-        y = by + 48
-        for i, (key, label, value) in enumerate(opts):
-            sel = i == self.g_menu
-            bg = ACCENT if sel else PANEL
-            if sel:
-                c.round_rect(bx + 12, y, bw - 24, rowh - 4, ACCENT, 8)
-            cy = y + (rowh - 4) / 2
-            stamp_mid(c, bx + 26, cy, label, 20 if key == "play" else 16, DARK if sel else TEXT, bg,
-                     max_w=bw - 180)
-            if value:
-                shown = ("< " + value + " >") if sel and key in ("players", "all") else value
-                stamp_mid(c, bx + bw - 26, cy, shown, 16, DARK if sel else ACCENT, bg, align="right")
-            y += rowh
+            c.stamp(bx + bw // 2, by + 10, font(20).fit("Ajustes", bw - 32), 20, TEXT, PANEL, align="center")
+            if g:
+                c.stamp(bx + bw // 2, by + 36, font(14).fit(g["name"], bw - 40), 14, MUTED, PANEL, align="center")
+        y, i = by + 58, 0
+        for gi, (head, rows) in enumerate(groups):
+            if gi:
+                y += 6
+                if part != "rows":
+                    c.rect(bx + 20, y - 4, bw - 40, 1, LINE)
+            if part != "rows":
+                stamp_mid(c, bx + 26, y + headh / 2, head.upper(), 14, ACCENT, PANEL)
+            y += headh
+            for key, label, value in rows:
+                if part != "box":
+                    sel = i == self.g_menu
+                    bg = ACCENT if sel else PANEL
+                    c.round_rect(bx + 12, y, bw - 24, rowh - 4, bg, 8)
+                    cy = y + (rowh - 4) / 2
+                    stamp_mid(c, bx + 26, cy, label, 16, DARK if sel else TEXT, bg, max_w=bw - 190)
+                    if value:
+                        shown = ("< " + value + " >") if sel and key in ("players", "all", "hide") else value
+                        stamp_mid(c, bx + bw - 26, cy, shown, 16, DARK if sel else ACCENT, bg, align="right")
+                y += rowh
+                i += 1
 
     def _diagnose(self):
         lines = []
@@ -3251,7 +3334,7 @@ class MenuApp:
             elif self.g_menu is not None:
                 hint = "Cima/Baixo escolher   Esq/Dir mudar   A usar   B fechar"
             else:
-                hint = "Cima/Baixo jogo   Esq/Dir filtro   L1/R1 letra   X console   Y buscar   A jogar   START opções"
+                hint = "Cima/Baixo jogo   Esq/Dir filtro   L1/R1 letra   X console   Y buscar   A jogar   START ajustes"
         if self.screen == "together":
             hint = "Cima/Baixo escolher   A continuar   B voltar"
         elif self.screen == "jpick":

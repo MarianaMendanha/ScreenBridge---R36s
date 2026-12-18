@@ -34,6 +34,15 @@ PLAY = (
      "text": "Mostra um código de 6 letras. A pessoa digita no console dela e entra no seu lobby."},
 )
 MORE = PLAY[1:]   # the lobby's "Chamar mais gente"
+# Game Boy / GBA trades and battles: each one on their own console, the cable between them
+CABLE = {"key": "cable", "title": "Cabo link com amigo", "chip": "no console deles", "icon": "people",
+         "rgb": (183, 148, 255),
+         "text": "Trocas e batalhas como no cabo do Game Boy. Cada um no próprio console, com a própria cópia."}
+
+
+def play_cards(g: dict) -> tuple:
+    """The cards of "how to play" for g: a link-cable game only makes sense on two consoles."""
+    return (PLAY[0], CABLE) if (g or {}).get("link") else PLAY
 
 JOIN = (
     {"key": "code", "title": "Digitar código", "chip": "", "icon": "hash", "rgb": (243, 199, 92),
@@ -88,6 +97,7 @@ def draw_cards(c: Canvas, cards, sel: int, boxes, P: dict, fill: dict | None = N
     for i, card in enumerate(cards):
         x, y, w, h = boxes[i]
         on = i == sel
+        off = bool(fill.get("off:" + card["key"]))   # nothing there now: dimmed text
         bg = mix(P["PANEL"], PINK, 0.18) if on else P["PANEL"]
         c.round_rect(x, y, w, h, PINK if on else P["LINE"], 16)
         b = 2 if on else 1
@@ -105,9 +115,9 @@ def draw_cards(c: Canvas, cards, sel: int, boxes, P: dict, fill: dict | None = N
         lines = together.wrap(card["text"].format(**fill), 14, x + w - 16 - tx, 2)
         block = 22 + 18 * len(lines)
         ty = y + max(6, (h - block) // 2 - 2)
-        c.text(tx, ty, card["title"], 16, P["TEXT"], bg, max_w=right - tx)
+        c.text(tx, ty, card["title"], 16, mix(bg, P["TEXT"], 0.55) if off else P["TEXT"], bg, max_w=right - tx)
         for j, line in enumerate(lines):
-            c.text(tx, ty + 24 + j * 18, line, 14, mix(bg, P["TEXT"], 0.8), bg)
+            c.text(tx, ty + 24 + j * 18, line, 14, mix(bg, P["TEXT"], 0.5 if off else 0.8), bg)
 
 
 def footer(c: Canvas, P: dict, draw_hint, text: str) -> None:
@@ -136,8 +146,14 @@ def draw_play(c: Canvas, g: dict, sel: int, P: dict, cover, online: int, draw_hi
     top = min(4, int(g.get("players") or 2))
     sub = f"{(g.get('system') or '').upper()} · até {top} jogadores"
     c.text(tx, 38, sub, 14, mix(P["BG"], P["TEXT"], 0.7), P["BG"], max_w=640 - tx - X0)
-    draw_cards(c, PLAY, sel, cards_box(len(PLAY), 72, 480 - 12 - 36 - 10), P, {"online": online_text(online)})
-    footer(c, P, draw_hint, "Cima/Baixo Escolher   A Continuar   B Voltar")
+    cards = play_cards(g)
+    top, bottom = 72, 480 - 12 - 36 - 10
+    if len(cards) < len(PLAY):   # two cards: as tall as with four, in the middle
+        h = (bottom - top - CARD_GAP * 3) // 4
+        top += (bottom - top - (2 * h + CARD_GAP)) // 2
+        bottom = top + 2 * h + CARD_GAP
+    draw_cards(c, cards, sel, cards_box(len(cards), top, bottom), P, {"online": online_text(online)})
+    footer(c, P, draw_hint, "Cima/Baixo Escolher   A Continuar   START Ajustes   B Voltar")
 
 
 def draw_more(c: Canvas, sel: int, P: dict, online: int, draw_hint) -> None:
@@ -156,7 +172,10 @@ def draw_join(c: Canvas, sel: int, P: dict, invites: int, draw_hint) -> None:
     fill = {"invites": invites_text(invites)}
     if invites:
         fill["chip:invites"] = str(invites)
-    draw_cards(c, JOIN, sel, cards_box(len(JOIN), 80, 80 + 2 * 96 + CARD_GAP), P, fill)
+    else:
+        fill["off:invites"] = "1"
+    top = 80 + (480 - 12 - 36 - 80 - (2 * 96 + CARD_GAP)) // 2 - 20   # in the middle of the free space
+    draw_cards(c, JOIN, sel, cards_box(len(JOIN), top, top + 2 * 96 + CARD_GAP), P, fill)
     footer(c, P, draw_hint, "Cima/Baixo Escolher   A Continuar   B Voltar")
 
 

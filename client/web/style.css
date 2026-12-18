@@ -289,6 +289,15 @@ body.immersive.pwa:not(.idle), html:has(> body.immersive.pwa:not(.idle)) { backg
 html:has(> body.pwa) { background: var(--bg); }
 body.immersive #screen { border-radius: 0; box-shadow: none; }
 body.immersive .panel { top: calc(10px + env(safe-area-inset-top)); }
+/* "Cores do jogo em volta" (app.js placeAmbient): a tiny copy of the frame, blurred, fading in
+   straight lines from the picture's edges to black at the screen's edges (two masks crossed) */
+#ambient { position: absolute; inset: 0; z-index: 0; display: none; overflow: hidden; pointer-events: none;
+  -webkit-mask-image: var(--amb-mx), var(--amb-my); mask-image: var(--amb-mx), var(--amb-my);
+  -webkit-mask-composite: source-in; mask-composite: intersect; }
+#ambient canvas { position: absolute; filter: blur(var(--amb-blur, 40px)) saturate(1.5); opacity: .9; }
+body.ambient:not(.idle) #ambient { display: block; }
+body.ambient:not(.idle) #stage { background: #000; }
+body.ambient:not(.idle) #screen { box-shadow: none; }
 .mini { position: absolute; top: calc(10px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right));
   display: none; gap: 2px; padding: 4px; border-radius: 16px; z-index: 5; transition: opacity .3s; }
 body.immersive:not(.idle) .mini { display: flex; opacity: 0; pointer-events: none; }
