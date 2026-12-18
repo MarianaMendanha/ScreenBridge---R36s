@@ -694,6 +694,9 @@ class TestMenu(unittest.TestCase):
         # Você > Meu apelido: type "Ana", "pronto" saves it
         app.sel = keys.index("f_me")
         app.act("ok")
+        self.assertEqual(app.screen, "fme")                        # Meu perfil first
+        app.draw(menu.Canvas(menu.W, menu.H))
+        app.act("ok")
         self.assertEqual(app.screen, "fopts")
         self.assertEqual([r[0] for r in app.fopts_rows()][:3], ["f_pic", "f_nick", "f_code"])
         app.o_sel = 1
@@ -707,6 +710,8 @@ class TestMenu(unittest.TestCase):
         app.act("ok")
         self.assertEqual(app.screen, "fopts")                     # back to Você e seus avisos
         self.assertEqual(app.friends_store().me["nick"], "Ana")
+        app.act("back")
+        self.assertEqual(app.screen, "fme")
         app.act("back")
         # Adicionar amigo > Digitar código: codes skip I/O/0/1 and stop at 6 letters
         app.sel = keys.index("f_add")
