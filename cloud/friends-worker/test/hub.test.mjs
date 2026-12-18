@@ -240,3 +240,42 @@ test("admin: counts, block a console by code, pause, limits without redeploy", a
   assert.equal((await call("POST", "/v1/register", { nick: "D" }, "", "9.9.9.9")).status, 429);
   assert.equal((await hub.adminHandle("POST", "/admin/action", { op: "x" })).status, 400);
 });
+
+test("same console registering again keeps its record; old codes and merge", async () => {
+  const { hub, clock, call } = setup();
+  const inst = "A".repeat(32);
+  const a = (await call("POST", "/v1/register", { nick: "Mari", install: inst })).body;
+  const lia = await reg(call, "Lia");
+  await call("POST", "/v1/friends/request", { code: a.code }, lia.token);
+  await call("POST", "/v1/friends/request", { code: lia.code }, a.token);
+  const again = (await call("POST", "/v1/register", { nick: "Mari", install: inst })).body;
+  assert.equal(again.id, a.id);
+  assert.equal(again.code, a.code);
+  assert.equal((await call("GET", "/v1/state", {}, a.token)).status, 401);   // old token is gone
+  assert.equal((await call("GET", "/v1/state", {}, again.token)).body.friends.length, 1);
+  assert.equal(hub.sql("SELECT COUNT(*) AS n FROM devices")[0].n, 2);
+  // a new code: the old one still finds the console
+  const nc = (await call("POST", "/v1/code/new", {}, again.token)).body.code;
+  const bia = await reg(call, "Bia");
+  const rq = await call("POST", "/v1/friends/request", { code: a.code }, bia.token);
+  assert.equal(rq.body.friend.id, a.id);
+  // a console from before 0.2.33 that registered twice: the admin merges them
+  const old = await reg(call, "Caio");
+  await call("POST", "/v1/friends/request", { code: lia.code }, old.token);
+  await call("POST", "/v1/friends/request", { code: old.code }, lia.token);
+  clock.t += 100;
+  const neu = await reg(call, "Caio");
+  assert.equal((await call("POST", "/v1/install", { install: "B".repeat(30) }, neu.token)).status, 200);
+  hub.adminAction({ op: "merge", from: old.id, into: neu.id });
+  const st = hub.adminState();
+  const caio = st.devices.filter((d) => d.nick === "Caio");
+  assert.equal(caio.length, 1);
+  assert.deepEqual(caio[0].old_codes, [old.code]);
+  assert.equal((await call("GET", "/v1/state", {}, neu.token)).body.friends[0].nick, "Lia");
+  assert.equal(st.devices.find((d) => d.id === a.id).old_codes[0], a.code);
+  assert.notEqual(nc, a.code);
+  clock.t += 31 * 86400;
+  await call("POST", "/v1/heartbeat", {}, neu.token);
+  assert.equal(hub.adminState().counts.consoles, 1);   // only the ones seen in 30 days
+  assert.equal(hub.adminState().counts.all_consoles, 4);
+});

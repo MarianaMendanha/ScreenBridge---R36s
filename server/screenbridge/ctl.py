@@ -170,6 +170,10 @@ class Controller:
                                                  "min": need, "max": top}
         return self._post("/api/lobby", body)
 
+    def room_invite(self):
+        """{"ok", "url", "pin"} for a guest of the online room, or {"ok": False, "error"}."""
+        return self._post("/api/room/invite", {}, timeout=20) or {"ok": False, "error": "A transmissão está desligada"}
+
     def lobby(self, take: bool = False):
         return self._get("/api/lobby" + ("?take=1" if take else ""))
 

@@ -10,6 +10,7 @@ import { Live, SfuError } from "./live.js";
 export const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no I, O, 0, 1 (same as friends.py)
 export const CODE_LEN = 6;
 export const ONLINE_S = 150;          // a heartbeat every ~60 s keeps a console online
+export const ACTIVE_S = 30 * 86400;    // the admin counts a console seen in the last 30 days
 export const INVITE_S = 120;          // an invite to play waits this long for an answer
 export const MATCH_S = 600;           // a quick-match code works this long, once
 export const SESSION_S = 6 * 3600;    // a session (two consoles playing) lasts at most this
@@ -41,6 +42,7 @@ CREATE TABLE IF NOT EXISTS tg_chats (dev TEXT PRIMARY KEY, chat TEXT NOT NULL, c
 CREATE TABLE IF NOT EXISTS tg_links (code TEXT PRIMARY KEY, dev TEXT NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS tg_answers (invite TEXT PRIMARY KEY, answer TEXT NOT NULL, t INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS old_codes (code TEXT PRIMARY KEY, dev TEXT NOT NULL, until INTEGER NOT NULL);
 `;
 
 function randomBytes(n) {
@@ -61,6 +63,11 @@ export function newCode() {
 export async function sha256(text) {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return hex(new Uint8Array(d));
+}
+
+/** The console's install secret (config/install_id, made once) -> its hash, or "" if malformed. */
+async function installHash(v) {
+  return typeof v === "string" && /^[A-Za-z0-9_-]{22,64}$/.test(v) ? sha256("install:" + v) : "";
 }
 export function cleanCode(v) {
   const s = String(v ?? "").trim().toUpperCase().replace(/[\s-]/g, "");
@@ -112,6 +119,9 @@ export class Hub {
     // added after the first release: a console the admin blocked
     if (!this.sql("PRAGMA table_info(devices)").some((c) => c.name === "blocked"))
       this.sql("ALTER TABLE devices ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0");
+    // 0.2.33: the console's install secret (hashed), so registering again keeps the same console
+    if (!this.sql("PRAGMA table_info(devices)").some((c) => c.name === "install_hash"))
+      this.sql("ALTER TABLE devices ADD COLUMN install_hash TEXT NOT NULL DEFAULT ''");
     this.live = new Live(this, sfu);   // spectators through Cloudflare Realtime (src/live.js)
   }
 
@@ -171,7 +181,8 @@ export class Hub {
   uniqueCode() {
     for (let i = 0; i < 20; i++) {
       const c = newCode();
-      if (!this.one("SELECT 1 AS x FROM devices WHERE code = ?", c) && !this.one("SELECT 1 AS x FROM matches WHERE code = ?", c)) return c;
+      if (!this.one("SELECT 1 AS x FROM devices WHERE code = ?", c) && !this.one("SELECT 1 AS x FROM matches WHERE code = ?", c)
+        && !this.one("SELECT 1 AS x FROM old_codes WHERE code = ?", c)) return c;
     }
     throw new HttpError(503, "tente de novo");
   }
@@ -211,6 +222,7 @@ export class Hub {
         "GET /v1/state": () => this.state(dev),
         "POST /v1/nick": () => this.setNick(dev, body),
         "POST /v1/code/new": () => this.regenerate(dev),
+        "POST /v1/install": () => this.setInstall(dev, body),
         "POST /v1/friends/request": () => this.request(dev, body, ip),
         "POST /v1/friends/answer": () => this.answer(dev, body),
         "POST /v1/friends/remove": () => this.remove(dev, body),
@@ -242,13 +254,17 @@ export class Hub {
     const now = this.now();
     const n = (q, ...p) => (this.one(q, ...p) || {}).n || 0;
     const tg = new Set(this.sql("SELECT dev FROM tg_chats").map((r) => r.dev));
+    const old = {};
+    for (const o of this.sql("SELECT code, dev FROM old_codes ORDER BY until")) (old[o.dev] = old[o.dev] || []).push(o.code);
     const devices = this.sql(
       "SELECT id, nick, code, created, last_seen, blocked FROM devices ORDER BY last_seen DESC LIMIT 300")
-      .map((d) => ({ ...d, blocked: !!d.blocked, online: now - d.last_seen <= ONLINE_S, telegram: tg.has(d.id) }));
+      .map((d) => ({ ...d, blocked: !!d.blocked, online: now - d.last_seen <= ONLINE_S, telegram: tg.has(d.id),
+        active: now - d.last_seen <= ACTIVE_S, old_codes: old[d.id] || [] }));
     return {
       ok: true, now, paused: this.meta("paused") === "1", limits: this.limits(), defaults: LIMITS,
       counts: {
-        consoles: n("SELECT COUNT(*) AS n FROM devices"),
+        consoles: n("SELECT COUNT(*) AS n FROM devices WHERE last_seen >= ?", now - ACTIVE_S),
+        all_consoles: n("SELECT COUNT(*) AS n FROM devices"),
         online: n("SELECT COUNT(*) AS n FROM devices WHERE last_seen >= ?", now - ONLINE_S),
         blocked: n("SELECT COUNT(*) AS n FROM devices WHERE blocked = 1"),
         friendships: n("SELECT COUNT(*) AS n FROM friendships") / 2,
@@ -277,6 +293,7 @@ export class Hub {
       return { ok: true, id: d.id, blocked: op === "block" };
     }
     if (op === "live") return this.live.adminAction(body);
+    if (op === "merge") return this.merge(String(body.from || ""), String(body.into || ""));
     if (op === "pause") return { ok: true, paused: this.meta("paused", body.on ? "1" : null) !== null };
     if (op === "limits") {
       const out = {};
@@ -305,12 +322,19 @@ export class Hub {
   async register(body, ip) {
     this.limit("register_ip", ip || "?");
     this.expire();
-    const id = hex(randomBytes(8));
     const token = b64url(randomBytes(32));
-    const code = this.uniqueCode();
     const now = this.now();
-    this.sql("INSERT INTO devices (id, token_hash, nick, code, created, last_seen) VALUES (?, ?, ?, ?, ?, ?)",
-      id, await sha256(token), cleanNick(body.nick, "Console"), code, now, now);
+    const inst = await installHash(body.install);
+    const same = inst && this.one("SELECT id, code, blocked FROM devices WHERE install_hash = ?", inst);
+    if (same) {   // the same console registering again (its token file was lost): same id, code and friends
+      if (same.blocked) throw new HttpError(403, "console bloqueado");
+      this.sql("UPDATE devices SET token_hash = ?, last_seen = ? WHERE id = ?", await sha256(token), now, same.id);
+      return { ok: true, id: same.id, token, code: same.code, again: true };
+    }
+    const id = hex(randomBytes(8));
+    const code = this.uniqueCode();
+    this.sql("INSERT INTO devices (id, token_hash, nick, code, created, last_seen, install_hash) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      id, await sha256(token), cleanNick(body.nick, "Console"), code, now, now, inst);
     return { ok: true, id, token, code };
   }
 
@@ -350,7 +374,17 @@ export class Hub {
     return { ok: true, nick };
   }
 
+  /** A console registered before 0.2.33 tells its install secret once. */
+  async setInstall(dev, body) {
+    const inst = await installHash(body.install);
+    if (!inst) throw new HttpError(400, "segredo inválido");
+    const other = this.one("SELECT id FROM devices WHERE install_hash = ? AND id != ?", inst, dev.id);
+    if (!dev.install_hash && !other) this.sql("UPDATE devices SET install_hash = ? WHERE id = ?", inst, dev.id);
+    return { ok: true };
+  }
+
   regenerate(dev) {
+    this.sql("INSERT OR REPLACE INTO old_codes (code, dev, until) VALUES (?, ?, ?)", dev.code, dev.id, this.now());
     const code = this.uniqueCode();
     this.sql("UPDATE devices SET code = ? WHERE id = ?", code, dev.id);
     return { ok: true, code };
@@ -358,6 +392,42 @@ export class Hub {
 
   isFriend(a, b) {
     return !!this.one("SELECT 1 AS x FROM friendships WHERE a = ? AND b = ?", a, b);
+  }
+
+  /** A console by its code, or by a code it had before (old_codes). */
+  byCode(code) {
+    return this.one("SELECT id, nick FROM devices WHERE code = ?", code)
+      || this.one("SELECT d.id, d.nick FROM old_codes o JOIN devices d ON d.id = o.dev WHERE o.code = ?", code);
+  }
+
+  /** Two records of one console (it registered again): `from` goes into `into`, which keeps
+   *  its code; friends, requests and Telegram move over, from's codes become old codes. */
+  merge(fromId, intoId) {
+    const a = this.one("SELECT * FROM devices WHERE id = ?", fromId), b = this.one("SELECT * FROM devices WHERE id = ?", intoId);
+    if (!a || !b || a.id === b.id) throw new HttpError(404, "console não encontrado");
+    const now = this.now();
+    for (const f of this.sql("SELECT b AS o, created FROM friendships WHERE a = ?", a.id)) {
+      if (f.o === b.id) continue;
+      this.sql("INSERT OR IGNORE INTO friendships (a, b, created) VALUES (?, ?, ?)", b.id, f.o, f.created);
+      this.sql("INSERT OR IGNORE INTO friendships (a, b, created) VALUES (?, ?, ?)", f.o, b.id, f.created);
+    }
+    for (const q of this.sql("SELECT from_id, to_id, created FROM requests WHERE from_id = ? OR to_id = ?", a.id, a.id)) {
+      const from = q.from_id === a.id ? b.id : q.from_id, to = q.to_id === a.id ? b.id : q.to_id;
+      if (from !== to && !this.isFriend(from, to))
+        this.sql("INSERT OR IGNORE INTO requests (from_id, to_id, created) VALUES (?, ?, ?)", from, to, q.created);
+    }
+    if (!this.one("SELECT 1 AS x FROM tg_chats WHERE dev = ?", b.id))
+      this.sql("UPDATE tg_chats SET dev = ? WHERE dev = ?", b.id, a.id);
+    this.sql("UPDATE old_codes SET dev = ? WHERE dev = ?", b.id, a.id);
+    this.sql("INSERT OR REPLACE INTO old_codes (code, dev, until) VALUES (?, ?, ?)", a.code, b.id, now);
+    for (const q of ["DELETE FROM friendships WHERE a = ? OR b = ?", "DELETE FROM requests WHERE from_id = ? OR to_id = ?",
+      "DELETE FROM invites WHERE from_id = ? OR to_id = ?", "DELETE FROM sessions WHERE a = ? OR b = ?"]) this.sql(q, a.id, a.id);
+    this.sql("DELETE FROM matches WHERE host = ?", a.id);
+    this.sql("DELETE FROM tg_chats WHERE dev = ?", a.id);
+    this.sql("DELETE FROM devices WHERE id = ?", a.id);
+    if (!b.install_hash && a.install_hash) this.sql("UPDATE devices SET install_hash = ? WHERE id = ?", a.install_hash, b.id);
+    if (a.created < b.created) this.sql("UPDATE devices SET created = ? WHERE id = ?", a.created, b.id);
+    return { ok: true, id: b.id, code: b.code };
   }
 
   befriend(a, b) {
@@ -371,7 +441,7 @@ export class Hub {
     this.limit("code_dev", dev.id);
     this.limit("code_ip", ip || "?");
     const code = cleanCode(body.code);
-    const other = code && this.one("SELECT id, nick FROM devices WHERE code = ?", code);
+    const other = code && this.byCode(code);
     if (!other) throw new HttpError(404, "nenhum console com esse código");
     if (other.id === dev.id) throw new HttpError(400, "esse é o seu próprio código");
     if (this.isFriend(dev.id, other.id)) return { ok: true, already: true, friend: other };

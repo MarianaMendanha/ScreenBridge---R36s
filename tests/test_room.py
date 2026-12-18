@@ -101,15 +101,27 @@ class TestAutoOffServer(unittest.TestCase):
                 funnel_state={"on": True}, in_game=False, room_closed_at=0.0, loop=None, clients={},
                 cfg=types.SimpleNamespace(getint=lambda *a: 3),
                 funnel=types.SimpleNamespace(set=lambda on: calls.append(on) or {"on": on}),
-                guests=lambda: [guest], drop=lambda o, why: dropped.append(why),
+                guests=lambda: list(people), drop=lambda o, why: dropped.append(why), lobby=None,
                 broadcast_room=lambda: None, in_executor=lambda fn, done: done(fn()))
-            for name in ("room_auto_off", "close_room", "write_close_file"):
+            people = [guest]
+            for name in ("room_auto_off", "close_room", "write_close_file", "room_busy"):
                 setattr(fake, name, getattr(App, name).__get__(fake))
             pin = fake.room.pin
             old = room_mod.AUTO_OFF_FILE
             room_mod.AUTO_OFF_FILE = room_file
             try:
-                fake.room_auto_off()                         # starts counting (5 min)
+                fake.room_auto_off()                         # a guest is here: no count
+                clock.t += 301
+                fake.room_auto_off()
+                self.assertEqual(calls, [])
+                fake.lobby = {"game": "Jogo"}               # the console's lobby: no count either
+                people.clear()
+                fake.room_auto_off()
+                clock.t += 301
+                fake.room_auto_off()
+                self.assertEqual(calls, [])
+                fake.lobby = None
+                fake.room_auto_off()                         # nobody, no game, no lobby: 5 min
                 with open(room_file) as f:
                     self.assertIsNotNone(json.load(f)["close_at"])
                 clock.t += 301
@@ -118,8 +130,8 @@ class TestAutoOffServer(unittest.TestCase):
                 room_mod.AUTO_OFF_FILE = old
             self.assertEqual(calls, [False])                 # Funnel off
             self.assertNotEqual(fake.room.pin, pin)          # new PIN: old links stop working
-            self.assertEqual(json.loads(sent[0])["t"], "room_closed")
-            self.assertEqual(dropped, ["sala fechada"])
+            self.assertEqual(sent, [])                       # nobody was in the room
+            self.assertEqual(dropped, [])
 
 
 class TestFriendSlots(unittest.TestCase):

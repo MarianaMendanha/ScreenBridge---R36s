@@ -59,6 +59,8 @@ def _shape_dist(kind: str, x: float, y: float) -> float:
         for (ax, ay, bx, by) in ((19, 41, 28, 32), (32, 28, 41, 19)):
             d = min(d, abs(_seg(x, y, ax, ay, bx, by) - 7))
         return d
+    if kind == "play":   # a triangle pointing right, outlined
+        return min(_seg(x, y, 23, 17, 23, 43), _seg(x, y, 23, 17, 44, 30), _seg(x, y, 23, 43, 44, 30))
     # hash
     return min(_seg(x, y, 27, 17, 23, 43), _seg(x, y, 38, 17, 34, 43),
                _seg(x, y, 17, 26, 44, 26), _seg(x, y, 16, 35, 43, 35))

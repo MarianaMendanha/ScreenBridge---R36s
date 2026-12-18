@@ -1044,6 +1044,18 @@ class App:
         Presence(self.friends, cloud).start()
 
     # -- a friend's invitation, answered from the owner's page (client/web/invites.js) -------
+    def room_link(self) -> dict:
+        """A guest link + PIN for the console's screen (the same as the owner page's invite)."""
+        if not self.guest_port:
+            return {"ok": False, "error": "Sala desligada na configuração"}
+        st = self.funnel.status()
+        self.funnel_state = {**self.funnel_state, **st}
+        url = st.get("url") or ""
+        if not url or not st.get("on"):
+            return {"ok": False, "on": bool(st.get("on")), "error": st.get("error") or "A Sala está desligada"}
+        token, exp = self.room.new_invite(self.cfg.getfloat("room", "invite_hours") or 24.0)
+        return {"ok": True, "url": f"{url}#sala={token}", "pin": self.room.pin, "exp": exp}
+
     def friend_calls(self) -> list:
         try:
             d = self.friends.reload()
@@ -1401,10 +1413,17 @@ class App:
         except Exception:  # noqa: BLE001
             self.funnel_busy = False
 
+    def room_busy(self):
+        """For the room's closing by itself: a game, the console's lobby or anyone in the room
+        keeps it open (people waiting in a lobby are not "the host left"). None = cannot tell."""
+        if self.in_game is not False:
+            return self.in_game
+        return bool(self.lobby is not None or self.guests())
+
     def room_auto_off(self):
-        act = self.auto_off.update(self.room.auto_off, bool(self.funnel_state.get("on")), self.in_game)
+        act = self.auto_off.update(self.room.auto_off, bool(self.funnel_state.get("on")), self.room_busy())
         if act in ("start", "cancel"):
-            log.info("room: %s", f"no game: closes in {self.room.auto_off} min" if act == "start"
+            log.info("room: %s", f"no game, no lobby, nobody in: closes in {self.room.auto_off} min" if act == "start"
                      else "closing cancelled")
             self.write_close_file()
             self.broadcast_room()
@@ -1849,6 +1868,8 @@ class App:
                 if method == "POST":
                     return reply(self.set_lobby(body))
                 return reply(self.lobby_state(consume_go=query.get("take", [""])[0] == "1"))
+            if path == "/api/room/invite" and method == "POST":   # the console's "Sala por link"
+                return reply(await asyncio.get_running_loop().run_in_executor(None, self.room_link))
             if path == "/api/friends/calls":
                 return reply({"ok": True, "calls": await asyncio.get_running_loop().run_in_executor(
                     None, self.friend_calls)})

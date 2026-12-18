@@ -624,7 +624,7 @@ class TestMenu(unittest.TestCase):
         self.assertEqual(cov.call_count, 1)
 
     def test_tabs_with_l1_r1(self):
-        self.assertEqual([k for k, *_ in self.app.items()], ["power", "together", "games", "qr", "quit"])
+        self.assertEqual([k for k, *_ in self.app.items()], ["power", "join", "games", "qr", "quit"])
         self.app.act("tab_next")
         self.assertIn("conn", [k for k, *_ in self.app.items()])
         self.app.act("tab_prev")
