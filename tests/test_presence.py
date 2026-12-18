@@ -71,7 +71,7 @@ class TestMenu(unittest.TestCase):
         a.draw(menu.Canvas(menu.W, menu.H))
         a.act("back")
         self.assertIs(a.friends_store().me.get("show_game"), False)
-        a.screen, a.o_sel = "fopts", 1
+        a.screen, a.o_sel = "fopts", [r[0] for r in a.fopts_rows()].index("f_show")
         a.draw(menu.Canvas(menu.W, menu.H))
         a.act("ok")
         self.assertIs(a.friends_store().me.get("show_game"), True)
