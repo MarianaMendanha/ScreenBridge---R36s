@@ -67,11 +67,14 @@ class Cloud:
         os.replace(str(tmp), str(self.path))
 
     def install_id(self) -> str:
-        """A random secret made once per console, kept next to cloud.json and in the home folder
+        """A random secret made once per console, kept next to cloud.json (cloud.install_id) and in the home folder
         (outside the install, so a reinstall keeps it). Registering again with it gives back the
         same console at the hub, with its code and friends, instead of a new one."""
-        homes = [self.path.with_name("install_id"),
-                 Path(os.path.expanduser("~")) / ".config" / "screenbridge" / "install_id"]
+        import hashlib
+        where = hashlib.sha1(str(self.path.resolve()).encode()).hexdigest()[:10]  # one per install
+        homes = [self.path.with_name(self.path.stem + ".install_id")]
+        if self.path.parent.name == "config":   # a real install (not a test's temporary folder)
+            homes.append(Path(os.path.expanduser("~")) / ".config" / "screenbridge" / ("install_id-" + where))
         val = ""
         for p in homes:
             try:
