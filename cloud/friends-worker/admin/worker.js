@@ -106,7 +106,7 @@ const ago=(t)=>{const d=S.now-t;return d<120?d+" s":d<7200?Math.round(d/60)+" mi
 async function act(b){const r=await fetch("/api/action",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(b)});
  const j=await r.json();$("msg").textContent=j.ok?"feito":"erro: "+j.error;load()}
 async function load(){S=await (await fetch("/api/state")).json();const c=S.counts;
- $("cards").innerHTML=[["consoles",c.consoles],["online",c.online],["bloqueados",c.blocked],["amizades",c.friendships],["convites abertos",c.invites],["sessões",c.sessions],["no Telegram",c.telegram]]
+ $("cards").innerHTML=[["consoles ativos (30 dias)",c.consoles],["consoles no total",c.all_consoles],["online",c.online],["bloqueados",c.blocked],["amizades",c.friendships],["convites abertos",c.invites],["sessões",c.sessions],["no Telegram",c.telegram]]
   .map(([k,v])=>"<div class=card><b>"+v+"</b><span>"+k+"</span></div>").join("");
  $("ps").textContent=S.paused?"(EM PAUSA)":"(funcionando)";$("pause").textContent=S.paused?"tirar da pausa":"pausar";$("pause").className=S.paused?"":"warn";
  const L=S.live||{};$("lvs").textContent=!L.configured?"(não configurado)":L.off?"(DESLIGADO)":L.allowed?"(funcionando)":"(LIMITE ATINGIDO)";
@@ -114,11 +114,15 @@ async function load(){S=await (await fetch("/api/state")).json();const c=S.count
  if(document.activeElement!==$("lcap"))$("lcap").value=L.cap_gb||"";$("loff").textContent=L.off?"ligar":"desligar";$("loff").className=L.off?"":"warn";
  $("lim").innerHTML="<tr><th>limite</th><th>máximo</th><th>janela (s)</th><th>padrão</th></tr>"+Object.entries(S.limits).map(([k,[m,w]])=>
   "<tr><td>"+esc(k)+"</td><td><input data-k='"+esc(k)+"' data-i=0 value="+m+"></td><td><input data-k='"+esc(k)+"' data-i=1 value="+w+"></td><td class=off>"+S.defaults[k].join(" / ")+"</td></tr>").join("");
- $("devs").innerHTML="<tr><th>apelido</th><th>código</th><th>visto</th><th>desde</th><th>Telegram</th><th></th></tr>"+S.devices.map((d)=>
-  "<tr><td class="+(d.online?"on":"")+">"+esc(d.nick)+"</td><td>"+esc(d.code)+"</td><td>"+(d.online?"online":ago(d.last_seen))+"</td><td>"+ago(d.created)+"</td><td>"+(d.telegram?"sim":"")+"</td><td><button data-id='"+esc(d.id)+"' data-b="+(d.blocked?0:1)+" class="+(d.blocked?"":"warn")+">"+(d.blocked?"desbloquear":"bloquear")+"</button></td></tr>").join("")}
+ $("devs").innerHTML="<tr><th>apelido</th><th>código</th><th>códigos antigos</th><th>visto</th><th>desde</th><th>Telegram</th><th></th></tr>"+S.devices.map((d)=>
+  "<tr"+(d.active?"":" class=off")+"><td class="+(d.online?"on":"")+">"+esc(d.nick)+"</td><td>"+esc(d.code)+"</td><td class=off>"+esc((d.old_codes||[]).join(" "))+"</td><td>"+(d.online?"online":ago(d.last_seen))+"</td><td>"+ago(d.created)+"</td><td>"+(d.telegram?"sim":"")+"</td><td><button data-id='"+esc(d.id)+"' data-b="+(d.blocked?0:1)+" class="+(d.blocked?"":"warn")+">"+(d.blocked?"desbloquear":"bloquear")+"</button>"+(twin(d)?" <button data-m='"+esc(d.id)+"' title='O mesmo console registrado de novo: junta neste o registro mais antigo'>juntar com "+esc(twin(d).code)+"</button>":"")+"</td></tr>").join("")}
+// the same console registered twice (same nickname): the newer record keeps the older one's friends
+const twin=(d)=>S.devices.find((o)=>o.id!==d.id&&o.nick===d.nick&&o.created<d.created);
 $("pause").onclick=()=>{if(S.paused||confirm("Pausar o servidor para todos os consoles?"))act({op:"pause",on:!S.paused})};
 $("blk").onclick=()=>act({op:"block",code:$("code").value});$("unblk").onclick=()=>act({op:"unblock",code:$("code").value});
-$("devs").onclick=(e)=>{const b=e.target.closest("button");if(b&&(b.dataset.b==="0"||confirm("Bloquear este console?")))act({op:b.dataset.b==="1"?"block":"unblock",id:b.dataset.id})};
+$("devs").onclick=(e)=>{const b=e.target.closest("button");if(b&&b.dataset.m){const d=S.devices.find((x)=>x.id===b.dataset.m),o=twin(d);
+  if(o&&confirm("Juntar "+o.code+" em "+d.code+"? Amigos e Telegram passam para "+d.code+"; "+o.code+" vira código antigo."))act({op:"merge",from:o.id,into:d.id});return}
+ if(b&&(b.dataset.b==="0"||confirm("Bloquear este console?")))act({op:b.dataset.b==="1"?"block":"unblock",id:b.dataset.id})};
 $("save").onclick=()=>{const l={};document.querySelectorAll("#lim input").forEach((i)=>{(l[i.dataset.k]=l[i.dataset.k]||[0,0])[+i.dataset.i]=+i.value});act({op:"limits",limits:l})};
 $("reset").onclick=()=>act({op:"limits",limits:{}});
 $("lsave").onclick=()=>act({op:"live",cap_gb:+$("lcap").value});

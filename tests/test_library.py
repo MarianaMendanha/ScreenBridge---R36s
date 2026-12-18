@@ -333,7 +333,7 @@ class TestMenuScreen(unittest.TestCase):
         a.act("left")
         a.act("left")  # link
         self.assertEqual([g["name"] for g in a.game_view()], ["Pokémon FireRed"])
-        a.act("ok")
+        a.act("start")
         self.assertEqual(a.g_menu, 0)
         a.draw(c)
         a.act("back")
@@ -344,14 +344,14 @@ class TestMenuScreen(unittest.TestCase):
     def test_players_choice_and_hide(self):
         a = self.app()
         g = a.game_view()[0]
-        a.act("ok")
+        a.act("start")
         a.act("down")  # Jogadores
         a.act("right")  # automatic -> 1
         self.assertEqual((g["players"], g["source"]), (1, "voce"))
         self.assertNotIn(g, a.game_view())  # one player: off the list
         a.act("back")
         g2 = a.game_view()[0]
-        a.act("ok")
+        a.act("start")
         a.act("down")
         a.act("down")  # Tirar da lista
         a.act("ok")
@@ -360,7 +360,9 @@ class TestMenuScreen(unittest.TestCase):
 
     def test_play_in_demo_only_warns(self):
         a = self.app()
-        a.act("ok")
+        a.act("ok")                       # how to play (a game for 2)
+        self.assertEqual(a.screen, "gplay")
+        a.gp_sel = 0                      # Jogar sozinho
         self.assertTrue(a.act("ok"))
         self.assertIsNone(a.launch)
 
@@ -370,7 +372,7 @@ class TestMenuScreen(unittest.TestCase):
         a.ctl.lobby.return_value = None
         a.st.update(running=True, room_on=True)
         with mock.patch.object(menu.library, "can_launch", return_value=True):
-            a.act("ok")
+            a.act("start")
             self.assertTrue(a.act("ok"))  # 2P with the room open: the lobby, not the game yet
         self.assertIsNone(a.launch)
         self.assertEqual(a.g_wait.game["name"], "Contra")
@@ -381,7 +383,7 @@ class TestMenuScreen(unittest.TestCase):
         self.assertIsNone(a.g_wait)
         self.assertEqual(a.screen, "games")
         with mock.patch.object(menu.library, "can_launch", return_value=True):
-            a.act("ok")
+            a.act("start")
             a.act("ok")
             a.g_wait.seated = 2           # a guest took P2
             self.assertFalse(a.act("ok"))
@@ -392,14 +394,15 @@ class TestMenuScreen(unittest.TestCase):
         a.demo = False
         a.st.update(running=True, room_on=False)
         with mock.patch.object(menu.library, "can_launch", return_value=True):
-            a.act("ok")
+            a.act("ok")                   # how to play: Jogar sozinho opens it at once
+            a.gp_sel = 0
             self.assertFalse(a.act("ok"))
         self.assertEqual(a.launch["name"], "Contra")
 
     def test_main_menu_lists_the_games_entry(self):
         a = menu.MenuApp(controller(), demo=True)
         keys = [k for k, _, _ in a.items()]
-        self.assertEqual(keys[1:3], ["together", "games"])
+        self.assertEqual(keys[1:3], ["join", "games"])
         self.assertEqual(a.items()[2][2], "7 jogos")
         a.sel = 2
         with mock.patch.object(a, "scan_games") as scan:
@@ -418,9 +421,7 @@ class TestJogarJunto(unittest.TestCase):
 
     def test_three_cards_then_the_games_then_back(self):
         a = self.app()
-        a.sel = 1
-        a.act("ok")
-        self.assertEqual(a.screen, "together")
+        a.screen = "together"
         c = Canvas(menu.W, menu.H)
         a.draw(c)
         a.act("down")
@@ -433,6 +434,69 @@ class TestJogarJunto(unittest.TestCase):
         self.assertEqual(a.screen, "together")
         a.act("back")
         self.assertEqual((a.screen, a.j_mode), ("main", None))
+
+    def test_a_on_a_game_asks_how_to_play(self):
+        a = self.app()
+        a.screen = "games"
+        g = a.game_view()[0]
+        c = Canvas(menu.W, menu.H)
+        a.act("ok")
+        self.assertEqual((a.screen, a.gp_game), ("gplay", g))
+        a.draw(c)
+        a.gp_sel = 1                                  # Chamar amigos: the friends list
+        a.act("ok")
+        self.assertEqual((a.screen, a.j_game), ("jpick", g))
+        a.act("back")
+        a.act("ok")
+        a.gp_sel = 3                                  # Alguém do seu lado: lobby + a code
+        with mock.patch.object(a, "run_bg") as bg:
+            a.act("ok")
+        bg.assert_called_once_with(a._quick_host)
+        self.assertEqual((a.screen, a.share), ("share", {"kind": "code"}))
+        self.assertIs(a.g_wait.game, g)
+        a.draw(c)
+        a.act("back")
+        self.assertEqual(a.screen, "games")           # back to the lobby
+        a.act("y")                                    # Chamar mais gente
+        self.assertEqual(a.screen, "lmore")
+        a.draw(c)
+        a.lm_sel = 0
+        a.act("ok")
+        self.assertEqual(a.screen, "jpick")
+        rows = a.online_friends()
+        a.act("ok")                                   # mark the first friend
+        with mock.patch.object(a, "_invite_friend"):
+            a.act("y")
+        self.assertIs(a.g_wait.game, g)               # the same lobby, one more invited
+        self.assertEqual([i["fid"] for i in a.g_wait.invited], [rows[0][0]])
+
+    def test_one_player_game_opens_at_once(self):
+        a = self.app()
+        g = dict(a.game_view()[0], players=1)
+        with mock.patch.object(menu.library, "can_launch", return_value=True):
+            self.assertFalse(a.open_play(g))
+        self.assertIs(a.launch, g)
+
+    def test_join_a_match(self):
+        a = self.app()
+        a.sel = 1
+        a.act("ok")
+        self.assertEqual(a.screen, "join")
+        a.draw(Canvas(menu.W, menu.H))
+        a.jn_sel = 0
+        a.act("ok")
+        self.assertEqual((a.screen, a.f_mode), ("fedit", "match"))
+        fr = a.friends_store()
+        with fr.edit() as d:
+            d["calls"] = {"a1b2c3d4e5f60718": {"nick": "Lucas", "t": 0}}
+        self.assertEqual(a.invites_value(), "1")
+        a.screen, a.jn_sel = "join", 1
+        a.act("ok")
+        self.assertEqual(a.screen, "jinv")
+        a.draw(Canvas(menu.W, menu.H))
+        with mock.patch.object(a, "decline_call") as no:
+            a.act("y")
+        no.assert_called_once_with("a1b2c3d4e5f60718")
 
     def test_y_enters_a_code(self):
         a = self.app()

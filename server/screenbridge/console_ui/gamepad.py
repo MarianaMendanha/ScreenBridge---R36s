@@ -26,6 +26,7 @@ BUTTONS = {
     ui.BTN_NORTH: "x",       # X (top on the R36S)
     ui.BTN_WEST: "y",        # Y (left on the R36S)
     KEY_ENTER: "ok", KEY_SPACE: "ok",
+    ui.BTN_START: "start",   # START: the game's options in Jogos multiplayer
     ui.BTN_SELECT: "quit", KEY_ESC: "quit", ui.BTN_MODE: "quit",  # SELECT: sair do port
     KEY_BACKSPACE: "back",
     ui.BTN_TL: "tab_prev", ui.BTN_TR: "tab_next", KEY_PAGEUP: "tab_prev", KEY_PAGEDOWN: "tab_next",

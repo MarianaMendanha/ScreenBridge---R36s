@@ -393,7 +393,8 @@ class Lobby:
             miss = seats_needed(self.seated + self.ready_invites(), self.need)
             a_label, a_fg = lobby_missing(miss), mix(P["PANEL"], P["MUTED"], 0.6)
         f16 = font(16)
-        total = 24 + 8 + f16.width(a_label) + 40 + 24 + 8 + f16.width("Voltar")
+        more = "Chamar mais gente"
+        total = 24 + 8 + f16.width(a_label) + 32 + 24 + 8 + f16.width(more) + 32 + 24 + 8 + f16.width("Voltar")
         x = (640 - total) // 2
         draw_button(c, x + 12, fy, "A", P["PANEL"])
         if not self.can_start():  # the A button looks off until it can start
@@ -406,7 +407,10 @@ class Lobby:
                         row[i + k] = (row[i + k] + pb[k] * 2) // 3
                 c.buf[o:o + 24 * 4] = row
         x += 32
-        x += text_mid(c, x, fy, a_label, 16, a_fg, P["PANEL"]) + 40
+        x += text_mid(c, x, fy, a_label, 16, a_fg, P["PANEL"]) + 32
+        draw_button(c, x + 12, fy, "Y", P["PANEL"])
+        x += 32
+        x += text_mid(c, x, fy, more, 16, P["TEXT"], P["PANEL"]) + 32
         draw_button(c, x + 12, fy, "B", P["PANEL"])
         text_mid(c, x + 32, fy, "Voltar", 16, P["TEXT"], P["PANEL"])
 

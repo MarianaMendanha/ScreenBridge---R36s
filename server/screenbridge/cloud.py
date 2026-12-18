@@ -66,6 +66,41 @@ class Cloud:
             json.dump(d, f)
         os.replace(str(tmp), str(self.path))
 
+    def install_id(self) -> str:
+        """A random secret made once per console, kept next to cloud.json (cloud.install_id) and in the home folder
+        (outside the install, so a reinstall keeps it). Registering again with it gives back the
+        same console at the hub, with its code and friends, instead of a new one."""
+        import hashlib
+        where = hashlib.sha1(str(self.path.resolve()).encode()).hexdigest()[:10]  # one per install
+        homes = [self.path.with_name(self.path.stem + ".install_id")]
+        if self.path.parent.name == "config":   # a real install (not a test's temporary folder)
+            homes.append(Path(os.path.expanduser("~")) / ".config" / "screenbridge" / ("install_id-" + where))
+        val = ""
+        for p in homes:
+            try:
+                v = p.read_text().strip()
+            except OSError:
+                continue
+            if 22 <= len(v) <= 64:
+                val = v
+                break
+        if not val:
+            val = base64.urlsafe_b64encode(os.urandom(24)).decode().rstrip("=")
+        for p in homes:
+            try:
+                if p.read_text().strip() == val:
+                    continue
+            except OSError:
+                pass
+            try:
+                p.parent.mkdir(parents=True, exist_ok=True)
+                fd = os.open(str(p), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "w") as f:
+                    f.write(val)
+            except OSError:
+                pass
+        return val
+
     @property
     def enabled(self) -> bool:
         return bool(self.url)
@@ -75,11 +110,16 @@ class Cloud:
         with self.lock:
             d = self._load()
             if d.get("token"):
+                if not d.get("install"):   # registered before 0.2.33: tell the hub our secret once
+                    st, _ = self._http("POST", "/v1/install", {"install": self.install_id()}, d["token"])
+                    if st in (200, 400, 404):   # 404/400: an older hub; do not ask every call
+                        d["install"] = True
+                        self._save(d)
                 return d
-            st, r = self._http("POST", "/v1/register", {"nick": self.nick}, token="")
+            st, r = self._http("POST", "/v1/register", {"nick": self.nick, "install": self.install_id()}, token="")
             if st != 200 or not r.get("token"):
                 raise CloudError(st, r.get("error") or "o servidor de amigos não respondeu")
-            d = {"url": self.url, "id": r["id"], "token": r["token"], "code": r["code"]}
+            d = {"url": self.url, "id": r["id"], "token": r["token"], "code": r["code"], "install": True}
             self._save(d)
             return d
 

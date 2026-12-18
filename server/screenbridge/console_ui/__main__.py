@@ -33,6 +33,7 @@ from .render import Canvas, font, mix
 from .thumbs import Loader
 from . import lobby as lobby_mod
 from . import together
+from . import gamemenu
 from .. import netplay
 
 W, H = 640, 480
@@ -307,7 +308,7 @@ UPD_DEMO = {"state": "available", "msg": "", "stage": "", "frac": 0.0,
                      "latest": ".".join(__version__.split(".")[:2] + [str(int(__version__.split(".")[2]) + 1)])
                      if __version__.count(".") == 2 and __version__.split(".")[2].isdigit() else "0.9.0"}}
 # Main menu tabs (side rail, L1/R1): a few items each instead of one long list.
-TABS = (("Início", ("power", "together", "games", "qr", "quit")),
+TABS = (("Início", ("power", "join", "games", "qr", "quit")),
         ("Conexão", ("conn", "pin", "devices", "auto")),
         ("Imagem", ("preset", "theme")),
         ("Sistema", ("update", "diag")),
@@ -468,6 +469,11 @@ class MenuApp:
         self.lobby_busy = False
         self.lobby_go = False  # the owner's page asked to start (taken by the main loop)
         self.j_sel = 0         # "Jogar junto": the chosen card
+        self.gp_game, self.gp_sel = None, 0   # A on a game: how to play it (gamemenu.PLAY)
+        self.lm_sel = 0        # the lobby's "Chamar mais gente" (gamemenu.MORE)
+        self.share = None      # link + PIN or a code, big: {"kind", "url", "pin", "error"}
+        self.jn_sel = self.ji_sel = 0   # "Entrar numa partida", its list of invites
+        self.gp_thumbs = Loader(44, 44, on_ready=self._redraw)
         self.j_mode = None     # how the next game is shared: None / friends / link / code
         self.j_game = None     # friends: the game whose invitations are being marked
         self.j_marks = set()   # friends: who gets an invitation
@@ -517,7 +523,7 @@ class MenuApp:
         st = self.st
         return [
             ("power", "Transmissão", "LIGADA" if st["running"] else "DESLIGADA"),
-            ("together", "Jogar junto", ""),
+            ("join", "Entrar numa partida", self.invites_value()),
             ("games", "Jogos multiplayer", self.games_value()),
             ("preset", "Qualidade", SHORT.get(st["profile"]["preset"], st["profile"]["preset"])),
             ("conn", "Conexão", CONN_LABELS.get((st.get("connection") or {}).get("mode", "wifi"), "Wi-Fi")),
@@ -1747,6 +1753,9 @@ class MenuApp:
             self._act_together(action)
             self.dirty = True
             return True
+        if self.screen in ("gplay", "lmore", "share", "join", "jinv"):
+            self.dirty = True
+            return getattr(self, "_act_" + self.screen)(action)
         if self.screen == "jpick":
             self._act_jpick(action)
             self.dirty = True
@@ -1851,6 +1860,9 @@ class MenuApp:
                 self.open_games()
             elif key == "together" and action == "ok":
                 self.screen, self.j_sel, self.dirty = "together", 0, True
+            elif key == "join" and action == "ok":
+                self.screen, self.dirty = "join", True
+                self.jn_sel = 1 if self.invite_rows() else 0
             elif key == "conn" and action == "ok":
                 self.screen = "conn"
                 self.conn_sel = 0
@@ -2189,6 +2201,10 @@ class MenuApp:
 
     def act_games(self, action: str) -> bool:
         if self.g_wait is not None:
+            if action == "y":
+                self.screen, self.lm_sel = "lmore", (0 if self.online_friends_n() else 1)
+                self.dirty = True
+                return True
             if action == "back":
                 threading.Thread(target=self.close_lobby, args=(False,), daemon=True).start()
                 self.g_wait, self.dirty = None, True
@@ -2274,7 +2290,9 @@ class MenuApp:
             self.g_sys_pick = next((i for i, r in enumerate(rows) if r[0] == self.g_sys), 0)
         elif action == "y":
             self.g_edit = 0
-        elif action == "ok":
+        elif action == "ok" and g and not self.j_mode:
+            return self.open_play(g)
+        elif action in ("ok", "start"):
             self.g_menu = 0
         elif action == "back":
             if self.g_query:
@@ -2283,6 +2301,223 @@ class MenuApp:
             else:
                 self.screen = "together" if self.j_mode else "main"
         return True
+
+    # -- A on a game: how to play it (gamemenu.py) ------------------------------------------
+    def invite_rows(self) -> list:
+        """Invites waiting for an answer: [(key, text)] with key "call:<fid>"."""
+        fr = self.friends_store()
+        if not fr:
+            return []
+        out = []
+        for fid, cl in (fr.data.get("calls") or {}).items():
+            game = (cl.get("game") or {}).get("name") or ""
+            out.append(("call:" + fid, f"{cl.get('nick', 'Amigo')} quer jogar" + (f" {game}" if game else "")))
+        return out
+
+    def invites_value(self) -> str:
+        n = len(self.invite_rows())
+        return str(n) if n else ""
+
+    def online_friends_n(self) -> int:
+        return sum(1 for _fid, _n, p in self.online_friends() if p == "online")
+
+    def open_play(self, g) -> bool:
+        """A on a game: one player opens it now; more players choose how to play first."""
+        top = min(int(g.get("players") or 0), 4)
+        if top < 2:
+            return self._play_solo(g)
+        self.gp_game, self.screen, self.dirty = g, "gplay", True
+        self.gp_sel = 1 if self.online_friends_n() else 0
+        return True
+
+    def _play_solo(self, g) -> bool:
+        if self.demo or not library.can_launch():
+            self.notify("Abrir jogos daqui só funciona no ArchR", BAD)
+            return True
+        self.j_mode, self.g_wait, self.launch = None, None, g
+        return False
+
+    def _act_gplay(self, action: str) -> bool:
+        n = len(gamemenu.PLAY)
+        g = self.gp_game
+        if action == "up":
+            self.gp_sel = (self.gp_sel - 1) % n
+        elif action == "down":
+            self.gp_sel = (self.gp_sel + 1) % n
+        elif action == "back":
+            self.screen = "games"
+        elif action == "ok" and g is not None:
+            key = gamemenu.PLAY[self.gp_sel]["key"]
+            self.screen = "games"
+            if key == "solo":
+                return self._play_solo(g)
+            if key == "link":
+                self.j_mode = None
+                self._room_link(g)
+                return True
+            self.j_mode = key
+            try:
+                if self.try_launch(g):
+                    return False
+            finally:
+                if key == "code" and self.g_wait is not None:
+                    self.share = {"kind": "code"}
+                    self.screen = "share"
+                self.j_mode = None   # the friends' list (jpick) only needs j_game
+        return True
+
+    def _room_link(self, g=None) -> None:
+        """Turn the online room on here (if it is off), open the lobby of g (when given) and
+        show the link + PIN to send."""
+        fs = self.funnel_st or {}
+        if fs.get("state") in ("missing", "off", "login"):
+            self.notify("Antes, conecte o Tailscale em QR code e endereço, página Sala", BAD)
+            self.check_funnel()
+            return
+        self.share = {"kind": "link", "busy": "Ligando a Sala…"}
+        self.screen = "share"
+        if g is not None:
+            top = min(int(g.get("players") or 2), 4)
+
+        def work():
+            if self.demo:
+                self.share = {"kind": "link", "url": "https://r36s.tail1a2b3.ts.net/#sala=Qx7v2mPa", "pin": "4821"}
+                return True, ""
+            if not self.st.get("running"):
+                ok, msg = self.ctl.start()
+                if not ok:
+                    self.share = {"kind": "link", "error": msg}
+                    return False, msg
+            f = self.funnel()
+            if not f:
+                self.share = {"kind": "link", "error": "Sala desligada na configuração"}
+                return False, "Sala desligada na configuração"
+            st = f.status()
+            if not st.get("on"):
+                st = f.set(True)
+            self.funnel_st = st
+            if not st.get("on"):
+                err = ("Libere o Funnel na sua conta Tailscale (QR code e endereço, página Sala)" if st.get("approve")
+                       else (st.get("error") or "O Tailscale não ligou a Sala").splitlines()[0][:80])
+                self.share = {"kind": "link", "error": err}
+                return False, err
+            r = self.ctl.room_invite()
+            if not r.get("ok"):
+                self.share = {"kind": "link", "error": r.get("error") or "Sem link agora"}
+                return False, self.share["error"]
+            self.share = {"kind": "link", "url": r["url"], "pin": r.get("pin", "")}
+            if g is not None and self.g_wait is None:
+                self.open_lobby(g, top)
+            return True, "Sala ligada"
+        self.run_bg(work)
+
+    def _act_lmore(self, action: str) -> bool:
+        n = len(gamemenu.MORE)
+        lb = self.g_wait
+        if action == "up":
+            self.lm_sel = (self.lm_sel - 1) % n
+        elif action == "down":
+            self.lm_sel = (self.lm_sel + 1) % n
+        elif action == "back" or lb is None:
+            self.screen = "games"
+        elif action == "ok":
+            key = gamemenu.MORE[self.lm_sel]["key"]
+            if key == "friends":
+                self.j_game, self.j_marks, self.j_psel = lb.game, set(), 0
+                self.screen = "jpick"
+                threading.Thread(target=self._presence, daemon=True).start()
+            elif key == "link":
+                self._room_link()
+            else:
+                self.share, self.screen = {"kind": "code"}, "share"
+                if not self.q_code:
+                    self.run_bg(self._quick_host)
+        return True
+
+    def _act_share(self, action: str) -> bool:
+        if action in ("back", "ok"):
+            self.screen = "games" if self.g_wait is not None else "main"
+        return True
+
+    def _act_join(self, action: str) -> bool:
+        if action in ("up", "down"):
+            self.jn_sel = 1 - self.jn_sel
+        elif action == "back":
+            self.screen = "main"
+        elif action == "ok" and self.jn_sel == 0:
+            self._open_fedit("match", "")
+        elif action == "ok":
+            self.screen, self.ji_sel = "jinv", 0
+        return True
+
+    def _act_jinv(self, action: str) -> bool:
+        rows = self.invite_rows()
+        n = len(rows)
+        if action == "back":
+            self.screen = "join"
+        elif action in ("up", "down") and n:
+            self.ji_sel = (self.ji_sel + (1 if action == "down" else -1)) % n
+        elif action in ("ok", "y") and n:
+            key = rows[self.ji_sel % n][0]
+            self.screen = "main"
+            self._act_friends(key, action)
+            if self.screen == "main" and action == "y":
+                self.screen = "jinv" if len(self.invite_rows()) else "join"
+        return True
+
+    def _gm_pal(self) -> dict:
+        return {k: globals()[k] for k in ("BG", "PANEL", "LINE", "TEXT", "MUTED", "ACCENT")}
+
+    def _draw_gm(self, c: Canvas) -> None:
+        P = self._gm_pal()
+        if self.screen == "gplay":
+            g = self.gp_game or {}
+            t = self.gp_thumbs.get(g.get("image") or "", P["BG"])
+            gamemenu.draw_play(c, g, self.gp_sel, P, t.rows if t else None, self.online_friends_n(), draw_hint)
+        elif self.screen == "lmore":
+            gamemenu.draw_more(c, self.lm_sel, P, self.online_friends_n(), draw_hint)
+        elif self.screen == "join":
+            gamemenu.draw_join(c, self.jn_sel, P, len(self.invite_rows()), draw_hint)
+        elif self.screen == "jinv":
+            self._draw_jinv(c, P)
+        else:
+            self._draw_share(c, P)
+
+    def _draw_share(self, c: Canvas, P: dict) -> None:
+        sh = self.share or {}
+        hint = "A ou B voltar ao lobby" if self.g_wait is not None else "A ou B voltar"
+        if sh.get("kind") == "code":
+            code = self.q_code or ""
+            gamemenu.draw_share(c, P, "Alguém do seu lado", code or "gerando código…",
+                                ["No console da pessoa: Início, Entrar numa partida, Digitar código.",
+                                 "Vale por 10 minutos. Quando ela entrar, aparece no lobby."], None, draw_hint, hint)
+            return
+        if sh.get("error"):
+            gamemenu.draw_share(c, P, "Sala por link", "", [sh["error"]], None, draw_hint, hint)
+            return
+        if not sh.get("url"):
+            gamemenu.draw_share(c, P, "Sala por link", "", [sh.get("busy") or "Ligando a Sala…"], None, draw_hint, hint)
+            return
+        url = sh["url"]
+        shown = url.replace("https://", "")
+        gamemenu.draw_share(c, P, "Sala por link", f"PIN {sh.get('pin', '')}",
+                            [shown, "Mande o link e o PIN. Quem abrir joga pelo navegador."],
+                            QrCode(url).modules, draw_hint, hint)
+
+    def _draw_jinv(self, c: Canvas, P: dict) -> None:
+        c.fill(P["BG"])
+        c.text(20, 14, "Convites recebidos", 20, P["TEXT"], P["BG"])
+        rows = self.invite_rows()
+        if not rows:
+            c.text(320, 200, "Nenhum convite agora.", 16, P["MUTED"], P["BG"], align="center")
+        for i, (_key, text) in enumerate(rows[:7]):
+            y = 56 + i * 52
+            on = i == self.ji_sel % max(1, len(rows))
+            bg = mix(P["PANEL"], gamemenu.PINK, 0.18) if on else P["PANEL"]
+            c.round_rect(20, y, 600, 46, gamemenu.PINK if on else P["LINE"], 14)
+            c.round_rect(22 if on else 21, y + (2 if on else 1), 596 if on else 598, 42 if on else 44, bg, 12)
+            c.text(36, y + 12, text, 16, P["TEXT"], bg, max_w=560)
+        gamemenu.footer(c, P, draw_hint, "Cima/Baixo Escolher   A Entrar   Y Recusar   B Voltar")
 
     # -- "Jogar junto" ------------------------------------------------------------------------
     def _act_together(self, action: str) -> None:
@@ -2328,10 +2563,16 @@ class MenuApp:
             nicks = {fid: nick for fid, nick, _p in rows}
             marks = [fid for fid in nicks if fid in self.j_marks][:top - 1]
             self.screen = "games"
-            self.open_lobby(g, top)
             now = time.time()
-            self.g_wait.invited = [{"fid": fid, "nick": nicks[fid], "t": now, "state": "convidado…"}
-                                   for fid in marks]
+            new = [{"fid": fid, "nick": nicks[fid], "t": now, "state": "convidado…"} for fid in marks]
+            if self.g_wait is not None and self.g_wait.game is g:   # "Chamar mais gente" in a lobby
+                have = {i["fid"] for i in self.g_wait.invited}
+                self.g_wait.invited += [i for i in new if i["fid"] not in have]
+                self.g_wait.snap_key = None
+                marks = [i["fid"] for i in new if i["fid"] not in have]
+            else:
+                self.open_lobby(g, top)
+                self.g_wait.invited = new
             fr = self.friends_store()
             with fr.edit() as d:  # answers from an earlier invitation do not count
                 for fid in marks:
@@ -2801,6 +3042,10 @@ class MenuApp:
                 c.round_rect((W - w) // 2, H - 92, w, 34, TOAST, 17)
                 text_mid(c, W // 2, H - 75, msg, 16, col, TOAST, align="center")
             return
+        if self.screen in ("gplay", "lmore", "share", "join", "jinv"):
+            self._draw_gm(c)
+            self._draw_toast(c)
+            return
         if self._games_plain():
             self._draw_games_fast(c)
             return
@@ -3006,7 +3251,7 @@ class MenuApp:
             elif self.g_menu is not None:
                 hint = "Cima/Baixo escolher   Esq/Dir mudar   A usar   B fechar"
             else:
-                hint = "Cima/Baixo jogo   Esq/Dir filtro   L1/R1 letra   X console   Y buscar   A jogar   B voltar"
+                hint = "Cima/Baixo jogo   Esq/Dir filtro   L1/R1 letra   X console   Y buscar   A jogar   START opções"
         if self.screen == "together":
             hint = "Cima/Baixo escolher   A continuar   B voltar"
         elif self.screen == "jpick":
@@ -3522,7 +3767,15 @@ class MenuApp:
             for i, (key, label, value) in enumerate(items):
                 y = i * row_h
                 vcol = self._value_color(key, value) if value else TEXT
-                if home:
+                if home and key == "join":
+                    ltop = int(round(y + row_h / 2 - ink_mid(16, label)))
+                    self._sheet_text(c, row_x + 12, ltop, label, 16, TEXT, "left", row_w - 60, fast, hy, hh, hi)
+                    if value:
+                        bw = max(26, font(16).width(value) + 14)
+                        bx, by = row_x + row_w - 14 - bw, int(y + row_h / 2 - 13)
+                        c.round_rect(bx, by, bw, 26, gamemenu.PINK, 13)
+                        c.text(bx + bw // 2, by + 1, value, 16, gamemenu.CHIP_FG, gamemenu.PINK, align="center")
+                elif home:
                     # one line: centred on the chip by its ink; two lines: label over value
                     ltop = y + 12 if value else int(round(y + row_h / 2 - ink_mid(16, label)))
                     self._sheet_text(c, row_x + 12, ltop, label, 16, TEXT, "left", row_w - 24,

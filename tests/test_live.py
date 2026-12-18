@@ -210,6 +210,36 @@ class TestRoomSeats(unittest.TestCase):
         self.assertEqual(e.player, 2)
         self.assertEqual(c.player, 4)
 
+    def test_alone_stop_then_play_again(self):
+        app = self.app
+        a = self.add("Ana", 2, "ka")
+        app.guest_message(a, {"t": "room_seat", "play": False})
+        self.assertEqual((a.player, a.watch), (0, True))
+        app.guest_message(a, {"t": "room_seat", "play": True})
+        self.assertEqual((a.player, a.watch), (2, False))
+        # in a lobby too, back and forth
+        app.set_lobby({"game": "Jogo", "system": "snes", "min": 2, "max": 2})
+        for _ in range(2):
+            app.guest_message(a, {"t": "room_seat", "play": False})
+            self.assertEqual(a.player, 0)
+            app.guest_message(a, {"t": "room_seat", "play": True})
+            self.assertEqual(a.player, 2)
+        row = [p for p in a.ws.out[-1]["people"] if p["nick"] == "Ana"][0]
+        self.assertEqual((row["player"], row["watch"]), (2, False))
+
+    def test_lobby_or_guests_keep_the_room_open(self):
+        app = self.app
+        app.in_game = False
+        self.assertFalse(app.room_busy())
+        app.set_lobby({"game": "Jogo", "min": 2, "max": 2})
+        self.assertTrue(app.room_busy())
+        app.set_lobby({})
+        self.assertFalse(app.room_busy())
+        self.add("Ana", 2, "ka")
+        self.assertTrue(app.room_busy())
+        app.in_game = None
+        self.assertIsNone(app.room_busy())
+
     def test_live_pages_get_no_frames_from_here(self):
         app = self.app
 
