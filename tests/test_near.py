@@ -165,6 +165,8 @@ class TestTwoConsoles(unittest.TestCase):
         self.assertEqual([k for k, *_ in a.near_rows()], ["code"])
         a.act("ok")
         self.assertEqual((a.screen, a.f_mode), ("fedit", "code"))
+        a.act("back")
+        self.assertEqual(a.screen, "fnear")   # B in the code editor: back to the consoles nearby
         a.screen = "fnear"
         a.act("back")
         self.assertEqual(a.screen, "main")

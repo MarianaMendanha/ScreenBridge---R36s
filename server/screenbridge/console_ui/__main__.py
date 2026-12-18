@@ -1551,6 +1551,7 @@ class MenuApp:
 
     def _open_fedit(self, mode: str, text: str) -> None:
         self.f_mode, self.f_text, self.f_edit = mode, text, 0
+        self.f_back = self.screen if self.screen != "fedit" else "main"   # B goes back to where it came from
         self.screen = "fedit"
 
     def _act_fedit(self, action: str) -> None:
@@ -1564,7 +1565,7 @@ class MenuApp:
         elif action == "y":
             self.f_text = self.f_text[:-1]
         elif action == "back":
-            self.screen = "main"
+            self.screen = getattr(self, "f_back", "main") or "main"
         elif action == "ok":
             ch = ED_CHARS[self.f_edit]
             if ch == "pronto":
@@ -1588,7 +1589,7 @@ class MenuApp:
                 self.notify("Apelido: " + nick, OK)
                 if self.cloud():
                     threading.Thread(target=lambda: self.cloud().set_nick(nick), daemon=True).start()
-            self.screen = "main"
+            self.screen = getattr(self, "f_back", "main") or "main"   # Você e seus avisos
             return
         if self.f_mode == "match":
             if len(self.f_text) != CODE_LEN:

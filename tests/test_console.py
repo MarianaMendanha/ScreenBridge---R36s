@@ -705,8 +705,9 @@ class TestMenu(unittest.TestCase):
             app.act("ok")
         app.f_edit = menu.ED_CHARS.index("pronto")
         app.act("ok")
-        self.assertEqual(app.screen, "main")
+        self.assertEqual(app.screen, "fopts")                     # back to Você e seus avisos
         self.assertEqual(app.friends_store().me["nick"], "Ana")
+        app.act("back")
         # Adicionar amigo > Digitar código: codes skip I/O/0/1 and stop at 6 letters
         app.sel = keys.index("f_add")
         app.act("ok")
@@ -725,6 +726,8 @@ class TestMenu(unittest.TestCase):
             app.f_edit = menu.ED_CHARS.index(ch)
             app.act("ok")
         self.assertEqual(app.f_text, "K7PX4M")
+        app.act("back")
+        self.assertEqual(app.screen, "fnear")                     # B: back to Adicionar amigo
         app.act("back")
         # a request: Y refuses it (no other console in the test: the answer just fails quietly)
         with mock.patch.object(menu, "friends_post", return_value=(0, {})):
