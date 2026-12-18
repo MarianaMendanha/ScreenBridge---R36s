@@ -7,6 +7,7 @@
       outgoing: {id: {"nick", "host", "t"}}      I typed their code and asked; they have not answered
       calls:    {id: {"nick", "t", "key", "port"}}  "<nick> quer jogar" waiting on this screen
       keys:     {key: {"friend", "exp", "uses"}}   play keys I gave (my stream, as player 2)
+      seen:     [id]   friends the menu has already shown (a new one = my request was accepted)
 
 Routes (menu port 8092; app.py serves the same ones while the stream is on). No owner
 token or PIN: each one passes only with my current code or the id of a saved friend
@@ -91,6 +92,8 @@ class Friends:
             for k in d:
                 if isinstance(raw.get(k), dict):
                     d[k] = raw[k]
+            if isinstance(raw.get("seen"), list):   # friends the menu already told about
+                d["seen"] = [i for i in map(clean_id, raw["seen"]) if i]
         me = d["me"]
         me["id"] = clean_id(me.get("id"))
         me["code"] = clean_code(me.get("code")) or new_code()

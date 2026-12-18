@@ -244,10 +244,107 @@ class TestFriendSounds(unittest.TestCase):
         import io
         import wave
         from screenbridge.console_ui import ui_sound
-        for name, notes in ui_sound._ALERTS.items():
-            with wave.open(io.BytesIO(ui_sound.alert_wav(notes))) as w:
+        self.assertEqual(set(ui_sound.SOUNDS), {"move", "page", "select", "toggle", "back", "friend", "call"})
+        for name in ui_sound.SOUNDS:
+            with wave.open(io.BytesIO(ui_sound.wav(name))) as w:
                 secs = w.getnframes() / w.getframerate()
-            self.assertTrue(0.3 < secs < 2.0, (name, secs))
+            limit = (0.3, 2.0) if name in ("friend", "call") else (0.03, 0.2)   # blips stay short
+            self.assertTrue(limit[0] < secs < limit[1], (name, secs))
+
+    def test_no_files_from_the_system(self):
+        src = Path(menu.__file__).with_name("ui_sound.py").read_text(encoding="utf-8")
+        self.assertNotIn("/usr/share", src)
+        self.assertNotIn(".ogg", src)
+
+
+class TestFriendsTab(unittest.TestCase):
+    """News first (one row per kind), friends while they fit, then "Todos os amigos"."""
+
+    def setUp(self):
+        _args, a = menu.build(["--demo"])
+        a.friends_store()
+        a.tab = [n for n, _k in menu.TABS].index("Amigos")
+        self.a, self.d = a, a.fr.data
+        self.d["incoming"], self.d["calls"] = {}, {}
+
+    def keys(self):
+        return [k for k, *_ in self.a.items()]
+
+    def add(self, kind, n):
+        for i in range(n):
+            fid = f"{kind[0] * 4}{i:012d}"[:16].replace("c", "c").ljust(16, "0")
+            fid = "".join(ch if ch in "0123456789abcdef" else "a" for ch in fid)
+            if kind == "call":
+                self.d["calls"][fid] = {"nick": f"P{i}", "t": time.time(), "key": "", "port": 8090}
+            elif kind == "inc":
+                self.d["incoming"][fid] = {"nick": f"R{i}", "host": "", "t": time.time()}
+            else:
+                self.d["friends"][fid] = {"nick": f"F{i}", "host": "", "since": 1}
+
+    def test_one_of_each_shows_itself_more_open_a_list(self):
+        self.add("call", 1)
+        self.add("inc", 1)
+        k = self.keys()
+        self.assertTrue(k[0].startswith("call:") and k[1].startswith("inc:"))
+        self.add("call", 3)
+        self.add("inc", 2)
+        k = self.keys()
+        self.assertEqual(k[:2], ["f_calls", "f_reqs"])
+        self.assertEqual(self.a.items()[0][1], "3 convites para jogar")
+        self.assertLessEqual(len(k), menu.FRIEND_ROWS)
+        self.a.sel = 1
+        self.a.act("ok")
+        self.assertEqual((self.a.screen, self.a.fl_kind), ("flist", "reqs"))
+        self.assertEqual(len(self.a.flist_rows()), 2)
+        self.a.draw(Canvas(menu.W, menu.H))
+        self.a.act("back")
+        self.assertEqual(self.a.screen, "main")
+
+    def test_every_friend_reachable(self):
+        self.add("friend", 9)
+        n = len(self.d["friends"])
+        k = self.keys()
+        self.assertLessEqual(len(k), menu.FRIEND_ROWS)
+        self.assertIn("f_all", k)
+        self.assertEqual(dict((a, b) for a, b, _c in self.a.items())["f_all"], f"Todos os amigos ({n})")
+        self.a.sel = k.index("f_all")
+        self.a.act("ok")
+        self.assertEqual((self.a.screen, self.a.fl_kind), ("flist", "friends"))
+        self.assertEqual(len(self.a.flist_rows()), n)
+        for _ in range(n + 2):
+            self.a.act("down")
+            self.a.draw(Canvas(menu.W, menu.H))   # scrolls with the selection
+
+    def test_few_friends_need_no_list(self):
+        k = self.keys()
+        self.assertNotIn("f_all", k)
+        self.assertEqual(k[-2:], ["f_add", "f_me"])
+        self.assertEqual(self.a.items()[-1][1], "Você: " + self.a.fr.me["nick"])
+
+
+class TestAcceptedWhileAway(unittest.TestCase):
+    def test_a_friend_added_with_the_menu_closed_is_told_once(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        store = F.Friends(Path(tmp.name) / "f.json")
+
+        def menu_once():
+            _args, a = menu.build(["--demo"])
+            a.demo, a.fr, a.f_cloud = False, store, False
+            a.notify, a.alert = mock.Mock(), mock.Mock()
+            a.f_next_poll = 0.0
+            with mock.patch.object(a, "on_friends_tab", return_value=False):
+                a.poll_friends()
+            return a
+        a = menu_once()                                   # first run: remembers, says nothing
+        a.alert.assert_not_called()
+        with store.edit() as d:                            # menu closed; Teo accepts
+            d["friends"]["5555666677778888"] = {"nick": "Teo", "host": "", "since": 1}
+        a = menu_once()
+        a.alert.assert_called_once_with("friend")
+        self.assertEqual(a.notify.call_args.args[0], "Teo aceitou seu pedido de amizade enquanto você estava fora")
+        a = menu_once()                                   # told once
+        a.alert.assert_not_called()
 
 
 class TestDemo(unittest.TestCase):
