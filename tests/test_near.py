@@ -214,7 +214,7 @@ class TestFriendSounds(unittest.TestCase):
             self.a.poll_friends()
 
     def sounds(self):
-        out = [c.args[0] for c in self.a.alert.call_args_list]
+        out = [c[0][0] for c in self.a.alert.call_args_list]
         self.a.alert.reset_mock()
         return out
 
@@ -233,7 +233,7 @@ class TestFriendSounds(unittest.TestCase):
             d["friends"]["5555666677778888"] = {"nick": "Teo", "host": "", "since": 1}
         self.poll()
         self.assertEqual(self.sounds(), ["friend"])
-        self.assertIn("Teo aceitou seu pedido", self.a.notify.call_args.args[0])
+        self.assertIn("Teo aceitou seu pedido", self.a.notify.call_args[0][0])
         with self.store.edit() as d:
             d["calls"]["5555666677778888"] = {"nick": "Teo", "t": time.time(), "key": "", "port": 8090}
         self.poll()
@@ -517,7 +517,7 @@ class TestLobbyMusic(unittest.TestCase):
             p.music(True)
             p.music(False)
             p.music(False)
-        self.assertEqual([c.args for c in p._out.music.call_args_list], [(True,), (False,)])
+        self.assertEqual([c[0] for c in p._out.music.call_args_list], [(True,), (False,)])
 
 
 class TestAcceptedWhileAway(unittest.TestCase):
@@ -540,7 +540,7 @@ class TestAcceptedWhileAway(unittest.TestCase):
             d["friends"]["5555666677778888"] = {"nick": "Teo", "host": "", "since": 1}
         a = menu_once()
         a.alert.assert_called_once_with("friend")
-        self.assertEqual(a.notify.call_args.args[0], "Teo aceitou seu pedido de amizade enquanto você estava fora")
+        self.assertEqual(a.notify.call_args[0][0], "Teo aceitou seu pedido de amizade enquanto você estava fora")
         a = menu_once()                                   # told once
         a.alert.assert_not_called()
 
