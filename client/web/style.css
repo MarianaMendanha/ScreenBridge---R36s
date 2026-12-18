@@ -456,6 +456,10 @@ body.adjusting .mini, body.adjusting .hud, body.adjusting .overlay { display: no
 .save-head:focus-visible { outline: 2px solid var(--accent, #8b5cf6); outline-offset: -2px; }
 .saves-fold-row { justify-content: flex-end; margin: 4px 0 -4px; }
 .small-btn { font-size: 12px; padding: 4px 10px; }
+.me-pic { display: flex; gap: 14px; align-items: center; margin: 6px 0 12px; }
+.me-pic img { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; background: var(--glass-border); flex: none; }
+.me-pic-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.me-pic .row { margin-top: 4px; }
 .saves-console { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); margin-right: auto; }
 .saves-console select { font: inherit; font-size: 12px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--glass-border);
   background: var(--field-2, transparent); color: var(--text, inherit); max-width: 200px; }

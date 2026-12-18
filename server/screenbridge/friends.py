@@ -8,6 +8,10 @@
       calls:    {id: {"nick", "t", "key", "port"}}  "<nick> quer jogar" waiting on this screen
       keys:     {key: {"friend", "exp", "uses"}}   play keys I gave (my stream, as player 2)
       seen:     [id]   friends the menu has already shown (a new one = my request was accepted)
+      history:  {id: [{"game", "system", "t"}]}   games played with that friend, newest last
+    me.avatar / friends[id].avatar: a picture reference (console_ui/faces.py): "preset:<name>",
+    "img:<hash>" or "". friends[id] may also hold "playing" {"name", "system"}, "seen_at" (last
+    time it answered, epoch s) and "since" (friends since, epoch s).
 
 Routes (menu port 8092; app.py serves the same ones while the stream is on). No owner
 token or PIN: each one passes only with my current code or the id of a saved friend
@@ -16,7 +20,8 @@ token or PIN: each one passes only with my current code or the id of a saved fri
     POST /friends/probe    {"code"}                       -> {"ok", "id", "nick"} if it is my code
     POST /friends/request  {"code", "id", "nick", "host"}  -> my screen asks "A aceita, B recusa"
     POST /friends/answer   {"id", "nick", "ok"}           -> they answered a request of mine
-    POST /friends/ping     {"id"}                         -> {"ok", "id", "nick"} for a friend
+    POST /friends/ping     {"id"}                         -> {"ok", "id", "nick", "avatar", "game"} for a friend
+    POST /friends/avatar   {"id"}                         -> {"ok", "png": base64} my own picture
     POST /friends/call     {"id", "key", "port"}          -> my screen: "<nick> quer jogar"
     POST /friends/hangup   {"id"}
 """
@@ -67,6 +72,8 @@ def clean_id(v) -> str:
 
 
 class Friends:
+    playing = None   # () -> {"name", "system"} of the game open now, or None (set by the server)
+
     def __init__(self, path, clock=time.time):
         self.path = Path(path)
         self.clock = clock
@@ -80,7 +87,7 @@ class Friends:
     @staticmethod
     def _empty() -> dict:
         return {"me": {}, "friends": {}, "incoming": {}, "outgoing": {}, "calls": {}, "keys": {},
-                "replies": {}, "page_accept": {}}
+                "replies": {}, "page_accept": {}, "history": {}}
 
     def _load(self) -> dict:
         d = self._empty()
@@ -177,6 +184,47 @@ class Friends:
             return d["incoming"].pop(fid, None)
 
     # -- calls -------------------------------------------------------------------------
+    def own_picture(self):
+        """My own picture's bytes (config/avatar.png, next to friends.json), when it is the one in use."""
+        if not str(self.me.get("avatar") or "").startswith("img:"):
+            return None
+        try:
+            return (self.path.parent / "avatar.png").read_bytes()
+        except OSError:
+            return None
+
+    def set_avatar(self, ref: str) -> None:
+        with self.edit() as d:
+            d["me"]["avatar"] = ref
+
+    def note_friend(self, fid: str, **fields) -> None:
+        """What a friend's console or the hub said about it: avatar, playing, seen_at, since."""
+        keep = {k: v for k, v in fields.items() if k in ("avatar", "playing", "seen_at", "since")}
+        with self.edit() as d:
+            f = d["friends"].get(fid)
+            if f is None:
+                return
+            for k, v in keep.items():
+                if k == "since":
+                    if v and (not f.get("since") or v < f["since"]):
+                        f["since"] = int(v)   # the earliest one counts
+                elif v is None:
+                    f.pop(k, None)
+                else:
+                    f[k] = v
+
+    def add_history(self, fids, game: dict) -> None:
+        """A game played together: kept for each friend's profile (the last 20)."""
+        if not game:
+            return
+        entry = {"game": str(game.get("name", ""))[:60], "system": str(game.get("system", ""))[:20],
+                 "t": int(self.clock())}
+        with self.edit() as d:
+            for fid in fids:
+                if fid in d["friends"]:
+                    d["history"].setdefault(fid, []).append(entry)
+                    d["history"][fid] = d["history"][fid][-20:]
+
     def make_key(self, fid: str, guest_nick: str = "") -> str:
         """A play key for a friend, or (guest_nick) for someone from a quick-match code."""
         key = secrets.token_urlsafe(18)
@@ -239,7 +287,21 @@ class Friends:
         if fid not in self.data["friends"]:
             return 403, {"ok": False}
         if path == "/friends/ping":
-            return 200, {"ok": True, "id": me["id"], "nick": me["nick"]}
+            reply = {"ok": True, "id": me["id"], "nick": me["nick"], "avatar": str(me.get("avatar") or "")}
+            if me.get("show_game") and self.playing:
+                try:
+                    g = self.playing()
+                except Exception:  # noqa: BLE001
+                    g = None
+                if g:
+                    reply["game"] = {"name": str(g.get("name", ""))[:60], "system": str(g.get("system", ""))[:20]}
+            return 200, reply
+        if path == "/friends/avatar":
+            import base64
+            data = self.own_picture()
+            if not data:
+                return 404, {"ok": False}
+            return 200, {"ok": True, "png": base64.b64encode(data).decode()}
         if path == "/friends/call":
             key = str(body.get("key") or "")[:64]
             try:
@@ -318,14 +380,23 @@ def find_by_code(code: str, peer_list: list, send=post) -> dict | None:
 
 
 def presence(friend: dict, me_id: str, peer_list: list, send=post) -> str:
-    """"online" (green: Tailscale online AND ScreenBridge answers), "off" (Tailscale only:
-    "ScreenBridge desligado"), "away" ("fora da rede")."""
+    return presence_info(friend, me_id, peer_list, send)[0]
+
+
+def presence_info(friend: dict, me_id: str, peer_list: list, send=post) -> tuple:
+    """(state, ping reply). state: "online" (ScreenBridge answers), "off" (on Tailscale but
+    ScreenBridge does not answer: "ScreenBridge desligado"), "away" ("fora da rede").
+    A friend met on the same Wi-Fi (not a Tailscale address) is asked directly."""
     host = friend.get("host", "")
+    if not host:
+        return "away", {}
     peer = next((p for p in peer_list if p["host"] == host), None)
-    if not peer or not peer.get("online"):
-        return "away"
+    if peer is not None and not peer.get("online"):
+        return "away", {}
     st, r = send(host, "/friends/ping", {"id": me_id}, timeout=1.5)
-    return "online" if st == 200 and r.get("ok") else "off"
+    if st == 200 and r.get("ok"):
+        return "online", r
+    return ("off" if peer is not None else "away"), {}
 
 
 PRESENCE_TEXT = {"online": "online", "off": "ScreenBridge desligado", "away": "fora da rede"}

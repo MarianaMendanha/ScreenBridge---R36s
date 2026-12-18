@@ -673,7 +673,8 @@ class TestMenu(unittest.TestCase):
                 break
             time.sleep(0.02)
         rows = {k: (label, v) for k, label, v in app.items()}
-        self.assertEqual(rows["friend:c1"], ("Nuvem", "online"))
+        self.assertEqual(rows["f_all"], ("Lista de amigos", "1 online"))   # Nuvem, behind the list
+        self.assertEqual([fid for fid, _f in app.fall_list()], ["c1"])
         self.assertIn("inc:c2", rows)
         self.assertEqual(rows["call:c1"][0], "Nuvem quer jogar")
         self.assertEqual(len(rows), 5)
@@ -688,14 +689,14 @@ class TestMenu(unittest.TestCase):
         keys = [k for k, *_ in app.items()]
         self.assertEqual(keys[-2:], ["f_add", "f_me"])
         self.assertIn("inc:1122334455667788", keys)
-        self.assertIn("friend:a1b2c3d4e5f60718", keys)
-        self.assertEqual(dict((k, v) for k, _l, v in app.items())["friend:a1b2c3d4e5f60718"], "online")
+        self.assertIn("f_all", keys)
+        self.assertEqual(app.fall_list()[0][0], "a1b2c3d4e5f60718")     # online and playing: on top
         # Você > Meu apelido: type "Ana", "pronto" saves it
         app.sel = keys.index("f_me")
         app.act("ok")
         self.assertEqual(app.screen, "fopts")
-        self.assertEqual([r[0] for r in app.fopts_rows()][:2], ["f_nick", "f_code"])
-        app.o_sel = 0
+        self.assertEqual([r[0] for r in app.fopts_rows()][:3], ["f_pic", "f_nick", "f_code"])
+        app.o_sel = 1
         app.act("ok")
         self.assertEqual(app.screen, "fedit")
         app.f_text = ""

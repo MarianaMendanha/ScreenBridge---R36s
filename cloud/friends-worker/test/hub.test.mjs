@@ -337,3 +337,45 @@ test("same console registering again keeps its record; old codes and merge", asy
   assert.equal(hub.adminState().counts.consoles, 1);   // only the ones seen in 30 days
   assert.equal(hub.adminState().counts.all_consoles, 4);
 });
+
+test("avatar: preset or own picture; friends see it with last seen and since; a Telegram photo sets it", async () => {
+  const clock = { t: 1_000_000 };
+  const tg = fakeTelegram();
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
+  tg.download = async () => jpeg;
+  const hub = new Hub(sqliteAdapter(), () => clock.t, tg);
+  const call = async (m, p, b = {}, t = "") => hub.handle(m, p, b, t ? `Bearer ${t}` : "", "1.1.1.1");
+  const a = (await call("POST", "/v1/register", { nick: "Mari" })).body;
+  const b = (await call("POST", "/v1/register", { nick: "Lia" })).body;
+  const c = (await call("POST", "/v1/register", { nick: "Estranho" })).body;
+  await call("POST", "/v1/friends/request", { code: b.code }, a.token);
+  await call("POST", "/v1/friends/request", { code: a.code }, b.token);
+  // a ready-made one
+  assert.equal((await call("POST", "/v1/avatar", { ref: "preset:gato" }, b.token)).status, 200);
+  let f = (await call("GET", "/v1/state", {}, a.token)).body.friends[0];
+  assert.equal(f.avatar, "preset:gato");
+  assert.equal(f.since, 1_000_000);
+  assert.ok(f.seen > 0);
+  // an own picture must match its hash
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9, 9]);
+  const h = (await import("node:crypto")).createHash("sha1").update(png).digest("hex").slice(0, 16);
+  assert.equal((await call("POST", "/v1/avatar", { ref: "img:0000000000000000", png: png.toString("base64") }, b.token)).status, 400);
+  assert.equal((await call("POST", "/v1/avatar", { ref: "img:" + h, png: png.toString("base64") }, b.token)).status, 200);
+  assert.equal((await call("GET", "/v1/state", {}, a.token)).body.friends[0].avatar, "img:" + h);
+  const got = (await call("POST", "/v1/avatar/get", { id: b.id, h }, a.token)).body;
+  assert.equal(Buffer.from(got.png, "base64").toString("hex"), png.toString("hex"));
+  assert.equal((await call("POST", "/v1/avatar/get", { id: b.id, h }, c.token)).status, 403);   // not a friend
+  // Lia sends a photo to the bot: it becomes her picture
+  const link = (await call("POST", "/v1/tg/link", {}, b.token)).body;
+  const code = link.url.split("start=")[1];
+  await hub.telegram({ callback_query: { id: "c1", data: `link:${code}`, message: { chat: { id: 77 }, message_id: 1 } } });
+  clock.t += 10;
+  await hub.telegram({ message: { chat: { id: 77 }, photo: [{ file_id: "s", width: 90 }, { file_id: "m", width: 320 }] } });
+  const me = (await call("GET", "/v1/state", {}, b.token)).body.me;
+  assert.match(me.avatar, /^img:[0-9a-f]{16}$/);
+  assert.equal(me.avatar_t, 1_000_010);
+  assert.match(tg.sent.at(-1).text, /sua foto/);
+  // an unlinked chat is told how
+  await hub.telegram({ message: { chat: { id: 5 }, photo: [{ file_id: "x", width: 320 }] } });
+  assert.match(tg.sent.at(-1).text, /ligue os avisos/);
+});

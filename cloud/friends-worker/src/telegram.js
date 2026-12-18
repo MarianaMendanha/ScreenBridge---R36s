@@ -8,7 +8,7 @@ export const BOT_TEXT = {
   description:
     "Este bot manda para você os convites dos seus amigos do ScreenBridge para jogar no R36S. " +
     "Para ligar, abra no console a aba Amigos, escolha Avisos no Telegram e use o link que aparece lá. " +
-    "Para desligar, mande /parar.",
+    "Mande uma foto aqui para ela virar a sua foto de perfil no ScreenBridge. Para desligar, mande /parar.",
   short: "Avisa quando um amigo te chama para jogar no R36S.",
   commands: [
     { command: "start", description: "Ligar os avisos (com o link do console)" },
@@ -51,6 +51,16 @@ export class Telegram {
     const params = { chat_id: chat, text };
     if (buttons) params.reply_markup = { inline_keyboard: buttons.map((row) => row.map((b) => ({ text: b.text, callback_data: b.data }))) };
     return this.api("sendMessage", params);
+  }
+
+  /** A file someone sent (a photo): its bytes, at most `max`. */
+  async download(fileId, max) {
+    const f = await this.api("getFile", { file_id: fileId });
+    if (!f.file_path || (f.file_size && f.file_size > max)) throw new Error("file too big");
+    const r = await this.fetch(`https://api.telegram.org/file/bot${this.token}/${f.file_path}`);
+    const b = new Uint8Array(await r.arrayBuffer());
+    if (!r.ok || b.length > max) throw new Error("download failed");
+    return b;
   }
 
   async answerButton(id, text) {

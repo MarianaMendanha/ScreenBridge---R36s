@@ -478,6 +478,8 @@ class App:
         self.room = room_mod.Room(config_mod.PROJECT_ROOT / "config" / "room.json")
         from .friends import Friends
         self.friends = Friends(config_mod.PROJECT_ROOT / "config" / "friends.json")
+        from .presence import current_game
+        self.friends.playing = current_game   # friends on the same network/Tailscale see the game
         self.start_presence(cfg)
         self.live = self.make_live(cfg)   # many spectators through Cloudflare (live.py), or None
         if sys.platform.startswith("linux"):  # "Convites dentro do jogo": the port's rule again after a reboot
@@ -1105,6 +1107,35 @@ class App:
                 "seated": self.lobby_seated(), "max_players": self.input.max_players,
                 "room_on": self.funnel_state.get("on") if "on" in self.funnel_state else None,
                 "pads": [1] + list(getattr(self.input.backend, "players", lambda: [])() or [])}
+
+    def my_avatar(self, body):
+        """GET: {"ref", "png"} of my profile picture. POST {"png": base64} sets my own (square,
+        PNG or JPEG up to 96 KB); POST {"clear": true} goes back to the initial. The menu sends
+        it to the hub on its next sync (avatar_dirty)."""
+        import base64
+        import hashlib
+        fr = self.friends
+        own = fr.path.parent / "avatar.png"
+        if body is not None:
+            if body.get("clear"):
+                ref = ""
+            else:
+                try:
+                    data = base64.b64decode(str(body.get("png") or ""), validate=True)
+                except ValueError:
+                    raise ValueError("imagem inválida") from None
+                if not data or len(data) > 96 * 1024 or not (data[:8] == b"\x89PNG\r\n\x1a\n" or data[:3] == b"\xff\xd8\xff"):
+                    raise ValueError("imagem inválida (PNG ou JPEG até 96 KB)")
+                tmp = own.with_suffix(".tmp")
+                tmp.write_bytes(data)
+                tmp.replace(own)
+                ref = "img:" + hashlib.sha1(data).hexdigest()[:16]
+            with fr.edit() as d:
+                d["me"]["avatar"], d["me"]["avatar_dirty"] = ref, True
+        fr.reload()
+        ref = str(fr.me.get("avatar") or "")
+        data = fr.own_picture()
+        return {"ok": True, "ref": ref, "png": base64.b64encode(data).decode() if data else None}
 
     def lobby_avatar(self, cid: str):
         o = self.clients.get(cid)
@@ -1877,6 +1908,9 @@ class App:
                 ok = await asyncio.get_running_loop().run_in_executor(
                     None, self.answer_call, str(body.get("fid", "")), bool(body.get("ok")))
                 return reply({"ok": ok}, 200 if ok else 404)
+            if path == "/api/friends/avatar":   # "Minha foto" on the phone/PC page
+                return reply(await asyncio.get_running_loop().run_in_executor(
+                    None, self.my_avatar, body if method == "POST" else None))
             if path == "/api/lobby/avatar":
                 data, kind = self.lobby_avatar(query.get("id", [""])[0])
                 if not data:

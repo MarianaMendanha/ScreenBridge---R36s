@@ -1370,9 +1370,51 @@
       $("cfg-path").textContent = `${c.path} · ${c.platform ? c.platform.name : ""}`;
       $("sec-console").classList.remove("hidden");
       loadConnection();
+      loadMyPic();
       if (doneMsg) cfgStatus(doneMsg);
     } catch (e) { $("sec-console").classList.add("hidden"); }
   }
+  // ---- "Minha foto": the profile picture friends see (cut square, 160 px, sent once) ---------
+  async function loadMyPic() {
+    try {
+      const r = await api("/api/friends/avatar");
+      const img = $("me-pic");
+      if (r.png) img.src = "data:image/png;base64," + r.png;
+      else if (r.ref && r.ref.startsWith("preset:")) img.src = "avatars/" + r.ref.slice(7) + ".png";
+      else img.removeAttribute("src");
+      $("me-pic-clear").classList.toggle("hidden", !r.ref);
+    } catch (e) { $("me-pic-box").classList.add("hidden"); }
+  }
+  function squarePic(file) {
+    return new Promise((ok, no) => {
+      const url = URL.createObjectURL(file);
+      const im = new Image();
+      im.onload = () => {
+        const S = 160, side = Math.min(im.naturalWidth, im.naturalHeight);
+        const cv = document.createElement("canvas"); cv.width = cv.height = S;
+        cv.getContext("2d").drawImage(im, (im.naturalWidth - side) / 2, (im.naturalHeight - side) / 2, side, side, 0, 0, S, S);
+        URL.revokeObjectURL(url);
+        let data = cv.toDataURL("image/png");
+        if (data.length > 120000) data = cv.toDataURL("image/jpeg", 0.85);   // photos: smaller as JPEG
+        ok(data.split(",")[1]);
+      };
+      im.onerror = () => { URL.revokeObjectURL(url); no(new Error("imagem")); };
+      im.src = url;
+    });
+  }
+  $("me-pic-file").addEventListener("change", async (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = "";
+    if (!f) return;
+    try {
+      await api("/api/friends/avatar", { png: await squarePic(f) });
+      toast("Foto trocada. Seus amigos já veem.");
+      loadMyPic();
+    } catch (err) { toast("Não deu para usar essa imagem"); }
+  });
+  $("me-pic-clear").addEventListener("click", async () => {
+    try { await api("/api/friends/avatar", { clear: true }); loadMyPic(); } catch (err) {}
+  });
   async function cfgApply(body, okMsg) {
     cfgStatus("Aplicando…");
     try {

@@ -8,6 +8,9 @@ They play through SDL2_mixer when the system has it (most handheld firmwares do:
 low latency, a blip cuts the previous one). Without it, through `aplay` or
 `paplay` if one is there. With neither, or a busy device, the menu stays silent.
 Nothing here depends on one firmware.
+
+The lobby's music (music/lobby.wav, made by scripts/make_music.py) loops on a channel of its
+own while a lobby is open, fading in and out, quieter than the blips.
 """
 
 from __future__ import annotations
@@ -45,6 +48,9 @@ VOLUME = {"friend": 0.32, "call": 0.32}   # the blips: 0.2
 _NAV = {"move", "page"}                   # a new one cuts the previous, like a launcher
 _ALERTS = {"friend", "call"}              # a channel of their own: a blip never cuts them
 _ALERT_CHANNEL = 2
+_MUSIC_CHANNEL = 3
+MUSIC = Path(__file__).resolve().parent / "music" / "lobby.wav"
+MUSIC_VOLUME = 0.42   # of the menu's volume: background, under the voices of a lobby
 _MIX_INIT_OGG = 0x10
 _AUDIO_S16LSB = 0x8010
 _MAX_VOLUME = 128
@@ -106,7 +112,13 @@ class _Mixer:
         sdl.SDL_InitSubSystem(0x00000010)  # AUDIO
         if mix.Mix_OpenAudio(44100, _AUDIO_S16LSB, 2, 1024) != 0:
             return False
-        mix.Mix_AllocateChannels(3)
+        mix.Mix_AllocateChannels(4)
+        mix.Mix_FadeInChannelTimed.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int]
+        mix.Mix_FadeOutChannel.argtypes = [ctypes.c_int, ctypes.c_int]
+        mix.Mix_Playing.argtypes = [ctypes.c_int]
+        sdl.SDL_RWFromFile.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+        sdl.SDL_RWFromFile.restype = ctypes.c_void_p
+        self.sdl = sdl
         mix.Mix_Volume(-1, _MAX_VOLUME * 60 // 100)   # a handheld launcher's usual 60%
         for name in SOUNDS:
             data = ctypes.create_string_buffer(wav(name))
@@ -125,6 +137,21 @@ class _Mixer:
         channel = _ALERT_CHANNEL if name in _ALERTS else 0 if name in _NAV else 1
         self.mix.Mix_HaltChannel(channel)
         self.mix.Mix_PlayChannel(channel, ctypes.c_void_p(chunk), 0)
+
+    def music(self, on: bool) -> None:
+        if on:
+            if self.mix.Mix_Playing(_MUSIC_CHANNEL):
+                return
+            if "music" not in self.chunks:
+                rw = self.sdl.SDL_RWFromFile(str(MUSIC).encode(), b"rb")
+                chunk = self.mix.Mix_LoadWAV_RW(rw, 1) if rw else None
+                if not chunk:
+                    return
+                self.chunks["music"] = chunk
+            self.mix.Mix_Volume(_MUSIC_CHANNEL, int(_MAX_VOLUME * 60 // 100 * MUSIC_VOLUME))
+            self.mix.Mix_FadeInChannelTimed(_MUSIC_CHANNEL, ctypes.c_void_p(self.chunks["music"]), -1, 1200, -1)
+        else:
+            self.mix.Mix_FadeOutChannel(_MUSIC_CHANNEL, 700)
 
 
 class _Command:
@@ -149,6 +176,38 @@ class _Command:
         args = [self.tool, "-q", str(self.dir / f"{name}.wav")] if self.tool == "aplay" else \
             [self.tool, str(self.dir / f"{name}.wav")]
         self.last[channel] = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def music(self, on: bool) -> None:
+        """The loop again and again while on (these tools cannot loop nor fade)."""
+        import threading
+        if not on:
+            self.music_on = False
+            p = self.last.pop(_MUSIC_CHANNEL, None)
+            if p and p.poll() is None:
+                p.kill()
+            return
+        if getattr(self, "music_on", False) or not MUSIC.is_file():
+            return
+        quiet = self.dir / "lobby.wav"
+        if not quiet.is_file():   # these tools have no volume of their own: a quieter copy, once
+            import array
+            with wave.open(str(MUSIC), "rb") as src:
+                params, frames = src.getparams(), array.array("h", src.readframes(src.getnframes()))
+            k = MUSIC_VOLUME * 0.6
+            frames = array.array("h", (int(v * k) for v in frames))
+            with wave.open(str(quiet), "wb") as dst:
+                dst.setparams(params)
+                dst.writeframes(frames.tobytes())
+        self.music_on = True
+
+        def loop():
+            while self.music_on:
+                p = subprocess.Popen([self.tool, "-q", str(quiet)] if self.tool == "aplay" else [self.tool, str(quiet)],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                self.last[_MUSIC_CHANNEL] = p
+                if p.wait() != 0:
+                    break
+        threading.Thread(target=loop, daemon=True).start()
 
 
 class _Player:
@@ -201,6 +260,20 @@ class _Player:
             self._failed = True
 
 
+    def music(self, on: bool) -> None:
+        if self._failed or os.environ.get("SB_MUTE") or on == getattr(self, "_music", False):
+            return
+        if self._out is None:
+            if on:
+                self.warm()
+            return
+        self._music = on
+        try:
+            self._out.music(on)
+        except Exception:  # noqa: BLE001
+            pass
+
+
 _player = _Player()
 
 
@@ -210,3 +283,8 @@ def play(name: str) -> None:
 
 def warm() -> None:
     _player.warm()
+
+
+def music(on: bool) -> None:
+    """The lobby's music on (fades in, loops) or off (fades out). Calling it again is free."""
+    _player.music(on)

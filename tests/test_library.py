@@ -372,10 +372,10 @@ class TestMenuScreen(unittest.TestCase):
         a = self.app()
         g = a.game_view()[0]
         groups = a.game_option_groups(g)
-        self.assertEqual([h for h, _ in groups], ["Este jogo", "Lista de jogos"])
+        self.assertEqual([h for h, _ in groups], ["Este jogo", "Lista de jogos", "Som"])
         keys = [k for k, _l, _v in a.game_options(g)]
-        self.assertEqual(keys, ["players", "hide", "sys", "all", "rescan"])   # playing is A, never here
-        self.assertEqual([k for k, _l, _v in a.game_options(None)], ["sys", "all", "rescan"])
+        self.assertEqual(keys, ["players", "hide", "sys", "all", "rescan", "music"])   # playing is A, never here
+        self.assertEqual([k for k, _l, _v in a.game_options(None)], ["sys", "all", "rescan", "music"])
         a.act("x")      # X (blue) opens Ajustes
         self.assertEqual(a.g_menu, 0)
         a.draw(Canvas(menu.W, menu.H))
@@ -682,18 +682,18 @@ class TestTelegramRow(unittest.TestCase):
         a.sel = keys.index("f_me")                               # Amigos > you: nickname, presence, Telegram
         a.act("ok")
         self.assertEqual(a.screen, "fopts")
-        self.assertEqual([r[0] for r in a.fopts_rows()], ["f_nick", "f_code", "f_show"])  # no bot: no Telegram row
+        self.assertEqual([r[0] for r in a.fopts_rows()], ["f_pic", "f_nick", "f_code", "f_show"])  # no bot: no Telegram row
         a.f_tg = (True, False)
-        self.assertEqual([r[0] for r in a.fopts_rows()], ["f_nick", "f_code", "f_show", "f_tg"])
+        self.assertEqual([r[0] for r in a.fopts_rows()], ["f_pic", "f_nick", "f_code", "f_show", "f_tg"])
         a.run_bg = lambda fn, done_msg=None: fn()
-        a.o_sel = 3
+        a.o_sel = 4
         a.act("ok")
         self.assertEqual((a.screen, a.tg_url), ("tglink", "https://t.me/sb_bot?start=abc"))
         a.draw(Canvas(menu.W, menu.H))
         a.act("back")
         self.assertEqual(a.screen, "main")
         a.f_tg = (True, True)
-        a.screen, a.o_sel = "fopts", 3   # nick, code, show, Telegram
+        a.screen, a.o_sel = "fopts", 4   # picture, nick, code, show, Telegram
         a.act("ok")
         cl.tg_off.assert_called_once()
         self.assertEqual(a.f_tg, (True, False))

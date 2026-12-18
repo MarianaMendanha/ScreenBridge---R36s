@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS tg_links (code TEXT PRIMARY KEY, dev TEXT NOT NULL, e
 CREATE TABLE IF NOT EXISTS tg_answers (invite TEXT PRIMARY KEY, answer TEXT NOT NULL, t INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS old_codes (code TEXT PRIMARY KEY, dev TEXT NOT NULL, until INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS avatars (dev TEXT PRIMARY KEY, hash TEXT NOT NULL, data TEXT NOT NULL, t INTEGER NOT NULL);
 `;
 
 function randomBytes(n) {
@@ -122,6 +123,11 @@ export class Hub {
     // 0.2.33: the console's install secret (hashed), so registering again keeps the same console
     if (!this.sql("PRAGMA table_info(devices)").some((c) => c.name === "install_hash"))
       this.sql("ALTER TABLE devices ADD COLUMN install_hash TEXT NOT NULL DEFAULT ''");
+    // 0.2.34: the profile picture ("preset:<name>", "img:<sha1 16>" or "") and when it changed
+    if (!this.sql("PRAGMA table_info(devices)").some((c) => c.name === "avatar")) {
+      this.sql("ALTER TABLE devices ADD COLUMN avatar TEXT NOT NULL DEFAULT ''");
+      this.sql("ALTER TABLE devices ADD COLUMN avatar_t INTEGER NOT NULL DEFAULT 0");
+    }
     this.live = new Live(this, sfu);   // spectators through Cloudflare Realtime (src/live.js)
   }
 
@@ -230,6 +236,8 @@ export class Hub {
         "POST /v1/invite/answer": () => this.answerInvite(dev, body),
         "POST /v1/invite/status": () => this.inviteStatus(dev, body),
         "POST /v1/invite/cancel": () => this.cancelInvite(dev, body),
+        "POST /v1/avatar": () => this.setAvatar(dev, body),
+        "POST /v1/avatar/get": () => this.getAvatar(dev, body),
         "POST /v1/match/new": () => this.matchNew(dev),
         "POST /v1/match/status": () => this.matchStatus(dev, body),
         "POST /v1/match/join": () => this.matchJoin(dev, body, ip),
@@ -346,13 +354,14 @@ export class Hub {
 
   state(dev) {
     const now = this.now();
-    const me = this.one("SELECT id, nick, code FROM devices WHERE id = ?", dev.id);
+    const me = this.one("SELECT id, nick, code, avatar, avatar_t FROM devices WHERE id = ?", dev.id);
     const friends = this.sql(
-      `SELECT d.id, d.nick, d.last_seen, d.game FROM friendships f JOIN devices d ON d.id = f.b WHERE f.a = ?
-       ORDER BY d.nick COLLATE NOCASE`, dev.id)
+      `SELECT d.id, d.nick, d.last_seen, d.game, d.avatar, f.created FROM friendships f JOIN devices d ON d.id = f.b
+       WHERE f.a = ? ORDER BY d.nick COLLATE NOCASE`, dev.id)
       .map((r) => {
         const online = now - r.last_seen <= ONLINE_S;
-        return { id: r.id, nick: r.nick, online, game: online ? readPresence(r.game) : "" };
+        return { id: r.id, nick: r.nick, online, game: online ? readPresence(r.game) : "",
+          avatar: r.avatar, seen: r.last_seen, since: r.created };
       });
     const incoming = this.sql(
       "SELECT d.id, d.nick, r.created FROM requests r JOIN devices d ON d.id = r.from_id WHERE r.to_id = ?", dev.id)
@@ -505,6 +514,46 @@ export class Hub {
     return { ok: true, session };
   }
 
+  /** My profile picture: a ready-made one ("preset:<name>"), my own (png: base64 of a PNG or
+   *  JPEG up to 96 KB, named by its sha1) or none. */
+  async setAvatar(dev, body) {
+    const ref = String(body.ref ?? "");
+    const t = this.now();
+    if (ref === "" || /^preset:[a-z]{2,16}$/.test(ref)) {
+      this.sql("UPDATE devices SET avatar = ?, avatar_t = ? WHERE id = ?", ref, t, dev.id);
+      return { ok: true, ref, t };
+    }
+    const m = /^img:([0-9a-f]{16})$/.exec(ref);
+    if (!m) throw new HttpError(400, "foto inválida");
+    const b64 = String(body.png ?? "");
+    const have = this.one("SELECT hash FROM avatars WHERE dev = ?", dev.id);
+    if (!b64 && have && have.hash === m[1]) {
+      this.sql("UPDATE devices SET avatar = ?, avatar_t = ? WHERE id = ?", ref, t, dev.id);
+      return { ok: true, ref, t };
+    }
+    return this.storeAvatar(dev.id, b64ToBytes(b64), m[1]);
+  }
+
+  /** Keeps a picture (bytes) for a console; `want` = the hash it must have, if given. */
+  async storeAvatar(devId, bytes, want = "") {
+    if (!bytes || !bytes.length || bytes.length > AVATAR_MAX || !isImage(bytes)) throw new HttpError(400, "foto inválida");
+    const hash = (await sha1Hex(bytes)).slice(0, 16);
+    if (want && hash !== want) throw new HttpError(400, "foto inválida");
+    const t = this.now();
+    this.sql("INSERT OR REPLACE INTO avatars (dev, hash, data, t) VALUES (?, ?, ?, ?)", devId, hash, bytesToB64(bytes), t);
+    this.sql("UPDATE devices SET avatar = ?, avatar_t = ? WHERE id = ?", "img:" + hash, t, devId);
+    return { ok: true, ref: "img:" + hash, t };
+  }
+
+  /** A friend's own picture (or mine), by its hash. */
+  getAvatar(dev, body) {
+    const id = String(body.id ?? "");
+    if (id !== dev.id && !this.isFriend(dev.id, id)) throw new HttpError(403, "não é seu amigo");
+    const row = this.one("SELECT hash, data FROM avatars WHERE dev = ?", id);
+    if (!row || (body.h && row.hash !== String(body.h))) throw new HttpError(404, "sem foto");
+    return { ok: true, h: row.hash, png: row.data };
+  }
+
   /** The host gave up (closed the lobby): the invitation leaves the friend's list at once. */
   cancelInvite(dev, body) {
     this.sql("UPDATE invites SET answer = 'cancel' WHERE id = ? AND from_id = ? AND answer = ''",
@@ -591,6 +640,26 @@ export class Hub {
     if (!this.tg) return { ok: false };
     this.expire();
     const msg = update && update.message;
+    if (msg && msg.chat && Array.isArray(msg.photo) && msg.photo.length) {
+      // a photo sent to the bot: it becomes the profile picture of the linked console
+      const chat = String(msg.chat.id);
+      const me = this.one("SELECT d.id FROM tg_chats c JOIN devices d ON d.id = c.dev WHERE c.chat = ?", chat);
+      if (!me) {
+        await this.tg.send(chat, "Para usar esta foto no ScreenBridge, primeiro ligue os avisos: no console, Amigos › Você › Avisos no Telegram.");
+        return { ok: true };
+      }
+      // the smallest size that is still sharp on the console (they come smallest first)
+      const sizes = [...msg.photo].sort((a, b) => (a.width || 0) - (b.width || 0));
+      const pick = sizes.find((p) => (p.width || 0) >= 160 && (p.file_size || 0) <= AVATAR_MAX) || sizes[0];
+      try {
+        const bytes = await this.tg.download(pick.file_id, AVATAR_MAX);
+        await this.storeAvatar(me.id, bytes);
+        await this.tg.send(chat, "Pronto, esta é a sua foto no ScreenBridge agora. Seus amigos já veem na lista de amigos.");
+      } catch {
+        await this.tg.send(chat, "Não consegui usar essa foto. Tente outra, menor.");
+      }
+      return { ok: true };
+    }
     if (msg && msg.chat && typeof msg.text === "string") {
       const chat = String(msg.chat.id);
       const [cmd, arg] = msg.text.trim().split(/\s+/, 2);
@@ -694,6 +763,36 @@ export class Hub {
 }
 
 export { HttpError };
+
+const AVATAR_MAX = 96 * 1024;
+
+function isImage(b) {
+  const png = b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47;
+  const jpg = b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
+  return png || jpg;
+}
+
+async function sha1Hex(bytes) {
+  const d = new Uint8Array(await crypto.subtle.digest("SHA-1", bytes));
+  return [...d].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+export function b64ToBytes(s) {
+  try {
+    const bin = atob(String(s));
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+export function bytesToB64(b) {
+  let s = "";
+  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  return btoa(s);
+}
 
 /** One relayed message: small JSON only (signalling or buttons), at most `perSec` a second. */
 export function relayAllowed(att, size, now, perSec = 120, maxBytes = 4096) {

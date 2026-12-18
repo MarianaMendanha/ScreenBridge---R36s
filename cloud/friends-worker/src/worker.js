@@ -91,7 +91,8 @@ export class FriendsHub extends DurableObject {
     let body = {};
     if (request.method === "POST") {
       const text = await request.text();
-      if (text.length > (url.pathname.startsWith("/v1/live/") ? 24576 : 8192)) return new Response(JSON.stringify({ ok: false, error: "grande demais" }), { status: 413, headers: JSON_HEADERS });
+      const cap = url.pathname === "/v1/avatar" ? 140000 : url.pathname.startsWith("/v1/live/") ? 24576 : 8192;
+      if (text.length > cap) return new Response(JSON.stringify({ ok: false, error: "grande demais" }), { status: 413, headers: JSON_HEADERS });
       try { body = text ? JSON.parse(text) : {}; } catch { body = {}; }
     }
     const r = await this.hub.handle(request.method, url.pathname, body, auth, ip);

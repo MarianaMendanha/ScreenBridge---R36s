@@ -300,26 +300,224 @@ class TestFriendsTab(unittest.TestCase):
         self.a.act("back")
         self.assertEqual(self.a.screen, "main")
 
-    def test_every_friend_reachable(self):
+    def test_one_row_for_the_list_with_how_many_online(self):
         self.add("friend", 9)
-        n = len(self.d["friends"])
         k = self.keys()
-        self.assertLessEqual(len(k), menu.FRIEND_ROWS)
-        self.assertIn("f_all", k)
-        self.assertEqual(dict((a, b) for a, b, _c in self.a.items())["f_all"], f"Todos os amigos ({n})")
+        self.assertEqual(k[-3:], ["f_all", "f_add", "f_me"])
+        self.assertFalse([x for x in k if x.startswith("friend:")])   # no friend rows on the tab itself
+        row = dict((a, (b, c)) for a, b, c in self.a.items())["f_all"]
+        self.assertEqual(row, ("Lista de amigos", f"{self.a.online_friends_n()} online"))
+        self.a.f_pres = {}
+        self.assertEqual(dict((a, c) for a, _b, c in self.a.items())["f_all"], "ninguém online")
         self.a.sel = k.index("f_all")
         self.a.act("ok")
-        self.assertEqual((self.a.screen, self.a.fl_kind), ("flist", "friends"))
-        self.assertEqual(len(self.a.flist_rows()), n)
-        for _ in range(n + 2):
+        self.assertEqual(self.a.screen, "fall")
+        self.assertEqual(len(self.a.fall_list()), len(self.d["friends"]))
+        for _ in range(14):
             self.a.act("down")
             self.a.draw(Canvas(menu.W, menu.H))   # scrolls with the selection
 
-    def test_few_friends_need_no_list(self):
+    def test_list_online_first_playing_first_then_names(self):
+        self.a.open_fall()
+        order = [f["nick"] for _fid, f in self.a.fall_list()]
+        self.assertEqual(order, ["Lucas", "Teo", "Bia", "Duda"])   # Lucas plays, Teo is online
+        self.a.f_pres["7a7a7a7a7a7a7a7a"] = "online"
+        self.assertEqual([f["nick"] for _i, f in self.a.fall_list()][:3], ["Lucas", "Duda", "Teo"])
+
+    def test_search_by_name(self):
+        self.a.open_fall()
+        self.a.act("y")                       # the letters open
+        self.assertIsNotNone(self.a.fa_edit)
+        self.a.fa_edit = menu.ED_CHARS.index("B")
+        self.a.act("ok")
+        self.assertEqual([f["nick"] for _i, f in self.a.fall_list()], ["Bia"])
+        self.a.draw(Canvas(menu.W, menu.H))
+        self.a.act("y")                       # deletes the letter
+        self.assertEqual(len(self.a.fall_list()), 4)
+        self.a.fa_query = "zz"
+        self.a.fa_edit = None
+        self.assertEqual(self.a.fall_list(), [])
+        self.a.draw(Canvas(menu.W, menu.H))
+        self.a.act("back")                    # B clears the search first
+        self.assertEqual((self.a.screen, self.a.fa_query), ("fall", ""))
+        self.a.act("back")
+        self.assertEqual(self.a.screen, "main")
+
+    def test_profile_shows_picture_last_seen_since_and_games(self):
+        self.a.open_fall()
+        self.a.fa_sel = 2
+        self.a.act("ok")
+        self.assertEqual((self.a.screen, self.a.fp_fid), ("fprof", "0f1e2d3c4b5a6978"))
+        self.a.draw(Canvas(menu.W, menu.H))
+        line, kind = self.a.friend_line("a1b2c3d4e5f60718", self.d["friends"]["a1b2c3d4e5f60718"])
+        self.assertEqual((line, kind), ("jogando Street Fighter II (SNES)", "play"))
+        line, kind = self.a.friend_line("0f1e2d3c4b5a6978", self.d["friends"]["0f1e2d3c4b5a6978"])
+        self.assertEqual((line, kind), ("visto há 5 h", "off"))
+        # Y twice takes the friend out; the list comes back
+        self.a.act("y")
+        self.a.act("y")
+        self.assertEqual(self.a.screen, "fall")
+        self.assertNotIn("0f1e2d3c4b5a6978", self.a.friends_store().data["friends"])
+
+    def test_ago(self):
+        now = time.time()
+        self.assertEqual(menu.ago(now - 30), "agora")
+        self.assertEqual(menu.ago(now - 600), "há 10 min")
+        self.assertEqual(menu.ago(now - 7200), "há 2 h")
+        self.assertEqual(menu.ago(now - 86400 * 1.5), "ontem")
+        self.assertEqual(menu.ago(now - 86400 * 4), "há 4 dias")
+        self.assertTrue(menu.ago(now - 86400 * 40).startswith("em "))
+
+    def test_tab_bottom_rows(self):
         k = self.keys()
-        self.assertNotIn("f_all", k)
         self.assertEqual(k[-2:], ["f_add", "f_me"])
         self.assertEqual(self.a.items()[-1][1], "Você: " + self.a.fr.me["nick"])
+
+
+class TestPictures(unittest.TestCase):
+    def setUp(self):
+        _args, self.a = menu.build(["--demo"])
+        self.a.friends_store()
+
+    def test_presets_and_refs(self):
+        from screenbridge.console_ui import faces
+        names = faces.presets()
+        self.assertEqual(len(names), 12)
+        self.assertEqual(faces.clean_ref("preset:gato"), "preset:gato")
+        self.assertEqual(faces.clean_ref("preset:nada"), "")
+        self.assertEqual(faces.clean_ref("img:0123456789abcdef"), "img:0123456789abcdef")
+        self.assertEqual(faces.clean_ref("../etc/passwd"), "")
+        self.assertTrue(faces.valid_png(b"\x89PNG\r\n\x1a\n" + b"x"))
+        self.assertTrue(faces.valid_png(b"\xff\xd8\xff" + b"x"))
+        self.assertFalse(faces.valid_png(b"GIF89a"))
+
+    def test_cover_fills_the_circle(self):
+        from screenbridge.console_ui import thumbs
+        red, blue = bytes((255, 0, 0, 255)), bytes((0, 0, 255, 255))
+        img = (4, 2, [red + blue * 2 + red, red + blue * 2 + red])    # wide: the middle is blue
+        t = thumbs.fit(img, 8, 8, (0, 0, 0), cover=True)
+        self.assertEqual((t.w, t.h), (8, 8))
+        self.assertTrue(all(row == bytes((255, 0, 0, 255)) * 8 for row in t.rows))   # BGRA blue, no bars
+
+    def test_choose_a_ready_made_picture(self):
+        a = self.a
+        a.open_fpic()
+        self.assertEqual(a.screen, "fpic")
+        a.draw(Canvas(menu.W, menu.H))
+        a.pic_sel = 0
+        a.act("ok")
+        me = a.friends_store().me
+        self.assertEqual(me["avatar"], "preset:" + __import__("screenbridge.console_ui.faces", fromlist=["x"]).presets()[0])
+        self.assertTrue(me["avatar_dirty"])          # the hub hears it on the next sync
+        self.assertEqual(a.screen, "fopts")
+        a.open_fpic()
+        a.pic_sel = len(__import__("screenbridge.console_ui.faces", fromlist=["x"]).presets())   # the last: no picture
+        a.act("ok")
+        self.assertEqual(a.friends_store().me["avatar"], "")
+
+    def test_sync_sends_mine_and_takes_one_set_on_telegram(self):
+        from screenbridge.console_ui import faces
+        a = self.a
+        hub = mock.Mock()
+        hub.set_avatar.return_value = {"ok": True, "t": 500}
+        a.set_my_avatar("preset:lua")
+        a._sync_avatar(hub, {"id": "me", "avatar": "preset:gato", "avatar_t": 400})
+        hub.set_avatar.assert_called_once_with("preset:lua", None)
+        self.assertEqual(a.friends_store().me["avatar"], "preset:lua")   # mine was newer: kept
+        # later, a photo sent to the bot: the hub's is newer, it comes down
+        png = b"\x89PNG\r\n\x1a\n" + b"photo"
+        ref = "img:" + faces.png_hash(png)
+        hub.avatar_get.return_value = png
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(faces, "OWN", Path(tmp) / "avatar.png"):
+            a._sync_avatar(hub, {"id": "me", "avatar": ref, "avatar_t": 900})
+            self.assertEqual(a.friends_store().me["avatar"], ref)
+            self.assertEqual((Path(tmp) / "avatar.png").read_bytes(), png)
+        # nothing new: nothing happens
+        hub.reset_mock()
+        a._sync_avatar(hub, {"id": "me", "avatar": ref, "avatar_t": 900})
+        hub.set_avatar.assert_not_called()
+        hub.avatar_get.assert_not_called()
+
+
+class TestPresenceAndHistory(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.fr = F.Friends(Path(self.tmp.name) / "friends.json")
+        with self.fr.edit() as d:
+            d["friends"]["a" * 16] = {"nick": "Lia", "host": "192.168.0.7", "since": 100}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_ping_tells_picture_and_game_only_when_shown(self):
+        self.fr.set_avatar("preset:gato")
+        self.fr.playing = lambda: {"name": "Contra", "system": "nes"}
+        st, r = self.fr.handle("/friends/ping", {"id": "a" * 16})
+        self.assertEqual((st, r["avatar"]), (200, "preset:gato"))
+        self.assertNotIn("game", r)                    # "Mostrar o que estou jogando" is off
+        with self.fr.edit() as d:
+            d["me"]["show_game"] = True
+        st, r = self.fr.handle("/friends/ping", {"id": "a" * 16})
+        self.assertEqual(r["game"], {"name": "Contra", "system": "nes"})
+        self.assertEqual(self.fr.handle("/friends/ping", {"id": "b" * 16})[0], 403)   # not a friend
+
+    def test_own_picture_only_to_friends(self):
+        (Path(self.tmp.name) / "avatar.png").write_bytes(b"\x89PNG\r\n\x1a\nme")
+        self.fr.set_avatar("img:0123456789abcdef")
+        st, r = self.fr.handle("/friends/avatar", {"id": "a" * 16})
+        self.assertEqual(st, 200)
+        self.assertEqual(self.fr.handle("/friends/avatar", {"id": "b" * 16})[0], 403)
+
+    def test_same_wifi_friend_is_asked_directly(self):
+        f = self.fr.data["friends"]["a" * 16]
+        send = mock.Mock(return_value=(200, {"ok": True, "avatar": "preset:lua"}))
+        self.assertEqual(F.presence_info(f, "me", [], send)[0], "online")    # not on Tailscale: still asked
+        send.return_value = (0, {})
+        self.assertEqual(F.presence_info(f, "me", [], send)[0], "away")
+
+    def test_history_and_since(self):
+        self.fr.add_history(["a" * 16, "z" * 16], {"name": "Contra", "system": "nes"})
+        self.assertEqual(self.fr.data["history"]["a" * 16][0]["game"], "Contra")
+        self.assertNotIn("z" * 16, self.fr.data["history"])          # not a friend
+        for _ in range(25):
+            self.fr.add_history(["a" * 16], {"name": "X", "system": "snes"})
+        self.assertEqual(len(self.fr.data["history"]["a" * 16]), 20)
+        self.fr.note_friend("a" * 16, since=50)
+        self.fr.note_friend("a" * 16, since=900)                     # the earliest counts
+        self.assertEqual(self.fr.data["friends"]["a" * 16]["since"], 50)
+
+
+class TestLobbyMusic(unittest.TestCase):
+    def test_music_file_and_loop(self):
+        import wave
+        from screenbridge.console_ui import ui_sound
+        with wave.open(str(ui_sound.MUSIC)) as w:
+            secs = w.getnframes() / w.getframerate()
+            self.assertEqual((w.getnchannels(), w.getsampwidth()), (1, 2))
+        self.assertTrue(15 < secs < 60)
+
+    def test_on_in_the_lobby_off_elsewhere_and_a_setting(self):
+        _args, a = menu.build(["--demo"])
+        self.assertTrue(a.lobby_music())
+        with tempfile.TemporaryDirectory() as tmp:
+            a.demo = False
+            with mock.patch.object(a, "_menu_prefs_path", return_value=Path(tmp) / "menu.json"):
+                a.set_lobby_music(False)
+                self.assertFalse(a.lobby_music())
+                rows = dict((k, v) for k, _l, v in a.game_options(None))
+                self.assertEqual(rows["music"], "Não")
+
+    def test_player_calls_once_per_change(self):
+        from screenbridge.console_ui import ui_sound
+        p = ui_sound._Player()
+        p._out = mock.Mock()
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("SB_MUTE", None)
+            p.music(True)
+            p.music(True)
+            p.music(False)
+            p.music(False)
+        self.assertEqual([c.args for c in p._out.music.call_args_list], [(True,), (False,)])
 
 
 class TestAcceptedWhileAway(unittest.TestCase):
