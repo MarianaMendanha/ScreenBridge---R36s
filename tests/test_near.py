@@ -524,6 +524,49 @@ class TestMyProfile(unittest.TestCase):
         a.draw(Canvas(menu.W, menu.H))                              # "Ainda nenhum…"
 
 
+class TestRoomPageInvite(unittest.TestCase):
+    """Sala online on the QR screen: an open room shows the invite (link with its token + PIN),
+    not only the bare address, which lets nobody in."""
+    def setUp(self):
+        _args, self.a = menu.build(["--demo"])
+        self.a.demo = False
+        self.a.funnel_st = {"available": True, "on": True, "url": "https://r36s.ts.net", "state": "ready"}
+
+    def wait(self):
+        for _ in range(100):
+            if not getattr(self.a, "_inv_busy", False):
+                return
+            time.sleep(0.02)
+
+    def test_open_room_shows_link_with_token_and_pin(self):
+        a = self.a
+        a.ctl = mock.Mock()
+        a.ctl.room_invite.return_value = {"ok": True, "url": "https://r36s.ts.net/#sala=TOKEN", "pin": "4821",
+                                          "exp": time.time() + 86400}
+        self.assertIsNone(a.room_invite_info())          # fetched in the background
+        self.wait()
+        inv = a.room_invite_info()
+        self.assertEqual((inv["url"], inv["pin"]), ("https://r36s.ts.net/#sala=TOKEN", "4821"))
+        a.room_invite_info()
+        self.assertEqual(a.ctl.room_invite.call_count, 1)  # kept, not a new token every frame
+        a.screen = "qr"
+        a.qr_page = [n for n, _u in a.qr_pages()].index(menu.ROOM_PAGE)
+        a.draw(Canvas(menu.W, menu.H))
+        a.funnel_st = dict(a.funnel_st, on=False)           # closed: the PIN changes, forget it
+        self.assertIsNone(a.room_invite_info())
+        self.assertIsNone(a.room_inv)
+
+    def test_failure_is_said_and_retried_later(self):
+        a = self.a
+        a.ctl = mock.Mock()
+        a.ctl.room_invite.return_value = {"ok": False, "error": "A Sala está desligada"}
+        a.room_invite_info()
+        self.wait()
+        self.assertEqual(a.room_inv_err, "A Sala está desligada")
+        a.room_invite_info()
+        self.assertEqual(a.ctl.room_invite.call_count, 1)   # waits before asking again
+
+
 class TestLobbyMusic(unittest.TestCase):
     def test_music_file_and_loop(self):
         import wave
