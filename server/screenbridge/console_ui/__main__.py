@@ -2552,6 +2552,8 @@ class MenuApp:
             return True
         if self.screen == "qr" and action in ("left", "right", "up", "down") and len(self.qr_pages()) > 1:
             self.qr_page = (self.qr_page + (1 if action in ("right", "down") else -1)) % len(self.qr_pages())
+            if self.qr_pages()[self.qr_page][0] == ROOM_PAGE:
+                self.room_inv = None   # a fresh invite each visit: the PIN may have changed meanwhile
             self.dirty = True
             return True
         if self.screen == "pick":
@@ -2615,7 +2617,7 @@ class MenuApp:
                 self.dev_top = 0
                 self.dev_sel = 0
             elif key == "qr" and action == "ok":
-                self.screen = "qr"
+                self.screen, self.room_inv = "qr", None
                 self.check_funnel()
             elif key == "diag" and action == "ok":
                 self.screen = "diag"
@@ -3272,7 +3274,7 @@ class MenuApp:
         With an error, A tries again or opens the page that fixes it."""
         sh = self.share or {}
         if action == "ok" and sh.get("error") and sh.get("fix") == "qr":
-            self.screen = "qr"
+            self.screen, self.room_inv = "qr", None
             self.qr_page = len(self.qr_pages()) - 1   # the room page (Tailscale)
             self.check_funnel()
         elif action == "ok" and sh.get("error"):
@@ -4765,6 +4767,40 @@ class MenuApp:
             self.dirty = True
         threading.Thread(target=work, daemon=True).start()
 
+    def room_invite_info(self):
+        """The online room's invite (link with its token + PIN) for the Sala online page, fetched
+        once in the background while the room is open. None while it is coming (or closed)."""
+        fs = self.funnel_st or {}
+        if not fs.get("on"):
+            self.room_inv, self.room_inv_err = None, ""   # closed: the PIN changes, the next one is new
+            return None
+        inv = getattr(self, "room_inv", None)
+        now = time.time()
+        if inv and (inv.get("exp") or 0) > now + 600:
+            return inv
+        if getattr(self, "_inv_busy", False) or now < getattr(self, "_inv_retry", 0):
+            return inv
+        self._inv_busy = True
+
+        def work():
+            try:
+                if self.demo:
+                    r = {"ok": True, "url": (fs.get("url") or "https://r36s.tail1a2b3.ts.net").rstrip("/") +
+                         "/#sala=Qx7v2mPaL9kT3wZ1", "pin": "4821", "exp": time.time() + 86400}
+                else:
+                    r = self.ctl.room_invite() or {}
+                if r.get("ok") and r.get("url"):
+                    self.room_inv, self.room_inv_err = r, ""
+                else:
+                    self.room_inv_err = r.get("error") or "Não deu para criar o convite agora"
+                    self._inv_retry = time.time() + 20
+            except Exception as e:  # noqa: BLE001
+                self.room_inv_err, self._inv_retry = str(e)[:60], time.time() + 20
+            finally:
+                self._inv_busy, self.dirty = False, True
+        threading.Thread(target=work, daemon=True).start()
+        return inv
+
     def toggle_funnel(self):
         fs = self.funnel_st or {}
         on = not fs.get("on")
@@ -4860,11 +4896,24 @@ class MenuApp:
         free0, free1 = (px0 + 18, px0 + pw - ph) if on else (px0 + ph, px0 + pw - 18)
         text_mid(c, (free0 + free1) // 2, py0 + ph / 2, "LIGADA" if on else "DESLIGADA", 20,
                  OK if on else MUTED, PILL_ON if on else PILL_OFF, align="center")
-        lines = (["Aberta em", (fs.get("url") or "").replace("https://", "").rstrip("/")] if on
-                 else ["Fechada: ninguém de fora", "consegue entrar."])
-        for i, t in enumerate(lines):
-            c.text(cx, py0 + ph + 30 + i * 26, t, 20 if (on and i == 1) else 16, ACCENT if (on and i == 1) else MUTED,
-                   PANEL, max_w=qw - 24, align="center")
+        if on:   # the invite to send: the link with its token, and the PIN (the bare address lets nobody in)
+            inv = self.room_invite_info()
+            y = py0 + ph + 22
+            if inv:
+                c.text(cx, y, "PIN " + str(inv.get("pin", "")), 30, TEXT, PANEL, align="center")
+                y += 46
+                link = inv["url"].replace("https://", "")
+                head, _, tok = link.partition("#")   # no spaces to wrap on: address, then the token
+                for t in ([head, "#" + tok] if tok else [link]):
+                    c.text(cx, y, t, 16, ACCENT, PANEL, max_w=qw - 24, align="center")
+                    y += 22
+            else:
+                err = getattr(self, "room_inv_err", "")
+                c.text(cx, y + 12, err[:60] if err else "Preparando o convite…", 16, BAD if err else MUTED, PANEL,
+                       max_w=qw - 24, align="center")
+        else:
+            for i, t in enumerate(["Fechada: ninguém de fora", "consegue entrar."]):
+                c.text(cx, py0 + ph + 30 + i * 26, t, 16, MUTED, PANEL, max_w=qw - 24, align="center")
         if fs.get("error"):
             for i, t in enumerate(wrap(fs["error"].splitlines()[0], 16, qw - 32, 2)):
                 c.text(cx, top + h - 92 + i * 22, t, 16, BAD, PANEL, align="center")
@@ -4876,8 +4925,8 @@ class MenuApp:
                 auto, col = (f"Desliga sozinha {mins} min depois do jogo" if mins
                              else "Não desliga sozinha"), MUTED
             c.text(cx, top + h - 70, auto, 16, col, PANEL, max_w=qw - 24, align="center")
-        self._button_line(c, cx, top + h - 30, ("desligar" if on else "ligar") + "   ·   convite na página, menu Sala",
-                          qw - 24)
+        self._button_line(c, cx, top + h - 30, ("desligar" if on else "ligar") +
+                          ("   ·   mande o link e o PIN" if on else ""), qw - 24)
 
     def _button_line(self, c: Canvas, cx: int, cy: int, text: str, max_w: int, button: str = "A") -> None:
         """The A button's picture, then what it does (centred), instead of "A: ...". """
