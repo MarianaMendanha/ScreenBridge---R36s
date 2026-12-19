@@ -92,32 +92,75 @@ def cards_box(n: int, top: int, bottom: int) -> list:
     return [(X0, top + i * (h + CARD_GAP), 640 - 2 * X0, h) for i in range(n)]
 
 
+_CARDS: dict = {}   # one card, painted, as rows to copy: (card, on, size, text, palette) -> rows
+_SNAPS: dict = {}   # one screen without its cards: key -> the whole frame's bytes
+
+
+def _pal(P: dict) -> tuple:
+    return tuple(P[k] for k in sorted(P))
+
+
+def _paint_card(c: Canvas, card, on: bool, x: int, y: int, w: int, h: int, P: dict, fill: dict) -> None:
+    off = bool(fill.get("off:" + card["key"]))   # nothing there now: dimmed text
+    bg = mix(P["PANEL"], PINK, 0.18) if on else P["PANEL"]
+    c.round_rect(x, y, w, h, PINK if on else P["LINE"], 16)
+    b = 2 if on else 1
+    c.round_rect(x + b, y + b, w - 2 * b, h - 2 * b, bg, 16 - b)
+    c.blit(x + 14, y + (h - TILE) // 2, tile(card["icon"], card["rgb"], bg))
+    tx = x + 14 + TILE + 14
+    right = x + w - 12
+    chip = card["chip"] or fill.get("chip:" + card["key"], "")
+    if chip:
+        cw = font(14).width(chip) + 16
+        right = x + w - 12 - cw
+        c.round_rect(right, y + 10, cw, 22, card["rgb"], 10)
+        c.text(right + 8, y + 11, chip, 14, CHIP_FG, card["rgb"])
+        right -= 8
+    lines = together.wrap(card["text"].format(**fill), 14, x + w - 16 - tx, 2)
+    block = 22 + 18 * len(lines)
+    ty = y + max(6, (h - block) // 2 - 2)
+    c.text(tx, ty, card["title"], 16, mix(bg, P["TEXT"], 0.55) if off else P["TEXT"], bg, max_w=right - tx)
+    for j, line in enumerate(lines):
+        c.text(tx, ty + 24 + j * 18, line, 14, mix(bg, P["TEXT"], 0.5 if off else 0.8), bg)
+
+
+def card_rows(card, on: bool, w: int, h: int, P: dict, fill: dict) -> list:
+    """The card painted once on the screen's flat BG, then copied: an up/down costs two copies
+    instead of the text of four cards drawn letter by letter (~0.3 s on the console)."""
+    k = card["key"]
+    key = (k, card["title"], card["icon"], card["rgb"], card["chip"], card["text"].format(**fill),
+           fill.get("chip:" + k, ""), bool(fill.get("off:" + k)), on, w, h, _pal(P))
+    rows = _CARDS.get(key)
+    if rows is None:
+        if len(_CARDS) >= 24:
+            _CARDS.clear()
+        t = Canvas(w, h)
+        t.fill(P["BG"])
+        _paint_card(t, card, on, 0, 0, w, h, P, fill)
+        rows = [bytes(t.buf[y * t.pitch:(y + 1) * t.pitch]) for y in range(h)]
+        _CARDS[key] = rows
+    return rows
+
+
 def draw_cards(c: Canvas, cards, sel: int, boxes, P: dict, fill: dict | None = None) -> None:
+    """Every card on the flat P["BG"] the screen was filled with."""
     fill = fill or {}
     for i, card in enumerate(cards):
         x, y, w, h = boxes[i]
-        on = i == sel
-        off = bool(fill.get("off:" + card["key"]))   # nothing there now: dimmed text
-        bg = mix(P["PANEL"], PINK, 0.18) if on else P["PANEL"]
-        c.round_rect(x, y, w, h, PINK if on else P["LINE"], 16)
-        b = 2 if on else 1
-        c.round_rect(x + b, y + b, w - 2 * b, h - 2 * b, bg, 16 - b)
-        c.blit(x + 14, y + (h - TILE) // 2, tile(card["icon"], card["rgb"], bg))
-        tx = x + 14 + TILE + 14
-        right = x + w - 12
-        chip = card["chip"] or fill.get("chip:" + card["key"], "")
-        if chip:
-            cw = font(14).width(chip) + 16
-            right = x + w - 12 - cw
-            c.round_rect(right, y + 10, cw, 22, card["rgb"], 10)
-            c.text(right + 8, y + 11, chip, 14, CHIP_FG, card["rgb"])
-            right -= 8
-        lines = together.wrap(card["text"].format(**fill), 14, x + w - 16 - tx, 2)
-        block = 22 + 18 * len(lines)
-        ty = y + max(6, (h - block) // 2 - 2)
-        c.text(tx, ty, card["title"], 16, mix(bg, P["TEXT"], 0.55) if off else P["TEXT"], bg, max_w=right - tx)
-        for j, line in enumerate(lines):
-            c.text(tx, ty + 24 + j * 18, line, 14, mix(bg, P["TEXT"], 0.5 if off else 0.8), bg)
+        c.blit(x, y, card_rows(card, i == sel, w, h, P, fill))
+
+
+def _chrome(c: Canvas, key: tuple, paint) -> None:
+    """Title, cover and footer change only with the game, the theme or the counts: painted once,
+    then the frame starts as a copy of them."""
+    snap = _SNAPS.get(key)
+    if snap is not None and len(snap) == len(c.buf):
+        c.buf[:] = snap
+        return
+    if len(_SNAPS) >= 4:
+        _SNAPS.clear()
+    paint()
+    _SNAPS[key] = bytes(c.buf)
 
 
 def footer(c: Canvas, P: dict, draw_hint, text: str) -> None:
@@ -135,40 +178,49 @@ def footer(c: Canvas, P: dict, draw_hint, text: str) -> None:
 
 def draw_play(c: Canvas, g: dict, sel: int, P: dict, cover, online: int, draw_hint) -> None:
     """The whole screen for game g. cover: Thumb rows (44x44) or None."""
-    c.fill(P["BG"])
-    if cover is not None:
-        c.blit(X0, 14, cover)
-    else:
-        c.round_rect(X0, 14, 44, 44, P["LINE"], 10)
-        c.text(X0 + 22, 22, (g.get("name") or "?")[:1].upper(), 20, P["MUTED"], P["LINE"], align="center")
-    tx = X0 + 44 + 12
-    c.text(tx, 10, g.get("name") or "Jogo", 20, P["TEXT"], P["BG"], max_w=640 - tx - X0)
-    top = min(4, int(g.get("players") or 2))
-    sub = f"{(g.get('system') or '').upper()} · até {top} jogadores"
-    c.text(tx, 38, sub, 14, mix(P["BG"], P["TEXT"], 0.7), P["BG"], max_w=640 - tx - X0)
     cards = play_cards(g)
+    hint = "Cima/Baixo Escolher   A Continuar   X Ajustes   B Voltar"
+
+    def paint():
+        c.fill(P["BG"])
+        if cover is not None:
+            c.blit(X0, 14, cover)
+        else:
+            c.round_rect(X0, 14, 44, 44, P["LINE"], 10)
+            c.text(X0 + 22, 22, (g.get("name") or "?")[:1].upper(), 20, P["MUTED"], P["LINE"], align="center")
+        tx = X0 + 44 + 12
+        c.text(tx, 10, g.get("name") or "Jogo", 20, P["TEXT"], P["BG"], max_w=640 - tx - X0)
+        sub = f"{(g.get('system') or '').upper()} · até {min(4, int(g.get('players') or 2))} jogadores"
+        c.text(tx, 38, sub, 14, mix(P["BG"], P["TEXT"], 0.7), P["BG"], max_w=640 - tx - X0)
+        footer(c, P, draw_hint, hint)
+    _chrome(c, ("play", g.get("name"), g.get("system"), g.get("players"), g.get("image"),
+                None if cover is None else id(cover), _pal(P), draw_hint), paint)
     top, bottom = 72, 480 - 12 - 36 - 10
     if len(cards) < len(PLAY):   # two cards: as tall as with four, in the middle
         h = (bottom - top - CARD_GAP * 3) // 4
         top += (bottom - top - (2 * h + CARD_GAP)) // 2
         bottom = top + 2 * h + CARD_GAP
     draw_cards(c, cards, sel, cards_box(len(cards), top, bottom), P, {"online": online_text(online)})
-    footer(c, P, draw_hint, "Cima/Baixo Escolher   A Continuar   X Ajustes   B Voltar")
 
 
 def draw_more(c: Canvas, sel: int, P: dict, online: int, draw_hint) -> None:
     """The lobby's "Chamar mais gente", over the lobby."""
-    c.fill(P["BG"])
-    c.text(X0, 14, "Chamar mais gente", 20, P["TEXT"], P["BG"])
-    c.text(X0, 42, "Quem entrar vai para o lobby deste jogo.", 14, P["MUTED"], P["BG"])
+    def paint():
+        c.fill(P["BG"])
+        c.text(X0, 14, "Chamar mais gente", 20, P["TEXT"], P["BG"])
+        c.text(X0, 42, "Quem entrar vai para o lobby deste jogo.", 14, P["MUTED"], P["BG"])
+        footer(c, P, draw_hint, "Cima/Baixo Escolher   A Continuar   B Voltar")
+    _chrome(c, ("more", _pal(P), draw_hint), paint)
     draw_cards(c, MORE, sel, cards_box(len(MORE), 74, 480 - 12 - 36 - 16), P, {"online": online_text(online)})
-    footer(c, P, draw_hint, "Cima/Baixo Escolher   A Continuar   B Voltar")
 
 
 def draw_join(c: Canvas, sel: int, P: dict, invites: int, draw_hint) -> None:
-    c.fill(P["BG"])
-    c.text(X0, 14, "Entrar numa partida", 20, P["TEXT"], P["BG"])
-    c.text(X0, 42, "Alguém te chamou para jogar? Entre por aqui.", 14, P["MUTED"], P["BG"])
+    def paint():
+        c.fill(P["BG"])
+        c.text(X0, 14, "Entrar numa partida", 20, P["TEXT"], P["BG"])
+        c.text(X0, 42, "Alguém te chamou para jogar? Entre por aqui.", 14, P["MUTED"], P["BG"])
+        footer(c, P, draw_hint, "Cima/Baixo Escolher   A Continuar   B Voltar")
+    _chrome(c, ("join", _pal(P), draw_hint), paint)
     fill = {"invites": invites_text(invites)}
     if invites:
         fill["chip:invites"] = str(invites)
@@ -176,7 +228,6 @@ def draw_join(c: Canvas, sel: int, P: dict, invites: int, draw_hint) -> None:
         fill["off:invites"] = "1"
     top = 80 + (480 - 12 - 36 - 80 - (2 * 96 + CARD_GAP)) // 2 - 20   # in the middle of the free space
     draw_cards(c, JOIN, sel, cards_box(len(JOIN), top, top + 2 * 96 + CARD_GAP), P, fill)
-    footer(c, P, draw_hint, "Cima/Baixo Escolher   A Continuar   B Voltar")
 
 
 def draw_share(c: Canvas, P: dict, title: str, big: str, lines: list, qr_modules, draw_hint, hint: str) -> None:
