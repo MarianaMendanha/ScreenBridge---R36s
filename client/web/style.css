@@ -419,6 +419,38 @@ body.adjusting .mini, body.adjusting .hud, body.adjusting .overlay { display: no
 .pad .pad-badge.hidden { display: none; }
 .keycap.wait { background: var(--accent); color: var(--on-accent); }
 
+/* ---- mode 2 "por áreas" (pad-areas.js) ---------------------------------------------- */
+.pad:not(.mode-areas) .pa, .pad:not(.pa-tuning) .pa-tunebar { display: none; }
+.pad.mode-areas .pad-dpad, .pad.mode-areas .pad-stick, .pad.mode-areas .pad-face { display: none; }
+.pad.mode-areas .pb.shoulder { border-radius: 12px; background: rgba(28, 28, 36, .28); }
+.pad.mode-areas .pb.shoulder.on { background: var(--accent); }
+.pa-stickzone { border-radius: 18px; border: 1px dashed var(--glass-border); }
+.pa-stickzone .pa-hint, .pa-face .pa-letter { font: 700 13px/1 -apple-system, system-ui, sans-serif; color: var(--text); }
+.pa-stickzone .pa-hint { position: absolute; left: 0; right: 0; top: 50%; margin-top: -7px; text-align: center; opacity: .28;
+  letter-spacing: .06em; text-transform: uppercase; pointer-events: none; transition: opacity .15s; }
+.pa-stickzone.on .pa-hint { opacity: 0; }
+.pa-base { position: absolute; border-radius: 50%; background: var(--glass); border: 1px solid var(--glass-border);
+  box-shadow: inset 0 2px 10px var(--shadow), 0 0 0 3px var(--glow); pointer-events: none; }
+.pa-base.hidden { display: none; }
+.pa-base .knob { position: absolute; left: 25%; top: 25%; width: 50%; height: 50%; border-radius: 50%;
+  background: var(--accent); box-shadow: 0 4px 14px var(--shadow), inset 0 1px 0 rgba(255, 255, 255, .35); }
+.pa-face svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; }
+.pa-face .pa-area { fill: rgba(255, 255, 255, .05); stroke: var(--glass-border); stroke-width: 1.5; stroke-linejoin: round;
+  transition: fill .18s ease-out; }
+.pa-face .pa-area.on { fill: var(--glow); transition: none; }
+.pa-face .pa-area.flash { animation: pa-flash .22s ease-out; }
+@keyframes pa-flash { from { fill: var(--accent); } }
+.pa-face .pa-letter { text-anchor: middle; dominant-baseline: central; fill: var(--text); opacity: .55; pointer-events: none; }
+.pa-face .pa-letter.on { opacity: 1; }
+.pa-face .pa-line { stroke: var(--accent); stroke-width: 3; stroke-dasharray: 6 5; }
+.pa-face .pa-handle { fill: var(--accent); stroke: var(--on-accent); stroke-width: 2; }
+.pa-face .pa-centre { fill: var(--on-accent); stroke: var(--accent); stroke-width: 4; }
+.pad.pa-tuning .pa-stickzone { border-style: solid; border-color: var(--accent); }
+.pad.pa-tuning .pb, .pad.pa-tuning .pad-badge { pointer-events: none; opacity: .3; }
+.pa-tunebar { left: 50%; top: 10px; transform: translateX(-50%); width: min(420px, calc(100% - 20px)); box-sizing: border-box;
+  padding: 10px 12px; border-radius: 16px; display: grid; gap: 8px; font-size: 13px; color: var(--text); z-index: 2; }
+.pa-tunebtns { display: flex; gap: 8px; justify-content: flex-end; }
+
 /* ---------- PIN (console asks for it) ---------- */
 .pin { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center;
   background: rgba(0, 0, 0, .35); padding: 16px; }
