@@ -49,6 +49,7 @@ from .streaming.encoder import create_encoder, scale_frame
 from .streaming.delta import DeltaEncoder, build_message
 from .streaming.rtc import RtcLib, RtcPeer
 from .streaming.websocket import OP_TEXT, WebSocket, accept_key
+from .streaming.window import FrameWindow
 from .system import priority
 from .system.discovery import local_ipv4_addresses, start_responder
 from .system.metrics import Ewma, RateCounter, SystemMetrics
@@ -199,6 +200,7 @@ class Client:
         self.unreliable = False  # frames over a channel that may lose them (WebRTC)
         self.rtc: RtcPeer | None = None
         self.unacked = collections.deque()  # (seq, time sent) of frames not confirmed yet
+        self.win: FrameWindow | None = None  # a room guest's own frame window (streaming/window.py)
         self.last_send = 0.0
         self.sent = RateCounter()
         self.e2e = Ewma(0.15)
@@ -530,7 +532,7 @@ class App:
             if c.live:   # its picture comes from Cloudflare: one copy for all of them
                 viewers += 1
                 continue
-            if c.inflight < self.settings.max_inflight:
+            if c.inflight < self.window(c):
                 self._send_frame(c, ef)
             else:
                 c.pending = ef  # newest wins; older pending frame is dropped
@@ -567,7 +569,13 @@ class App:
         if not c.ack_wait:
             c.ack_wait = c.last_send
         c.unacked.append((ef.seq, c.last_send))
+        if c.win is not None:
+            c.win.on_send(ef.seq, c.last_send, c.inflight)
         c.sent.add(len(data))
+
+    def window(self, c: Client) -> int:
+        """Frames this viewer may have unconfirmed: the setting, or a room guest's own window."""
+        return c.win.limit() if c.win is not None else self.settings.max_inflight
 
     def update_audio(self):
         codecs = {c.audio for c in self.clients.values() if c.streaming and c.audio}
@@ -588,10 +596,9 @@ class App:
                     pass
 
     def update_demand(self):
-        mx = self.settings.max_inflight
         streaming = [c for c in self.clients.values() if c.streaming]
         self.any_streaming = bool(streaming)
-        if any(c.inflight < mx for c in streaming):
+        if any(c.inflight < self.window(c) for c in streaming):
             self.demand.set()
         else:
             self.demand.clear()
@@ -738,6 +745,9 @@ class App:
             if isinstance(seq, int):
                 if seq > c.acked and msg.get("ok", True):
                     c.acked = seq
+                if c.win is not None:
+                    dms = msg.get("decode_ms")
+                    c.win.on_ack(seq, time.monotonic(), dms / 1000.0 if isinstance(dms, (int, float)) else 0.0)
                 # frames sent before this one and never confirmed were lost (WebRTC drops, never resends)
                 while c.unacked and c.unacked[0][0] <= seq:
                     c.unacked.popleft()
@@ -749,7 +759,7 @@ class App:
                 c.e2e.add(time.monotonic() * 1000.0 - tc)
             if isinstance(msg.get("decode_ms"), (int, float)):
                 c.decode.add(msg["decode_ms"])
-            if c.pending is not None and c.inflight < self.settings.max_inflight:
+            if c.pending is not None and c.inflight < self.window(c):
                 ef, c.pending = c.pending, None
                 self._send_frame(c, ef)
             self.update_demand()
@@ -766,7 +776,7 @@ class App:
             c.ack_wait = 0.0
             c.need_all = True
             self.force_frame = True
-            if self.last_frame is not None and c.inflight < self.settings.max_inflight and not c.live:
+            if self.last_frame is not None and c.inflight < self.window(c) and not c.live:
                 self._send_frame(c, self.last_frame)
             self.update_demand()
             self.update_audio()
@@ -850,15 +860,15 @@ class App:
             self.seat_guest(c, bool(msg.get("play")))
             return False
         if t in ("live_on", "live_off"):   # the page watches through Cloudflare, or stopped
-            c.live = t == "live_on" and self.live is not None and self.live.state == "live"
-            if c.live:
+            if t == "live_on" and self.watches_live(c) and self.live is not None and self.live.state == "live":
+                c.live = True
                 self.live.key_now()
-            else:
-                c.need_all = True
-            c.pending, c.inflight = None, 0
-            c.unacked.clear()
-            self.force_frame = True
-            self.update_demand()
+                c.pending, c.inflight = None, 0
+                c.unacked.clear()
+                self.force_frame = True
+                self.update_demand()
+            elif c.live or t == "live_off":
+                self.leave_live(c)
             return False
         if t == "room_leave":
             c.authed = False
@@ -1254,6 +1264,27 @@ class App:
                     c.live, c.need_all = False, True
         return self.live.info()
 
+    def watches_live(self, c: Client) -> bool:
+        """Who takes the picture from Cloudflare: room guests who only watch.
+
+        A player gets it from the console, with acks: Cloudflare hands every frame on to
+        the page on a reliable channel and nothing from the page reaches the console, so
+        when the guest's link carries less than the stream (4G, a far relay) the frames
+        wait in a queue at Cloudflare and the picture falls seconds behind the pad
+        (tools/remote_link_bench.py --path live). Over the WebSocket the console sends
+        only what the guest's link takes (streaming/window.py), always the newest frame."""
+        return c.guest and not c.friend and not c.player
+
+    def leave_live(self, c: Client) -> None:
+        """This page's picture comes from the WebSocket again: the next frame whole."""
+        c.live, c.need_all = False, True
+        c.pending, c.inflight = None, 0
+        c.unacked.clear()
+        if c.win is not None:
+            c.win.reset()
+        self.force_frame = True
+        self.update_demand()
+
     def broadcast_room(self):
         self.fill_seats()   # someone left or stopped playing: the next in line plays
         people = self.room_people()
@@ -1266,9 +1297,11 @@ class App:
         for c in list(self.clients.values()):
             if not c.authed or (c.local and not c.sid):
                 continue
+            if c.live and c.player:   # just got a pad: its picture comes from here now
+                self.leave_live(c)
             try:
                 c.ws.send_text(json.dumps({**base, "me": c.id, "owner": not c.guest,
-                                           **({"live": live} if c.guest and not c.friend else {})}))
+                                           **({"live": live} if self.watches_live(c) else {})}))
             except Exception:  # noqa: BLE001
                 pass
 
@@ -1579,7 +1612,7 @@ class App:
                 changed = True
             if changed:
                 c.inflight = len(c.unacked)
-                if c.pending is not None and c.inflight < self.settings.max_inflight:
+                if c.pending is not None and c.inflight < self.window(c):
                     ef, c.pending = c.pending, None
                     self._send_frame(c, ef)
                 self.update_demand()
@@ -1668,8 +1701,9 @@ class App:
                 self.broadcast_room()   # try Cloudflare again (live_tick)
             for c in list(self.clients.values()):
                 c.sent.roll()
-                # Lost ack watchdog: never stall forever.
-                if c.inflight and now - c.last_send > 1.0:
+                # Lost ack watchdog: never stall forever. A guest's acks come back slower
+                # (a round trip through the Funnel), and on its WebSocket nothing is lost: wait longer.
+                if c.inflight and now - c.last_send > (c.win.stall_s() if c.win is not None else 1.0):
                     c.inflight = 0
                     c.unacked.clear()
                     if c.pending is not None:
@@ -2122,6 +2156,7 @@ class App:
             c.local_ip = c.local_ip[7:]
         if guest:
             c.guest, c.local, c.key, c.authed = True, False, "", False
+            c.win = FrameWindow()
             c.link = {"kind": "internet", "label": "Internet"}
             c.device = ua_device(headers.get("user-agent", ""))
             fwd = headers.get("x-forwarded-for", "").split(",")[0].strip()
