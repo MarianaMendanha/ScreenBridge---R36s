@@ -51,46 +51,74 @@ def _in_rrect(x, y, X, Y, W, H, r):
     return (x - cx) ** 2 + (y - cy) ** 2 <= r * r
 
 
-def _logo_sample(u, v, a, b, bg):
-    """Colour of the logo at (u, v) in 0..64 units."""
+def _logo_shape(u, v):
+    """Where (u, v) falls in the logo, in 0..64 units: None outside it, else (t, alphas): the
+    gradient position and the white layers over it, in order. The same for every theme."""
     if not _in_rrect(u, v, 2, 2, 60, 60, 16):
-        return bg
+        return None
     t = ((u - 2) + (v - 2)) / 120
-    col = [a[i] + (b[i] - a[i]) * t for i in range(3)]
-
-    def over(c, alpha):
-        for i in range(3):
-            col[i] += (c - col[i]) * alpha
+    overs = []
     if v < 35:                                   # glass shine
-        over(255, 0.38 * (1 - (v - 2) / 33))
+        overs.append(0.38 * (1 - (v - 2) / 33))
     if not _in_rrect(u, v, 3.2, 3.2, 57.6, 57.6, 14.8):  # rim
-        over(255, 0.28)
+        overs.append(0.28)
     if _in_rrect(u, v, 9.5, 33.5, 21, 17, 5.1) and not _in_rrect(u, v, 12.5, 36.5, 15, 11, 2.1):
-        over(255, 1)                              # console (outline)
+        overs.append(1)                           # console (outline)
     elif _in_rrect(u, v, 30.5, 14.5, 23.5, 18, 4.2):
-        over(255, 1)                              # big screen
+        overs.append(1)                           # big screen
     else:
         for cx, cy, r, al in ((18.5, 29.2, 1.35, .7), (20.6, 23.6, 1.75, .85), (25.2, 19.6, 2.15, 1)):
             if (u - cx) ** 2 + (v - cy) ** 2 <= r * r:
-                over(255, al)
+                overs.append(al)
+    return t, tuple(overs)
+
+
+def _logo_sample(u, v, a, b, bg):
+    """Colour of the logo at (u, v) in 0..64 units."""
+    return _logo_color(_logo_shape(u, v), a, b, bg)
+
+
+def _logo_color(shape, a, b, bg):
+    if shape is None:
+        return bg
+    t, overs = shape
+    col = [a[i] + (b[i] - a[i]) * t for i in range(3)]
+    for alpha in overs:
+        for i in range(3):
+            col[i] += (255 - col[i]) * alpha
     return col
+
+
+@lru_cache(maxsize=4)
+def _logo_shapes(size: int, ss: int) -> tuple:
+    """Every sample of every pixel (ss x ss each), computed once for all themes."""
+    out = []
+    for y in range(size):
+        for x in range(size):
+            px_ = []
+            for sy in range(ss):
+                for sx in range(ss):
+                    u = (x + (sx + 0.5) / ss) * 64 / size
+                    v = (y + (sy + 0.5) / ss) * 64 / size
+                    px_.append(_logo_shape(u, v))
+            out.append(tuple(px_))
+    return tuple(out)
 
 
 @lru_cache(maxsize=16)
 def logo_rows(size: int, a: tuple, b: tuple, bg: tuple, ss: int = 4) -> tuple:
     """Anti-aliased (ss x ss supersampled) logo as BGRA rows, composited on bg."""
+    shapes = _logo_shapes(size, ss)
+    n = ss * ss
     rows = []
     for y in range(size):
         row = []
         for x in range(size):
             acc = [0.0, 0.0, 0.0]
-            for sy in range(ss):
-                for sx in range(ss):
-                    u = (x + (sx + 0.5) / ss) * 64 / size
-                    v = (y + (sy + 0.5) / ss) * 64 / size
-                    c = _logo_sample(u, v, a, b, bg)
-                    for i in range(3):
-                        acc[i] += c[i]
-            row.append(px(tuple(min(255, round(acc[i] / (ss * ss))) for i in range(3))))
+            for shape in shapes[y * size + x]:
+                c = _logo_color(shape, a, b, bg)
+                for i in range(3):
+                    acc[i] += c[i]
+            row.append(px(tuple(min(255, round(acc[i] / n)) for i in range(3))))
         rows.append(b"".join(row))
     return tuple(rows)

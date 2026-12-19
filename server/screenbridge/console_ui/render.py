@@ -59,6 +59,26 @@ def px(rgb) -> bytes:
 _mix = mix
 
 
+@lru_cache(maxsize=4)
+def _bloom(w: int, h: int, light: bool) -> tuple:
+    """The wallpaper's accent blooms (how much accent, per 4x4 block): the same for every theme,
+    so the exponentials are computed once and a new theme only blends colours."""
+    step = 4
+    out = []
+    for y in range(0, h, step):
+        ty = y / max(1, h - 1)
+        row = []
+        for x in range(0, w, step):
+            tx = x / max(1, w - 1)
+            k = math.exp(-((tx - 0.12) ** 2 + (ty - 0.08) ** 2) / 0.06) * (0.50 if light else 0.42)
+            k += math.exp(-((tx - 0.92) ** 2 + (ty - 0.88) ** 2) / 0.08) * (0.38 if light else 0.32)
+            if light:
+                k += math.exp(-((tx - 0.78) ** 2 + (ty - 0.16) ** 2) / 0.07) * 0.22
+            row.append(k)
+        out.append((ty, tuple(row)))
+    return tuple(out)
+
+
 @lru_cache(maxsize=8)
 def _wallpaper(w: int, h: int, bg: tuple, accent: tuple) -> bytes:
     """Flat colour field: a vertical wash plus accent blooms. Light themes get a
@@ -66,28 +86,27 @@ def _wallpaper(w: int, h: int, bg: tuple, accent: tuple) -> bytes:
     light = (bg[0] + bg[1] + bg[2]) / 3 > 180
     buf = bytearray(w * h * 4)
     step = 4
-    for y in range(0, h, step):
-        ty = y / max(1, h - 1)
+    ar, ag, ab = accent
+    y = 0
+    for ty, ks in _bloom(w, h, light):
         if light:
             base = _mix(bg, accent, 0.08 + 0.18 * (1 - ty))
             cap = 0.58
         else:
             base = _mix(bg, accent, 0.05 + 0.06 * (1 - ty))
             cap = 0.50
+        br, bgg, bb = base
+        dr, dg, db = ar - br, ag - bgg, ab - bb
         row = bytearray()
-        for x in range(0, w, step):
-            tx = x / max(1, w - 1)
-            k = math.exp(-((tx - 0.12) ** 2 + (ty - 0.08) ** 2) / 0.06) * (0.50 if light else 0.42)
-            k += math.exp(-((tx - 0.92) ** 2 + (ty - 0.88) ** 2) / 0.08) * (0.38 if light else 0.32)
-            if light:
-                k += math.exp(-((tx - 0.78) ** 2 + (ty - 0.16) ** 2) / 0.07) * 0.22
-            col = px(_mix(base, accent, min(cap, k)))
-            row += col * step
+        for k in ks:
+            t = min(cap, k)   # the same sums as mix(), inlined
+            row += bytes((int(bb + db * t), int(bgg + dg * t), int(br + dr * t), 255)) * step
         band = bytes(row[:w * 4])
         for dy in range(step):
             yy = y + dy
             if yy < h:
                 buf[yy * w * 4:(yy + 1) * w * 4] = band
+        y += step
     return bytes(buf)
 
 
