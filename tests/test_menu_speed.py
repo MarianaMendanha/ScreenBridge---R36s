@@ -1,4 +1,4 @@
-"""Console menu: the screens that keep painted pieces (cards, list lines, the frame around them)
+"""Console menu: the screens that keep painted pieces (cards, list lines, whole frames of Tema)
 must come out exactly as if everything were painted again on every press."""
 
 import os
@@ -167,6 +167,31 @@ class TestKeptPiecesLookTheSame(unittest.TestCase):
                         if rows:
                             ref_jpick_rows(a, ref)   # ...then the lines, painted straight
                         self.assertEqual(bytes(c.buf), bytes(ref.buf), (name, ap, n, sel))
+
+    def test_theme_screen(self):
+        a = app()
+        a.screen = "main"
+        a._open_pick("theme")
+        saved = dict(a.pick_saved)
+        c = Canvas(menu.W, menu.H)
+        a.draw(c)
+        for _ in range(3):   # a few frames painted ahead while the menu is still
+            self.assertTrue(a.prebake())
+        self.assertEqual((menu.BG, menu.ACCENT), (lambda p: (p["BG"], p["ACCENT"]))(
+            themes.palette("light" if a.pick_side else "dark", list(menu.THEMES)[a.pick_i])))
+        for action in ("down", "right", "down", "left", "up", "up", "up", "right", "down", "left"):
+            a.act(action)
+            a.draw(c)
+            ref = Canvas(menu.W, menu.H)
+            a._draw_full(ref)    # the same screen painted from scratch
+            self.assertEqual(bytes(c.buf), bytes(ref.buf), (action, a.pick_i, a.pick_side))
+        while a.prebake():
+            pass
+        self.assertEqual(len(a._pick_frames), 2 * len(menu.THEMES))
+        a.act("back")            # nothing chosen: the theme in use comes back, the frames go
+        self.assertEqual(a.screen, "main")
+        self.assertFalse(hasattr(a, "_pick_frames"))
+        self.assertEqual(menu.BG, themes.palette(saved["appearance"], saved["theme"])["BG"])
 
 
 if __name__ == "__main__":
