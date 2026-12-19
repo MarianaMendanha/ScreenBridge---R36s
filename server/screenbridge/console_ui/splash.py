@@ -133,6 +133,17 @@ class Splash:
         return c
 
 
+def opening_music_on() -> bool:
+    """X Ajustes > Som > Música de abertura (config/menu.json, "opening_music"): on by default."""
+    try:
+        import json
+        from .. import config as config_mod
+        p = config_mod.PROJECT_ROOT / "config" / "menu.json"
+        return bool(json.loads(p.read_text(encoding="utf-8")).get("opening_music", True))
+    except (OSError, ValueError, AttributeError, ImportError):
+        return True
+
+
 def boot(argv) -> int:
     """Window first, logo animation while the menu loads, then the menu in the same window."""
     t0 = time.perf_counter()
@@ -165,8 +176,16 @@ def boot(argv) -> int:
         done["t"] = time.perf_counter()
     th = threading.Thread(target=load, daemon=True)
     th.start()
+    disp.show(sp.frame(0.0, first=True))
+    disp.poll()
+    if opening_music_on():
+        try:
+            from . import ui_sound
+            ui_sound.opening()   # the jingle follows the animation: its clock starts right after
+        except Exception:  # noqa: BLE001 - a sound is never worth a failed start
+            pass
     start = time.perf_counter()
-    frames = 0
+    frames = 1
     while th.is_alive():
         t = time.perf_counter() - start
         disp.show(sp.frame(t, first=frames == 0))

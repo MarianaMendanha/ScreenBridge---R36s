@@ -2888,7 +2888,8 @@ class MenuApp:
             ("sys", "Console", sys_label),
             ("all", "Mostrar todos os jogos", "Sim" if self.g_all else "Não"),
             ("rescan", "Procurar jogos novos", "")]))
-        groups.append(("Som", [("music", "Música no lobby", "Sim" if self.lobby_music() else "Não")]))
+        groups.append(("Som", [("music", "Música no lobby", "Sim" if self.lobby_music() else "Não"),
+                               ("opening", "Música de abertura", "Sim" if self.opening_music() else "Não")]))
         return groups
 
     # -- the lobby's music (ui_sound.music): on by default, a setting in X Ajustes ------------
@@ -2905,17 +2906,35 @@ class MenuApp:
             return True
 
     def set_lobby_music(self, on: bool) -> None:
+        self._set_menu_pref("lobby_music", on)
+        self._music_pref = bool(on)
+
+    def opening_music(self) -> bool:
+        """The jingle with the opening animation (splash.py reads the same file): on by default."""
+        if self.demo:
+            return getattr(self, "_opening_demo", True)
+        try:
+            return bool(json.loads(self._menu_prefs_path().read_text(encoding="utf-8")).get("opening_music", True))
+        except (OSError, ValueError, AttributeError):
+            return True
+
+    def set_opening_music(self, on: bool) -> None:
+        if self.demo:
+            self._opening_demo = bool(on)
+            return
+        self._set_menu_pref("opening_music", on)
+
+    def _set_menu_pref(self, key: str, on: bool) -> None:
         p = self._menu_prefs_path()
         try:
             d = json.loads(p.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             d = {}
-        d["lobby_music"] = bool(on)
+        d[key] = bool(on)
         try:
             p.write_text(json.dumps(d), encoding="utf-8")
         except OSError:
             pass
-        self._music_pref = bool(on)
 
     def game_options(self, g) -> list:
         """(key, label, value) of the options panel, the rows that can be chosen, in order."""
@@ -3122,6 +3141,8 @@ class MenuApp:
                 self.scan_games(force=True)
             elif action in ("ok", "left", "right") and key == "music":
                 self.set_lobby_music(not self.lobby_music())
+            elif action in ("ok", "left", "right") and key == "opening":
+                self.set_opening_music(not self.opening_music())
             return True
         if action == "up" and n:
             self.g_sel = (self.g_sel - 1) % n

@@ -49,6 +49,8 @@ _NAV = {"move", "page"}                   # a new one cuts the previous, like a 
 _ALERTS = {"friend", "call"}              # a channel of their own: a blip never cuts them
 _ALERT_CHANNEL = 2
 _MUSIC_CHANNEL = 3
+_OPENING_CHANNEL = 4   # the opening jingle (splash.py): never cut by a blip or the lobby
+_CHANNELS = 5
 MUSIC = Path(__file__).resolve().parent / "music" / "lobby.wav"
 MUSIC_VOLUME = 0.42   # of the menu's volume: background, under the voices of a lobby
 _MIX_INIT_OGG = 0x10
@@ -112,7 +114,7 @@ class _Mixer:
         sdl.SDL_InitSubSystem(0x00000010)  # AUDIO
         if mix.Mix_OpenAudio(44100, _AUDIO_S16LSB, 2, 1024) != 0:
             return False
-        mix.Mix_AllocateChannels(4)
+        mix.Mix_AllocateChannels(_CHANNELS)
         mix.Mix_FadeInChannelTimed.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int]
         mix.Mix_FadeOutChannel.argtypes = [ctypes.c_int, ctypes.c_int]
         mix.Mix_Playing.argtypes = [ctypes.c_int]
@@ -275,6 +277,51 @@ class _Player:
 
 
 _player = _Player()
+
+OPENING = Path(__file__).resolve().parent / "music" / "opening.wav"   # scripts/make_jingle.py
+_opening_keep: list = []   # the mixer, so it stays open while the jingle plays
+
+
+def opening() -> bool:
+    """The opening jingle, at once (the splash starts its clock right after). Opens its own
+    SDL2_mixer (the menu's sounds open it again later: SDL_mixer counts the opens) on a
+    channel of its own; its loudness is in the file. Else aplay/paplay. False when silent."""
+    if os.environ.get("SB_MUTE") or not OPENING.is_file():
+        return False
+    try:
+        mix = ctypes.CDLL(ctypes.util.find_library("SDL2_mixer") or "libSDL2_mixer-2.0.so.0")
+        sdl = ctypes.CDLL(ctypes.util.find_library("SDL2") or "libSDL2-2.0.so.0")
+        mix.Mix_OpenAudio.argtypes = [ctypes.c_int, ctypes.c_uint16, ctypes.c_int, ctypes.c_int]
+        mix.Mix_AllocateChannels.argtypes = [ctypes.c_int]
+        mix.Mix_Volume.argtypes = [ctypes.c_int, ctypes.c_int]
+        mix.Mix_LoadWAV_RW.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        mix.Mix_LoadWAV_RW.restype = ctypes.c_void_p
+        mix.Mix_PlayChannel.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+        mix.Mix_PlayChannel.restype = ctypes.c_int
+        sdl.SDL_RWFromFile.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+        sdl.SDL_RWFromFile.restype = ctypes.c_void_p
+        sdl.SDL_InitSubSystem.argtypes = [ctypes.c_uint32]
+        sdl.SDL_InitSubSystem(0x00000010)  # AUDIO
+        if mix.Mix_OpenAudio(44100, _AUDIO_S16LSB, 2, 1024) == 0:
+            mix.Mix_AllocateChannels(_CHANNELS)   # the same count the menu's mixer asks for
+            rw = sdl.SDL_RWFromFile(str(OPENING).encode(), b"rb")
+            chunk = mix.Mix_LoadWAV_RW(rw, 1) if rw else None
+            if chunk:
+                mix.Mix_Volume(_OPENING_CHANNEL, _MAX_VOLUME * 60 // 100)   # what the menu's mixer sets later
+                if mix.Mix_PlayChannel(_OPENING_CHANNEL, ctypes.c_void_p(chunk), 0) >= 0:
+                    _opening_keep.extend((mix, sdl, chunk))
+                    return True
+    except (OSError, AttributeError):
+        pass
+    for tool in ("aplay", "paplay"):
+        if shutil.which(tool):
+            try:
+                subprocess.Popen([tool, "-q", str(OPENING)] if tool == "aplay" else [tool, str(OPENING)],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return True
+            except OSError:
+                return False
+    return False
 
 
 def play(name: str) -> None:
