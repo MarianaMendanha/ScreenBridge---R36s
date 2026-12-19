@@ -2711,7 +2711,41 @@ class MenuApp:
         self.dirty = True
         return True
 
+    def _pick_key(self, i: int | None = None, side: int | None = None) -> tuple:
+        """What the Tema screen looks like: the theme and side chosen, plus the top bar."""
+        fr = self.friends_store()
+        me = fr.me if fr else {}
+        return (self.pick_i % len(THEMES) if i is None else i, self.pick_side if side is None else side,
+                bool(self.st.get("running")), id(fr), str(me.get("avatar") or ""), me.get("nick"))
+
+    def _prebake_pick(self) -> bool:
+        """While nothing moves on the Tema screen: paint ONE whole frame the next press may show,
+        the neighbours first (up, down, the other side), then the rest. Ten frames in all."""
+        n = len(THEMES)
+        i, side = self.pick_i % n, self.pick_side
+        order = [((i - 1) % n, side), ((i + 1) % n, side), (i, 1 - side)]
+        order += [(j, s) for d in range(2, n) for j in ((i - d) % n, (i + d) % n) for s in (side, 1 - side)]
+        order += [((i - 1) % n, 1 - side), ((i + 1) % n, 1 - side)]
+        frames = self.__dict__.setdefault("_pick_frames", {})
+        for j, s in order:
+            key = self._pick_key(j, s)
+            if key in frames:
+                continue
+            saved = (self.pick_i, self.pick_side)
+            try:
+                self.pick_i, self.pick_side = j, s
+                self._preview_theme()
+                t = Canvas(W, H)
+                self._draw_full(t)
+                frames[key] = bytes(t.buf)
+            finally:
+                self.pick_i, self.pick_side = saved
+                self._preview_theme()
+            return True
+        return False
+
     def _close_pick(self, confirm: bool) -> None:
+        self.__dict__.pop("_pick_frames", None)   # ten whole frames: not kept after the screen
         if self.pick == "preset" and confirm:
             name = self._preset_choices()[self.pick_i]
             if name in PRESETS and name != (self.st.get("profile") or {}).get("preset"):
@@ -4002,6 +4036,15 @@ class MenuApp:
         if self.screen == "jpick" and self._quiet():
             self._draw_jpick_fast(c)
             return
+        if self.screen == "pick" and self.pick == "theme" and self._quiet():
+            key = self._pick_key()
+            frames = self.__dict__.setdefault("_pick_frames", {})
+            if key in frames:
+                c.buf[:] = frames[key]
+            else:
+                self._draw_full(c)
+                frames[key] = bytes(c.buf)
+            return
         if self.screen == "together" and self._quiet():
             # three cards that only change with the choice: one painted frame per card, then copies
             key = self._jj_key(self.j_sel)
@@ -4524,6 +4567,8 @@ class MenuApp:
             return self._prebake_jj(range(len(together.CARDS)))
         if self.screen in ("gplay", "lmore", "join"):   # the cards the next up/down will copy
             return gamemenu.prebake()
+        if self.screen == "pick" and self.pick == "theme" and self._quiet():
+            return self._prebake_pick()
         if self.screen != "main" or self.moving() or self.busy or self.slide:
             return False
         _sx, _sy, _sw, _sh, _ix, _iy, iw, ih, _clip = self._sheet_geom()
