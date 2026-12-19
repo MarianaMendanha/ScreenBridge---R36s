@@ -30,6 +30,8 @@ def main():
     ap.add_argument("--presses", type=int, default=24)
     ap.add_argument("--sdl", action="store_true", help="show each frame in a window")
     ap.add_argument("--screens", default="gplay,lmore,join,jinv,jpick")
+    ap.add_argument("--idle", action="store_true",
+                    help="after opening, let the menu use its still time (prebake) before the presses")
     a = ap.parse_args()
     from screenbridge.console_ui import __main__ as m, ui_sound
     from screenbridge.console_ui.render import Canvas
@@ -66,6 +68,9 @@ def main():
         t = time.perf_counter()
         frame()
         first_open = (time.perf_counter() - t) * 1000.0
+        if a.idle:
+            while app.prebake():
+                pass
         ts = []
         for i in range(a.presses):
             t = time.perf_counter()
