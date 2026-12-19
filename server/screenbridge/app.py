@@ -860,15 +860,15 @@ class App:
             self.seat_guest(c, bool(msg.get("play")))
             return False
         if t in ("live_on", "live_off"):   # the page watches through Cloudflare, or stopped
-            c.live = t == "live_on" and self.live is not None and self.live.state == "live"
-            if c.live:
+            if t == "live_on" and self.watches_live(c) and self.live is not None and self.live.state == "live":
+                c.live = True
                 self.live.key_now()
-            else:
-                c.need_all = True
-            c.pending, c.inflight = None, 0
-            c.unacked.clear()
-            self.force_frame = True
-            self.update_demand()
+                c.pending, c.inflight = None, 0
+                c.unacked.clear()
+                self.force_frame = True
+                self.update_demand()
+            elif c.live or t == "live_off":
+                self.leave_live(c)
             return False
         if t == "room_leave":
             c.authed = False
@@ -1264,6 +1264,27 @@ class App:
                     c.live, c.need_all = False, True
         return self.live.info()
 
+    def watches_live(self, c: Client) -> bool:
+        """Who takes the picture from Cloudflare: room guests who only watch.
+
+        A player gets it from the console, with acks: Cloudflare hands every frame on to
+        the page on a reliable channel and nothing from the page reaches the console, so
+        when the guest's link carries less than the stream (4G, a far relay) the frames
+        wait in a queue at Cloudflare and the picture falls seconds behind the pad
+        (tools/remote_link_bench.py --path live). Over the WebSocket the console sends
+        only what the guest's link takes (streaming/window.py), always the newest frame."""
+        return c.guest and not c.friend and not c.player
+
+    def leave_live(self, c: Client) -> None:
+        """This page's picture comes from the WebSocket again: the next frame whole."""
+        c.live, c.need_all = False, True
+        c.pending, c.inflight = None, 0
+        c.unacked.clear()
+        if c.win is not None:
+            c.win.reset()
+        self.force_frame = True
+        self.update_demand()
+
     def broadcast_room(self):
         self.fill_seats()   # someone left or stopped playing: the next in line plays
         people = self.room_people()
@@ -1276,9 +1297,11 @@ class App:
         for c in list(self.clients.values()):
             if not c.authed or (c.local and not c.sid):
                 continue
+            if c.live and c.player:   # just got a pad: its picture comes from here now
+                self.leave_live(c)
             try:
                 c.ws.send_text(json.dumps({**base, "me": c.id, "owner": not c.guest,
-                                           **({"live": live} if c.guest and not c.friend else {})}))
+                                           **({"live": live} if self.watches_live(c) else {})}))
             except Exception:  # noqa: BLE001
                 pass
 

@@ -279,6 +279,53 @@ class TestRoomSeats(unittest.TestCase):
         self.assertFalse(g2.live)
         self.assertTrue(g2.need_all)
 
+    def test_players_take_the_picture_from_here(self):
+        """Cloudflare never slows down for one page: a player's frames come over the
+        WebSocket with acks, so they never queue up behind the pad."""
+        app = self.app
+
+        class Pub:
+            state, viewers, offered, keyed = "live", 0, [], 0
+
+            def offer(self, ef):
+                self.offered.append(ef.seq)
+
+            def key_now(self):
+                self.keyed += 1
+
+            def info(self):
+                return {"hub": "h", "watch": "w"}
+
+            def start(self):
+                pass
+        app.live = Pub()
+        app.guest_port = 1
+        ana, bia = self.add("Ana", 2, "ka"), self.add("Bia", 0, "kb", watch=True)
+        for g in (ana, bia):
+            g.streaming = True
+        app.broadcast_room()
+        self.assertNotIn("live", ana.ws.out[-1])         # a player is not told to use Cloudflare
+        self.assertEqual(bia.ws.out[-1]["live"], {"hub": "h", "watch": "w"})
+        app.guest_message(ana, {"t": "live_on"})         # an old page asks anyway: no
+        self.assertFalse(ana.live)
+        app.guest_message(bia, {"t": "live_on"})
+        self.assertTrue(bia.live)
+        # Bia takes a pad: back on the WebSocket at once, the next frame whole
+        app.guest_message(bia, {"t": "room_seat", "play": True})
+        self.assertTrue(bia.player)
+        self.assertFalse(bia.live)
+        self.assertTrue(bia.need_all)
+        self.assertNotIn("live", bia.ws.out[-1])
+        from screenbridge.app import EncodedFrame
+        ef = EncodedFrame(8, [], 4, 4, 0.0)
+        ef._msgs[-1] = b"x"
+        app.publish(ef)
+        self.assertEqual(app.live.viewers, 0)           # nobody on Cloudflare: nothing goes there
+        self.assertEqual(len(bia.ws.bin), 1)
+        # and back to watching: Cloudflare again
+        app.guest_message(bia, {"t": "room_seat", "play": False})
+        self.assertEqual(bia.ws.out[-1]["live"], {"hub": "h", "watch": "w"})
+
 
 if __name__ == "__main__":
     unittest.main()
