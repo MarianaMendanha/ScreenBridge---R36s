@@ -8,7 +8,8 @@ as the main loop. With --sdl the frame is also shown in a window (SDL2), as on t
     cd server && python3 ../tools/menu_nav_bench.py --sdl        # Mac, in a window
 
 Screens: gplay (A on a game for several players: "como jogar"), lmore (the lobby's "Chamar mais
-gente", Y), join (Início › Entrar numa partida), jinv (Convites recebidos).
+gente", Y), join (Início › Entrar numa partida), jinv (Convites recebidos), jpick (Chamar amigos:
+marcar quem convidar).
 Nothing is written and nothing is sent; the menu's sounds are muted."""
 import argparse
 import os
@@ -28,7 +29,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--presses", type=int, default=24)
     ap.add_argument("--sdl", action="store_true", help="show each frame in a window")
-    ap.add_argument("--screens", default="gplay,lmore,join,jinv")
+    ap.add_argument("--screens", default="gplay,lmore,join,jinv,jpick")
     a = ap.parse_args()
     from screenbridge.console_ui import __main__ as m, ui_sound
     from screenbridge.console_ui.render import Canvas
@@ -42,6 +43,8 @@ def main():
     rows = [("call:a", "Ana quer jogar Mario Kart 64"), ("call:b", "Beto quer jogar Contra"),
             ("call:c", "Caio quer jogar Crash Bash")]
     app.invite_rows = lambda: rows
+    friends = [("f1", "Ana", "online"), ("f2", "Beto", "online"), ("f3", "Caio", "away"), ("f4", "Duda", "off")]
+    app.online_friends = lambda: friends
     game = next(g for g in m.GAMES_DEMO if g["players"] >= 4)
 
     def frame():
@@ -56,6 +59,8 @@ def main():
         app.screen = "games"
         if screen == "gplay":
             app.open_play(game)
+        elif screen == "jpick":
+            app.screen, app.j_game, app.j_marks, app.j_psel = "jpick", game, {"f2"}, 0
         else:
             app.screen = screen
         t = time.perf_counter()
