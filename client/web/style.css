@@ -772,3 +772,9 @@ body.idle .lobby-back, body.immersive .lobby-back { top: calc(env(safe-area-inse
 .invite.open .invite-acts { display: flex; gap: 8px; padding: 0 12px 6px; }
 .invite.open small { display: block; padding: 0 12px 10px; font-size: 11px; opacity: .6; }
 .invite-acts button { flex: 1; }
+
+/* "Qualidade da imagem": the four fine settings folded under "Ajuste fino" */
+.profile-hint { color: var(--text); }
+details.advanced { margin: 4px 0 10px; }
+details.advanced > summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 6px 0; list-style-position: inside; }
+details.advanced[open] > summary { margin-bottom: 4px; }

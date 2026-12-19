@@ -933,6 +933,43 @@
     $("in-scale").value = String(s.scale);
     $("in-inflight").value = String(Math.min(3, s.max_inflight));
     if (s.audio) { $("in-audio").value = s.audio; audioMode = s.audio; updateAudio(); }
+    showProfile();
+  }
+  // "Qualidade da imagem": three ready mixes of the four fine settings, explained in plain words.
+  // Frame sizes measured on the R36S with an N64 game (see docs/releases); they move with the game.
+  const PROFILES = {
+    max: { quality: 85, subsampling: "444", scale: 1, fps: 30,
+      hint: "A imagem mais nítida. Ideal no cabo ou na rede de casa. Pela internet (4G, Sala online) cada imagem fica grande e a tela de quem está longe trava e atrasa." },
+    default: { quality: 80, subsampling: "420", scale: 1, fps: 30,
+      hint: "O ajuste de fábrica. Imagem boa na rede de casa. Pela internet ainda pode travar se a conexão de quem está longe for fraca." },
+    internet: { quality: 70, subsampling: "420", scale: 1, fps: 30,
+      hint: "Recomendada para jogar com alguém pela internet: imagens com cerca de metade do tamanho da Máxima, então chegam mais rápido. Na tela do celular quase não se nota diferença; num PC ou iPad grande as cores ficam um pouco menos limpas." },
+    light: { quality: 60, subsampling: "420", scale: 0.5, fps: 30,
+      hint: "Para internet fraca. Imagens bem pequenas (cerca de 1/6 da Máxima), então chega mais fluida e com menos atraso, mas fica visivelmente borrada em tela grande." },
+  };
+  const CUSTOM_HINT = "Ajuste próprio, feito no Ajuste fino. Escolha uma das opções para voltar a um ajuste pronto.";
+  function currentProfile() {
+    const q = +$("in-quality").value, sub = $("in-subsampling").value, sc = +$("in-scale").value, fps = +$("in-fps").value;
+    for (const [k, p] of Object.entries(PROFILES))
+      if (p.quality === q && p.subsampling === sub && p.scale === sc && p.fps === fps) return k;
+    return "custom";
+  }
+  function showProfile() {
+    const k = currentProfile();
+    $("in-profile").value = k;
+    $("in-profile").querySelector('option[value="custom"]').hidden = k !== "custom";
+    $("profile-hint").textContent = k === "custom" ? CUSTOM_HINT : PROFILES[k].hint;
+    if (k === "custom") $("img-advanced").open = true;
+  }
+  function useProfile(k) {
+    const p = PROFILES[k];
+    if (!p) return;
+    $("in-quality").value = p.quality; $("out-quality").textContent = p.quality;
+    $("in-subsampling").value = p.subsampling;
+    $("in-scale").value = String(p.scale);
+    $("in-fps").value = String(p.fps);
+    showProfile();
+    pushSettings();
   }
   function pushSettings() {
     send({ t: "settings", quality: +$("in-quality").value, fps: +$("in-fps").value,
@@ -1017,6 +1054,9 @@
   for (const ev of ["pointerdown", "pointerup", "touchend", "click", "keydown"]) document.addEventListener(ev, audioUnlock, { passive: true, capture: true });
   $("in-quality").addEventListener("input", () => { $("out-quality").textContent = $("in-quality").value; });
   for (const id of ["in-quality", "in-fps", "in-scale", "in-inflight", "in-subsampling", "in-delta", "in-audio"]) $(id).addEventListener("change", pushSettings);
+  for (const id of ["in-quality", "in-fps", "in-scale", "in-subsampling"]) $(id).addEventListener("change", showProfile);
+  $("in-profile").addEventListener("change", () => useProfile($("in-profile").value));
+  showProfile();
   const LOOK_HINTS = {
     sharp: "Nítida amplia a imagem do console sem borrar e realça um pouco as cores.",
     smooth: "Suave amplia com borda macia (pode borrar um pouco).",
