@@ -433,6 +433,33 @@ def stamp_mid(c, x, cy, text, size, fg, bg, max_w=None, align="left") -> int:
     return c.stamp(int(x), int(round(cy - ink_mid(size, text))), text, size, fg, bg, align=align)
 
 
+_SWATCHES: dict = {}
+
+
+def _light_swatch(name: str, bw: int, bh: int) -> list:
+    """The gradient of a light theme's swatch, on that theme's BG, as rows (painted once:
+    pixel by pixel it took most of a press on the Tema screen)."""
+    key = (name, bw, bh)
+    rows = _SWATCHES.get(key)
+    if rows is None:
+        p = themes.palette("light", name)
+        a = mix(p["ACCENT"], (255, 255, 255), 0.35)
+        b = mix(p["LOGO"][1], (0, 0, 0), 0.20)
+        r = 6
+        t = Canvas(bw, bh)
+        t.fill(p["BG"])
+        for j in range(bh):
+            for i in range(bw):
+                dx = r - min(i, bw - 1 - i) - 0.5
+                dy = r - min(j, bh - 1 - j) - 0.5
+                if dx > 0 and dy > 0 and dx * dx + dy * dy > r * r:
+                    continue  # rounded corner
+                t.rect(i, j, 1, 1, mix(a, b, (i / (bw - 1) + j / (bh - 1)) / 2))
+        rows = [bytes(t.buf[y * t.pitch:(y + 1) * t.pitch]) for y in range(bh)]
+        _SWATCHES[key] = rows
+    return rows
+
+
 class MenuApp:
     def __init__(self, ctl: Controller, demo: bool = False):
         self.ctl = ctl
@@ -4291,17 +4318,7 @@ class MenuApp:
             # a light panel is white on white: show the theme's own gradient (logo colours) instead
             # diagonal, from the accent lightened ~35% to the deepest logo colour darkened ~20%,
             # so the change of colour shows even at this size
-            a = mix(p["ACCENT"], (255, 255, 255), 0.35)
-            b = mix(p["LOGO"][1], (0, 0, 0), 0.20)
-            bw, bh, r = w // 2, h - 16, 6
-            x0, y0 = x + 8, y + 8
-            for j in range(bh):
-                for i in range(bw):
-                    dx = r - min(i, bw - 1 - i) - 0.5
-                    dy = r - min(j, bh - 1 - j) - 0.5
-                    if dx > 0 and dy > 0 and dx * dx + dy * dy > r * r:
-                        continue  # rounded corner
-                    c.rect(x0 + i, y0 + j, 1, 1, mix(a, b, (i / (bw - 1) + j / (bh - 1)) / 2))
+            c.blit(x + 8, y + 8, _light_swatch(name, w // 2, h - 16))
         else:
             c.round_rect(x + 8, y + 8, w // 2, h - 16, p["PANEL"], 6)
             c.round_rect(x + 8, y + h - 16, 28, 8, p["ACCENT"], 4)
