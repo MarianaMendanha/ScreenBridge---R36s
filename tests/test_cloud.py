@@ -79,9 +79,40 @@ class TestCloud(unittest.TestCase):
         self.assertTrue(a.request(b.me()["code"])["pending"])
         self.assertEqual([x["nick"] for x in b.state()["incoming"]], ["Mariana"])
         b.answer(a.me()["id"], True)
-        b.heartbeat("Mario Kart")
+        # what presence.py sends (0.2.27+): {name, system}; the hub answers {name, system, players}
+        b.heartbeat({"name": "Mario Kart", "system": "n64"})
         f = a.state()["friends"]
-        self.assertEqual([(x["nick"], x["online"], x["game"]) for x in f], [("Lucas", True, "Mario Kart")])
+        self.assertEqual([(x["nick"], x["online"], x["game"]) for x in f],
+                         [("Lucas", True, {"name": "Mario Kart", "system": "n64", "players": 0})])
+
+    def test_playing_through_presence_then_cleared(self):
+        """'Mostrar o que estou jogando' end to end: Presence (the console's server) -> hub -> friend."""
+        from screenbridge.presence import Presence
+        a, b = self.console("Mariana"), self.console("Lucas")
+        self.befriend(a, b)
+
+        class Store:  # friends.json of b, with "Mostrar o que estou jogando" on
+            show = True
+
+            def reload(self):
+                return {"me": {"show_game": self.show}}
+
+        store, game = Store(), {"name": "Contra", "system": "nes"}
+        p = Presence(store, lambda: b, probe=lambda: game)
+
+        def seen():
+            return [(x["online"], x["game"]) for x in a.state()["friends"]]
+
+        p.tick()
+        self.assertEqual(seen(), [(True, {"name": "Contra", "system": "nes", "players": 0})])
+        game = None            # the game ended
+        p.tick()
+        self.assertEqual(seen(), [(True, "")])
+        store.show, game = False, {"name": "Contra", "system": "nes"}
+        p.tick()               # off: the hub never hears the game
+        self.assertEqual(seen(), [(True, "")])
+        b.heartbeat("Contra")  # a bare name (before 0.2.27) is not a game
+        self.assertEqual(seen(), [(True, "")])
 
     def test_invite_then_buttons_through_the_hub(self):
         a, b = self.console("Host"), self.console("Guest")
