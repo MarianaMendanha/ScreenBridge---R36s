@@ -4461,6 +4461,8 @@ class MenuApp:
             return self._prebake_games()
         if self.screen == "together" and self._quiet():
             return self._prebake_jj(range(len(together.CARDS)))
+        if self.screen in ("gplay", "lmore", "join"):   # the cards the next up/down will copy
+            return gamemenu.prebake()
         if self.screen != "main" or self.moving() or self.busy or self.slide:
             return False
         _sx, _sy, _sw, _sh, _ix, _iy, iw, ih, _clip = self._sheet_geom()

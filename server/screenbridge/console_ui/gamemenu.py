@@ -94,6 +94,7 @@ def cards_box(n: int, top: int, bottom: int) -> list:
 
 _CARDS: dict = {}   # one card, painted, as rows to copy: (card, on, size, text, palette) -> rows
 _SNAPS: dict = {}   # one screen without its cards: key -> the whole frame's bytes
+_LAST: list = []    # the cards last shown (cards, boxes, P, fill), for prebake()
 
 
 def _pal(P: dict) -> tuple:
@@ -124,12 +125,16 @@ def _paint_card(c: Canvas, card, on: bool, x: int, y: int, w: int, h: int, P: di
         c.text(tx, ty + 24 + j * 18, line, 14, mix(bg, P["TEXT"], 0.5 if off else 0.8), bg)
 
 
+def _card_key(card, on: bool, w: int, h: int, P: dict, fill: dict) -> tuple:
+    k = card["key"]
+    return (k, card["title"], card["icon"], card["rgb"], card["chip"], card["text"].format(**fill),
+            fill.get("chip:" + k, ""), bool(fill.get("off:" + k)), on, w, h, _pal(P))
+
+
 def card_rows(card, on: bool, w: int, h: int, P: dict, fill: dict) -> list:
     """The card painted once on the screen's flat BG, then copied: an up/down costs two copies
     instead of the text of four cards drawn letter by letter (~0.3 s on the console)."""
-    k = card["key"]
-    key = (k, card["title"], card["icon"], card["rgb"], card["chip"], card["text"].format(**fill),
-           fill.get("chip:" + k, ""), bool(fill.get("off:" + k)), on, w, h, _pal(P))
+    key = _card_key(card, on, w, h, P, fill)
     rows = _CARDS.get(key)
     if rows is None:
         if len(_CARDS) >= 24:
@@ -145,9 +150,25 @@ def card_rows(card, on: bool, w: int, h: int, P: dict, fill: dict) -> list:
 def draw_cards(c: Canvas, cards, sel: int, boxes, P: dict, fill: dict | None = None) -> None:
     """Every card on the flat P["BG"] the screen was filled with."""
     fill = fill or {}
+    _LAST[:] = [(cards, boxes, P, fill)]
     for i, card in enumerate(cards):
         x, y, w, h = boxes[i]
         c.blit(x, y, card_rows(card, i == sel, w, h, P, fill))
+
+
+def prebake() -> bool:
+    """While nothing moves: paint ONE card (selected or not) of the screen shown that the next
+    up/down will need, so even the first press is only copies. True if it painted one."""
+    if not _LAST:
+        return False
+    cards, boxes, P, fill = _LAST[0]
+    for on in (True, False):
+        for i, card in enumerate(cards):
+            _x, _y, w, h = boxes[i]
+            if _card_key(card, on, w, h, P, fill) not in _CARDS:
+                card_rows(card, on, w, h, P, fill)
+                return True
+    return False
 
 
 def _chrome(c: Canvas, key: tuple, paint) -> None:
