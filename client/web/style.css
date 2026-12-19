@@ -665,7 +665,13 @@ body.phone-land.gp-on #status::after { content: none; }
 .lb-seat { flex: 1 1 0; max-width: 128px; min-height: 168px; position: relative; display: flex; flex-direction: column;
   align-items: center; justify-content: center; gap: 6px; padding: 30px 6px 12px; border-radius: 16px;
   background: rgba(255, 255, 255, .06); border: 2px solid var(--pc); text-align: center; }
-.lb-seat.free { border-style: dashed; border-color: color-mix(in srgb, var(--pc) 55%, transparent); background: rgba(255, 255, 255, .03); }
+.lb-seat.free { border-color: transparent; background: rgba(255, 255, 255, .03); }
+/* a free seat's dashed outline (lobby.js): an SVG rect over the border, centered on it, with the
+   same curve as the card (16px outside, 15px at the middle of the 2px border), so the dashes
+   run around the corners too */
+.lb-ring { position: absolute; top: -1px; left: -1px; width: calc(100% + 2px); height: calc(100% + 2px);
+  overflow: visible; pointer-events: none; }
+.lb-ring rect { fill: none; stroke: color-mix(in srgb, var(--pc) 55%, transparent); stroke-width: 2; stroke-dasharray: 7 5; }
 .lb-seat.me { box-shadow: 0 0 0 3px color-mix(in srgb, var(--pc) 35%, transparent); }
 .lb-seat b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lb-seat small { color: var(--muted); }

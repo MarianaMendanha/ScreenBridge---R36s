@@ -8,6 +8,7 @@
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
+  const SVG = "http://www.w3.org/2000/svg";
   const COLORS = ["", "#ec4899", "#3b82f6", "#22c55e", "#eab308"];
   let box = null, back = null, hidden = false, last = null, rects = new Map();
 
@@ -108,7 +109,15 @@
       } else {
         const ph = document.createElement("span"); ph.className = "lb-free"; ph.textContent = "+";
         const sub = document.createElement("small"); sub.className = "lb-wait"; sub.textContent = "esperando";
-        card.append(ph, sub);
+        // the dashed outline is drawn by an SVG rect with the card's own corner radius: a CSS
+        // dashed border loses its dashes on the curves (Safari draws the corners almost bare)
+        const ring = document.createElementNS(SVG, "svg");
+        ring.setAttribute("class", "lb-ring");
+        ring.setAttribute("aria-hidden", "true");
+        const rect = document.createElementNS(SVG, "rect");
+        for (const [k, v] of [["width", "100%"], ["height", "100%"], ["rx", "15"], ["ry", "15"]]) rect.setAttribute(k, v);
+        ring.appendChild(rect);
+        card.append(ring, ph, sub);
       }
       seats.appendChild(card);
     }
