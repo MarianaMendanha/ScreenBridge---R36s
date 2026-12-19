@@ -683,6 +683,17 @@ body.phone-land.gp-on #status::after { content: none; }
 .lb-strip .lb-av { width: 34px; height: 34px; font-size: 16px; }
 .lobby footer { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 16px; }
 .lb-start:disabled { opacity: .5; }
+/* the lobby hidden with "Ver o jogo" while the console still waits in it: one tap brings it back */
+.lobby-back { position: fixed; z-index: 29; left: 50%; top: calc(env(safe-area-inset-top) + 76px); transform: translateX(-50%);
+  display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 16px; border-radius: 999px;
+  color: var(--on-accent); background: var(--accent); border: 0; font: inherit; font-size: 14px; font-weight: 600;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .45); cursor: pointer; white-space: nowrap; animation: lb-pop .25s ease; }
+.lobby-back.hidden { display: none; }
+.lb-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; animation: lb-pulse 1.4s ease-in-out infinite; }
+@keyframes lb-pulse { 50% { opacity: .3; } }
+@keyframes lb-pop { from { opacity: 0; transform: translate(-50%, -8px); } }
+body.phone-land .lobby-back { top: calc(env(safe-area-inset-top) + 10px); }
+body.idle .lobby-back, body.immersive .lobby-back { top: calc(env(safe-area-inset-top) + 12px); }
 
 /* ---------- a friend's invitation (invites.js): bottom right, a click opens it ---------- */
 .invite { position: fixed; right: 16px; bottom: 16px; z-index: 30; width: min(320px, calc(100% - 32px));

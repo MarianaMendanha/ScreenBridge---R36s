@@ -2,12 +2,18 @@
    a strip of the people watching, and the moves between them.
    Guests: ↑ (or the arrow key) takes a free seat, ↓ goes to watch.
    The owner's page: "Começar" once enough players are in (the console opens the game).
-   An avatar that changes place flies there, growing or shrinking (FLIP, ~350 ms). */
+   An avatar that changes place flies there, growing or shrinking (FLIP, ~350 ms).
+   "Ver o jogo" hides it; while the console's lobby is still open a pill under the bar
+   ("Voltar ao lobby") brings it back in one tap. */
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
   const COLORS = ["", "#ec4899", "#3b82f6", "#22c55e", "#eab308"];
-  let box = null, hidden = false, last = null, rects = new Map();
+  let box = null, back = null, hidden = false, last = null, rects = new Map();
+
+  // the pill shows only while the console is in a lobby that this page has hidden
+  function syncBack() { if (back) back.classList.toggle("hidden", !(last && hidden)); }
+  function show() { hidden = false; if (last) box.classList.remove("hidden"); syncBack(); }
 
   function build() {
     box = document.createElement("section");
@@ -25,7 +31,14 @@
         <button type="button" class="btn primary lb-start"></button>
       </footer>`;
     document.body.appendChild(box);
-    box.querySelector(".lb-hide").addEventListener("click", () => { hidden = true; box.classList.add("hidden"); });
+    back = document.createElement("button");
+    back.type = "button";
+    back.id = "lobby-back";
+    back.className = "lobby-back hidden";
+    back.innerHTML = `<span class="lb-dot" aria-hidden="true"></span>Voltar ao lobby`;
+    back.addEventListener("click", show);
+    document.body.appendChild(back);
+    box.querySelector(".lb-hide").addEventListener("click", () => { hidden = true; box.classList.add("hidden"); syncBack(); });
     box.querySelector(".lb-up").addEventListener("click", () => window.SB.send({ t: "room_seat", play: true }));
     box.querySelector(".lb-down").addEventListener("click", () => window.SB.send({ t: "room_seat", play: false }));
     box.querySelector(".lb-start").addEventListener("click", () => window.SB.send({ t: "lobby_start" }));
@@ -67,7 +80,7 @@
   function render(st) {
     if (!box) build();
     const lb = st.lobby;
-    if (!lb) { box.classList.add("hidden"); last = null; hidden = false; rects = new Map(); return; }
+    if (!lb) { box.classList.add("hidden"); last = null; hidden = false; rects = new Map(); syncBack(); return; }
     if (!last || last.lobby.game !== lb.game) hidden = false;
     last = st;
     const people = st.people || [];
@@ -111,8 +124,9 @@
     start.disabled = miss > 0;
     start.textContent = miss ? (miss === 1 ? "Falta 1 jogador" : `Faltam ${miss} jogadores`) : `Começar com ${seated}`;
     if (!hidden) box.classList.remove("hidden");
+    syncBack();
     flip();
   }
 
-  window.SBlobby = { render, show() { hidden = false; if (last) box.classList.remove("hidden"); } };
+  window.SBlobby = { render, show };
 })();
