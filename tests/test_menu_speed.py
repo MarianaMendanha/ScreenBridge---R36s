@@ -10,7 +10,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
 
 from screenbridge.console_ui import __main__ as menu  # noqa: E402
 from screenbridge.console_ui import gamemenu, theme as themes  # noqa: E402
-from screenbridge.console_ui.render import Canvas, mix  # noqa: E402
+from screenbridge.console_ui import render  # noqa: E402
+from screenbridge.console_ui.render import Canvas, mix, px  # noqa: E402
+import math  # noqa: E402
 
 THEMES = [(name, ap) for name in list(themes._TINTS)[:3] for ap in ("dark", "light")]
 
@@ -75,6 +77,73 @@ def ref_jpick_rows(a, c):
         label = {"online": "online", "away": "fora agora", "off": "desligado"}.get(pres, "…")
         c.text(menu.W - 32, y + 10, label, 14, menu.OK if pres == "online" else menu.MUTED, bg, align="right")
         y += 44
+
+
+def ref_wallpaper(w, h, bg, accent):
+    """The wallpaper computed point by point, as up to 0.2.39."""
+    light = (bg[0] + bg[1] + bg[2]) / 3 > 180
+    buf = bytearray(w * h * 4)
+    step = 4
+    for y in range(0, h, step):
+        ty = y / max(1, h - 1)
+        base = mix(bg, accent, (0.08 + 0.18 * (1 - ty)) if light else (0.05 + 0.06 * (1 - ty)))
+        cap = 0.58 if light else 0.50
+        row = bytearray()
+        for x in range(0, w, step):
+            tx = x / max(1, w - 1)
+            k = math.exp(-((tx - 0.12) ** 2 + (ty - 0.08) ** 2) / 0.06) * (0.50 if light else 0.42)
+            k += math.exp(-((tx - 0.92) ** 2 + (ty - 0.88) ** 2) / 0.08) * (0.38 if light else 0.32)
+            if light:
+                k += math.exp(-((tx - 0.78) ** 2 + (ty - 0.16) ** 2) / 0.07) * 0.22
+            row += px(mix(base, accent, min(cap, k))) * step
+        band = bytes(row[:w * 4])
+        for dy in range(step):
+            if y + dy < h:
+                buf[(y + dy) * w * 4:(y + dy + 1) * w * 4] = band
+    return bytes(buf)
+
+
+def ref_logo_sample(u, v, a, b, bg):
+    """The logo's colour at (u, v), as up to 0.2.39."""
+    if not themes._in_rrect(u, v, 2, 2, 60, 60, 16):
+        return bg
+    t = ((u - 2) + (v - 2)) / 120
+    col = [a[i] + (b[i] - a[i]) * t for i in range(3)]
+
+    def over(c, alpha):
+        for i in range(3):
+            col[i] += (c - col[i]) * alpha
+    if v < 35:                                   # glass shine
+        over(255, 0.38 * (1 - (v - 2) / 33))
+    if not themes._in_rrect(u, v, 3.2, 3.2, 57.6, 57.6, 14.8):  # rim
+        over(255, 0.28)
+    if themes._in_rrect(u, v, 9.5, 33.5, 21, 17, 5.1) and not themes._in_rrect(u, v, 12.5, 36.5, 15, 11, 2.1):
+        over(255, 1)                              # console (outline)
+    elif themes._in_rrect(u, v, 30.5, 14.5, 23.5, 18, 4.2):
+        over(255, 1)                              # big screen
+    else:
+        for cx, cy, r, al in ((18.5, 29.2, 1.35, .7), (20.6, 23.6, 1.75, .85), (25.2, 19.6, 2.15, 1)):
+            if (u - cx) ** 2 + (v - cy) ** 2 <= r * r:
+                over(255, al)
+    return col
+
+
+def ref_logo(size, a, b, bg, ss=4):
+    """The logo sampled point by point, as up to 0.2.39."""
+    rows = []
+    for y in range(size):
+        row = []
+        for x in range(size):
+            acc = [0.0, 0.0, 0.0]
+            for sy in range(ss):
+                for sx in range(ss):
+                    c = ref_logo_sample((x + (sx + 0.5) / ss) * 64 / size, (y + (sy + 0.5) / ss) * 64 / size,
+                                            a, b, bg)
+                    for i in range(3):
+                        acc[i] += c[i]
+            row.append(px(tuple(min(255, round(acc[i] / (ss * ss))) for i in range(3))))
+        rows.append(b"".join(row))
+    return tuple(rows)
 
 
 class TestKeptPiecesLookTheSame(unittest.TestCase):
@@ -192,6 +261,11 @@ class TestKeptPiecesLookTheSame(unittest.TestCase):
         self.assertEqual(a.screen, "main")
         self.assertFalse(hasattr(a, "_pick_frames"))
         self.assertEqual(menu.BG, themes.palette(saved["appearance"], saved["theme"])["BG"])
+
+    def test_wallpaper_and_logo_of_every_theme(self):
+        for (_ap, _name), (bg, panel, _line, accent, _on, (la, lb)) in themes._TINTS.items():
+            self.assertEqual(render._wallpaper(160, 120, bg, accent), ref_wallpaper(160, 120, bg, accent))
+            self.assertEqual(themes.logo_rows(32, la, lb, panel), ref_logo(32, la, lb, panel))
 
 
 if __name__ == "__main__":
