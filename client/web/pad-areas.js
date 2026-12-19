@@ -286,9 +286,9 @@
       try { stickZone.setPointerCapture(sPid); } catch { /* ok */ }
       const r = stickZone.getBoundingClientRect();
       R = clamp(Math.min(r.width, r.height) * 0.3, 40, 72);
-      // the whole ring stays inside the half where it can
-      sx = clamp(e.clientX - r.left, Math.min(R, r.width / 2), Math.max(r.width - R, r.width / 2));
-      sy = clamp(e.clientY - r.top, Math.min(R, r.height / 2), Math.max(r.height - R, r.height / 2));
+      // centred on the thumb, even at the edge (the ring may then reach past the half):
+      // where the thumb lands is always "stick in the middle"
+      sx = e.clientX - r.left; sy = e.clientY - r.top;
       put(base, sx, sy, R * 2, R * 2);
       base.classList.remove("hidden"); stickZone.classList.add("on");
       if (!tuning) o.noteLag(e.timeStamp);
@@ -355,7 +355,10 @@
         box(B("r2"), rx + pad, top, half, shH); box(B("r1"), rx + pad + half + gap, top, half, shH);
         const zTop = top + shH + gap, zBot = bot - pillH - gap;
         L = { x: pad, y: zTop, w: S - 2 * pad, h: zBot - zTop };
-        Rr = { x: rx + pad, y: zTop, w: S - 2 * pad, h: zBot - zTop };
+        // a tall column (iPad on its side) would make thin areas the thumb cannot reach:
+        // A B X Y keep a reachable height, at the bottom where the hands hold it
+        const fh = Math.min(zBot - zTop, Math.max(240, (S - 2 * pad) * 1.5));
+        Rr = { x: rx + pad, y: zBot - fh, w: S - 2 * pad, h: fh };
         const pillW = Math.min(S * 0.48, 78), pY = bot - pillH / 2;
         put(B("select"), S / 2, pY, pillW, pillH);
         put(B("start"), rx + S / 2 - 22, pY, pillW, pillH);
