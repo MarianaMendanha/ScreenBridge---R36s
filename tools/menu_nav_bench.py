@@ -9,7 +9,8 @@ as the main loop. With --sdl the frame is also shown in a window (SDL2), as on t
 
 Screens: gplay (A on a game for several players: "como jogar"), lmore (the lobby's "Chamar mais
 gente", Y), join (Início › Entrar numa partida), jinv (Convites recebidos), jpick (Chamar amigos:
-marcar quem convidar).
+marcar quem convidar), theme (Configurações › Tema: cima/baixo troca o tema, esq/dir claro/escuro;
+here every press is down/up/right/left in turn).
 Nothing is written and nothing is sent; the menu's sounds are muted."""
 import argparse
 import os
@@ -61,6 +62,9 @@ def main():
         app.screen = "games"
         if screen == "gplay":
             app.open_play(game)
+        elif screen == "theme":
+            app.screen = "main"
+            app._open_pick("theme")
         elif screen == "jpick":
             app.screen, app.j_game, app.j_marks, app.j_psel = "jpick", game, {"f2"}, 0
         else:
@@ -74,11 +78,16 @@ def main():
         ts = []
         for i in range(a.presses):
             t = time.perf_counter()
-            app.act("down" if i % 8 < 4 else "up")
+            if screen == "theme":
+                app.act(("down", "right", "down", "left", "up", "right", "up", "left")[i % 8])
+            else:
+                app.act("down" if i % 8 < 4 else "up")
             frame()
             ts.append((time.perf_counter() - t) * 1000.0)
-        assert app.screen == screen, (screen, app.screen)
+        assert app.screen == ("pick" if screen == "theme" else screen), (screen, app.screen)
         print(f"{screen:6s} abrir {first_open:7.1f} ms | 1o toque {ts[0]:7.1f} ms | depois {stats(ts[1:])}")
+        if screen == "theme":
+            app.act("back")   # the theme in use stays as it was
     if disp is not None:
         disp.close()
 
