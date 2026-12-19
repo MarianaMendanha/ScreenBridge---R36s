@@ -184,6 +184,25 @@ def _chrome(c: Canvas, key: tuple, paint) -> None:
     _SNAPS[key] = bytes(c.buf)
 
 
+def row_rows(text: str, on: bool, P: dict, w: int = 600, h: int = 46) -> list:
+    """One line of a list (Convites recebidos), painted once on the flat BG, then copied."""
+    key = ("row", text, on, w, h, _pal(P))
+    rows = _CARDS.get(key)
+    if rows is None:
+        if len(_CARDS) >= 24:
+            _CARDS.clear()
+        t = Canvas(w, h)
+        t.fill(P["BG"])
+        bg = mix(P["PANEL"], PINK, 0.18) if on else P["PANEL"]
+        t.round_rect(0, 0, w, h, PINK if on else P["LINE"], 14)
+        b = 2 if on else 1
+        t.round_rect(b, b, w - 2 * b, h - 2 * b, bg, 12)
+        t.text(16, 12, text, 16, P["TEXT"], bg, max_w=w - 40)
+        rows = [bytes(t.buf[y * t.pitch:(y + 1) * t.pitch]) for y in range(h)]
+        _CARDS[key] = rows
+    return rows
+
+
 def footer(c: Canvas, P: dict, draw_hint, text: str) -> None:
     """The pill at the bottom, 12 px from the edge."""
     from .render import font as _f

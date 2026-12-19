@@ -3372,19 +3372,18 @@ class MenuApp:
                             QrCode(url).modules, draw_hint, hint)
 
     def _draw_jinv(self, c: Canvas, P: dict) -> None:
-        c.fill(P["BG"])
-        c.text(20, 14, "Convites recebidos", 20, P["TEXT"], P["BG"])
         rows = self.invite_rows()
-        if not rows:
-            c.text(320, 200, "Nenhum convite agora.", 16, P["MUTED"], P["BG"], align="center")
+
+        def paint():
+            c.fill(P["BG"])
+            c.text(20, 14, "Convites recebidos", 20, P["TEXT"], P["BG"])
+            if not rows:
+                c.text(320, 200, "Nenhum convite agora.", 16, P["MUTED"], P["BG"], align="center")
+            gamemenu.footer(c, P, draw_hint,
+                            "Cima/Baixo Escolher   A Entrar   Y Recusar   B Voltar" if rows else "B Voltar")
+        gamemenu._chrome(c, ("jinv", bool(rows), gamemenu._pal(P)), paint)
         for i, (_key, text) in enumerate(rows[:7]):
-            y = 56 + i * 52
-            on = i == self.ji_sel % max(1, len(rows))
-            bg = mix(P["PANEL"], gamemenu.PINK, 0.18) if on else P["PANEL"]
-            c.round_rect(20, y, 600, 46, gamemenu.PINK if on else P["LINE"], 14)
-            c.round_rect(22 if on else 21, y + (2 if on else 1), 596 if on else 598, 42 if on else 44, bg, 12)
-            c.text(36, y + 12, text, 16, P["TEXT"], bg, max_w=560)
-        gamemenu.footer(c, P, draw_hint, "Cima/Baixo Escolher   A Entrar   Y Recusar   B Voltar" if rows else "B Voltar")
+            c.blit(20, 56 + i * 52, gamemenu.row_rows(text, i == self.ji_sel % max(1, len(rows)), P))
 
     # -- "Jogar junto" ------------------------------------------------------------------------
     def _act_together(self, action: str) -> None:
