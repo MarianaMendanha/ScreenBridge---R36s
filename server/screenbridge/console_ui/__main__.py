@@ -3753,21 +3753,63 @@ class MenuApp:
             c.text(W // 2, 200, "Você ainda não tem amigos no ScreenBridge.", 16, MUTED, BG, align="center")
             c.text(W // 2, 226, "Adicione em Amigos com o código deles.", 14, MUTED, BG, align="center")
             return
-        y = 120
+        if getattr(self, "_rows_off", False):
+            return  # painting the chrome snapshot: the rows come on top, every frame
+        self._draw_jpick_rows(c, rows)
+
+    def _draw_jpick_rows(self, c: Canvas, rows: list) -> None:
         for i, (fid, nick, pres) in enumerate(rows[:7]):
-            sel = i == self.j_psel % len(rows)
+            c.blit(0, 120 + i * 44, self._jpick_row(i, nick, pres, i == self.j_psel % len(rows), fid in self.j_marks))
+
+    def _jpick_row(self, slot: int, nick: str, pres: str, sel: bool, marked: bool) -> list:
+        """One friend's line on the wallpaper, painted once and copied after that."""
+        key = ("jpick", slot, nick, pres, sel, marked, BG, PANEL, ACCENT, TEXT, MUTED, LINE, OK)
+        cache = self.__dict__.setdefault("_jpick_cache", {})
+        rows = cache.get(key)
+        if rows is None:
+            if len(cache) > 48:
+                cache.clear()
+            t = Canvas(W, H)
+            t.wallpaper(BG, ACCENT)
+            y = 120 + slot * 44
             bg = PANEL if sel else BG
-            c.round_rect(16, y, W - 32, 40, bg, 10)
+            t.round_rect(16, y, W - 32, 40, bg, 10)
             if sel:
-                c.round_rect(16, y, 5, 40, together.PINK, 2)
-            box = OK if fid in self.j_marks else LINE
-            c.round_rect(32, y + 10, 20, 20, box, 5)
-            if fid in self.j_marks:
-                text_mid(c, 42, y + 20, "✓", 16, DARK, box, align="center")
-            c.text(64, y + 8, nick, 16, TEXT, bg, max_w=360)
+                t.round_rect(16, y, 5, 40, together.PINK, 2)
+            box = OK if marked else LINE
+            t.round_rect(32, y + 10, 20, 20, box, 5)
+            if marked:
+                text_mid(t, 42, y + 20, "✓", 16, DARK, box, align="center")
+            t.text(64, y + 8, nick, 16, TEXT, bg, max_w=360)
             label = {"online": "online", "away": "fora agora", "off": "desligado"}.get(pres, "…")
-            c.text(W - 32, y + 10, label, 14, OK if pres == "online" else MUTED, bg, align="right")
-            y += 44
+            t.text(W - 32, y + 10, label, 14, OK if pres == "online" else MUTED, bg, align="right")
+            rows = [bytes(t.buf[(y + r) * t.pitch:(y + r + 1) * t.pitch]) for r in range(40)]
+            cache[key] = rows
+        return rows
+
+    def _draw_jpick_fast(self, c: Canvas) -> None:
+        """Top bar, title and footer change only with the game, the theme or the friends: one
+        copy of them, then the friends' lines (cached) on top."""
+        rows = self.online_friends()
+        fr = self.friends_store()
+        me = fr.me if fr else {}
+        g = self.j_game or {}
+        key = (BG, PANEL, ACCENT, TEXT, bool(self.st.get("running")), g.get("name"), g.get("players"), bool(rows),
+               id(fr), str(me.get("avatar") or ""), me.get("nick"))
+        snap = self.__dict__.get("_jpick_snap")
+        if snap is None or snap[0] != key:
+            saved = (self.toast, self.busy)
+            self._rows_off, self.toast, self.busy = True, ("", 0.0, None), False
+            try:
+                self._draw_full(c)
+            finally:
+                self._rows_off = False
+                self.toast, self.busy = saved
+            self._jpick_snap = (key, bytes(c.buf))
+        else:
+            c.buf[:] = snap[1]
+        if rows:
+            self._draw_jpick_rows(c, rows)
 
     def _draw_letters(self, c: Canvas, y: int, idx: int | None = None) -> None:
         """The letter strip of the editor: the chosen one in a pill, its neighbours around."""
@@ -3929,6 +3971,9 @@ class MenuApp:
             return
         if self._games_plain():
             self._draw_games_fast(c)
+            return
+        if self.screen == "jpick" and self._quiet():
+            self._draw_jpick_fast(c)
             return
         if self.screen == "together" and self._quiet():
             # three cards that only change with the choice: one painted frame per card, then copies
