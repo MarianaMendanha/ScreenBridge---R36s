@@ -162,7 +162,8 @@ class Cloud:
         return r
 
     # -- what the console does ---------------------------------------------------------------
-    def heartbeat(self, game: str = "") -> dict:
+    def heartbeat(self, game: dict | str = "") -> dict:
+        """game: {"name", "system"} (presence.py) while a game runs, "" to clear it."""
         return self.call("POST", "/v1/heartbeat", {"game": game})
 
     def state(self) -> dict:
