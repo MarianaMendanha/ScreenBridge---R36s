@@ -314,14 +314,31 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
       <p class="muted small">Cada jeito de segurar a tela, em pé ou deitada, guarda o seu próprio ajuste.</p>
       <label class="check"><span>Entrar em tela cheia ao iniciar</span><input id="in-autofs" type="checkbox" class="switch"></label>
       <label class="check"><span>Cores do jogo em volta na tela cheia</span><input id="in-ambient" type="checkbox" class="switch"></label>
-      <label class="field"><span>Qualidade <output id="out-quality">70</output></span>
-        <input id="in-quality" type="range" min="20" max="95" step="5" value="70"></label>
-      <label class="field"><span>Cor</span>
-        <select id="in-subsampling"><option value="420">Normal (mais leve)</option><option value="444">Cheia (contornos coloridos mais limpos)</option></select></label>
-      <label class="field"><span>FPS máximo</span>
-        <select id="in-fps"><option>15</option><option>20</option><option>25</option><option selected>30</option><option>45</option><option>60</option></select></label>
-      <label class="field"><span>Resolução enviada</span>
-        <select id="in-scale"><option value="1">Nativa (640×480)</option><option value="0.75">75%</option><option value="0.5">50% (mais leve)</option></select></label>
+      <label class="field"><span>Qualidade da imagem</span>
+        <select id="in-profile">
+          <option value="max">Máxima</option>
+          <option value="default">Padrão</option>
+          <option value="internet">Para internet</option>
+          <option value="light">Leve</option>
+          <option value="custom" hidden>Personalizada</option>
+        </select></label>
+      <p id="profile-hint" class="hint profile-hint"></p>
+      <p class="hint">Vale para todo mundo que vê a imagem deste console: este aparelho, os seus outros aparelhos e quem entra pela Sala. O que aparece na tela do próprio console não muda.</p>
+      <details id="img-advanced" class="advanced">
+        <summary>Ajuste fino</summary>
+        <label class="field"><span>Qualidade <output id="out-quality">70</output></span>
+          <input id="in-quality" type="range" min="20" max="95" step="5" value="70"></label>
+        <p class="hint">Mais alto: imagem mais limpa, quadros maiores. Abaixo de 60 aparecem quadradinhos nas cores lisas.</p>
+        <label class="field"><span>Cor</span>
+          <select id="in-subsampling"><option value="420">Normal (mais leve)</option><option value="444">Cheia (contornos coloridos mais limpos)</option></select></label>
+        <p class="hint">Cheia deixa letras e bordas vermelhas ou azuis mais nítidas, com quadros bem maiores. Na tela do celular quase não se nota.</p>
+        <label class="field"><span>FPS máximo</span>
+          <select id="in-fps"><option>15</option><option>20</option><option>25</option><option selected>30</option><option>45</option><option>60</option></select></label>
+        <p class="hint">Quantas imagens por segundo o console tenta mandar. Mais que 30 pesa no console e raramente chega pela internet.</p>
+        <label class="field"><span>Resolução enviada</span>
+          <select id="in-scale"><option value="1">Nativa (640×480)</option><option value="0.75">75%</option><option value="0.5">50% (mais leve)</option></select></label>
+        <p class="hint">50% manda um quarto dos pontos: bem mais leve, mas fica borrada em tela grande (PC, iPad).</p>
+      </details>
       <label class="check"><span>Enviar só o que mudou na tela</span><input id="in-delta" type="checkbox" class="switch"></label>
       <p class="hint">O console compara cada quadro com o anterior e envia só as faixas da tela que mudaram: menos trabalho para o console e menos dados no Wi‑Fi. Desligado: sempre a tela inteira.</p>
       <div id="row-audio" class="hidden">
