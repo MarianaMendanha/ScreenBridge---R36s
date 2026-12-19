@@ -19,8 +19,9 @@
 
   // The four lines are angles (degrees, screen axes: 0 = right, 90 = down).
   // a[i] is the line *before* SECTORS[i] going clockwise. By default they run from the
-  // middle to the box's corners, so A (right), B (bottom), Y (left) and X (top) get the
-  // same area however tall or wide the box is.
+  // centre to the box's corners (A right, B bottom, Y left, X top); the centre is in the
+  // middle, or nearer the right edge when the box is wide (iPad held upright), where the
+  // thumb rests.
   const SECTORS = ["b", "y", "x", "a"];
   const GAP = 30;          // smallest area, in degrees
   const DEAD = 0.14;       // stick dead zone (as in mode 1)
@@ -31,7 +32,12 @@
   const rad = (d) => d * Math.PI / 180;
   const deg = (r) => r * 180 / Math.PI;
   function standard(w, h) {
-    const t = clamp(deg(Math.atan2(h || 1, w || 1)), 20, 70);
+    w = w || 1; h = h || 1;
+    const cx = Math.max(0.5, 1 - 130 / w), px = cx * w, py = h / 2;
+    const c = { cx, cy: 0.5, a: [deg(Math.atan2(h - py, w - px)), deg(Math.atan2(h - py, -px)),
+      deg(Math.atan2(-py, -px)) + 360, deg(Math.atan2(-py, w - px)) + 360] };
+    if (valid(c)) return c;
+    const t = clamp(deg(Math.atan2(h, w)), 20, 70);
     return { cx: 0.5, cy: 0.5, a: [t, 180 - t, 180 + t, 360 - t] };
   }
 
