@@ -212,11 +212,14 @@ body.idle #bar { display: none; }
 .panel-head { display: flex; align-items: center; justify-content: space-between; flex: none;
   padding: 14px 16px 10px; border-bottom: 1px solid var(--line); }
 .panel-body { flex: 1; overflow-y: auto; padding: 0 14px 18px; overscroll-behavior: contain; }
-/* Settings tabs: one block at a time instead of one long scroll */
-.tabs { display: flex; gap: 2px; flex: none; padding: 8px 10px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
-.tabs::-webkit-scrollbar { display: none; }
-.tab { flex: 1 1 auto; height: 32px; padding: 0 8px; border-radius: 999px; border: 1px solid transparent; background: transparent;
-  color: var(--muted); font-family: inherit; font-size: 13px; font-weight: 600; line-height: 1; cursor: pointer; white-space: nowrap; }
+/* Settings tabs: one block at a time instead of one long scroll. Every visible tab gets the
+   same width and the same gap (grid columns of 1fr); the label shrinks with the bar (cqi) so
+   "Desempenho" still fits a 360 px phone, and is cut with "…" where container units are missing */
+.tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px; flex: none;
+  padding: 8px; border-bottom: 1px solid var(--line); container-type: inline-size; }
+.tab { min-width: 0; height: 32px; padding: 0 2px; border-radius: 999px; border: 1px solid transparent; background: transparent;
+  color: var(--muted); font-family: inherit; font-size: 13px; font-size: min(13px, 3.3cqi); font-weight: 600; line-height: 1;
+  cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
 .tab:hover { color: var(--text); background: var(--field); }
 .tab.on { color: var(--on-accent); background: var(--accent); }
 .tab.hidden, .panel-body > section.off-tab { display: none; }
