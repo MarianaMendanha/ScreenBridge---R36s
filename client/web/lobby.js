@@ -93,6 +93,7 @@
     box.querySelector(".lb-sub").textContent =
       `${(lb.system || "").toUpperCase()} · até ${lb.max} jogadores · começa com ${lb.min}`;
     seats.textContent = "";
+    seats.dataset.n = lb.max;  // style.css: 3-4 seats on a phone held upright go in two rows of two
     for (let pl = 1; pl <= lb.max; pl++) {
       const who = pl === 1 ? { ...host, id: "host" } : guests.find((p) => p.player === pl);
       const card = document.createElement("div");
