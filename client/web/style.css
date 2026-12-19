@@ -212,11 +212,14 @@ body.idle #bar { display: none; }
 .panel-head { display: flex; align-items: center; justify-content: space-between; flex: none;
   padding: 14px 16px 10px; border-bottom: 1px solid var(--line); }
 .panel-body { flex: 1; overflow-y: auto; padding: 0 14px 18px; overscroll-behavior: contain; }
-/* Settings tabs: one block at a time instead of one long scroll */
-.tabs { display: flex; gap: 2px; flex: none; padding: 8px 10px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
-.tabs::-webkit-scrollbar { display: none; }
-.tab { flex: 1 1 auto; height: 32px; padding: 0 8px; border-radius: 999px; border: 1px solid transparent; background: transparent;
-  color: var(--muted); font-family: inherit; font-size: 13px; font-weight: 600; line-height: 1; cursor: pointer; white-space: nowrap; }
+/* Settings tabs: one block at a time instead of one long scroll. Every visible tab gets the
+   same width and the same gap (grid columns of 1fr); the label shrinks with the bar (cqi) so
+   "Desempenho" still fits a 360 px phone, and is cut with "…" where container units are missing */
+.tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px; flex: none;
+  padding: 8px; border-bottom: 1px solid var(--line); container-type: inline-size; }
+.tab { min-width: 0; height: 32px; padding: 0 2px; border-radius: 999px; border: 1px solid transparent; background: transparent;
+  color: var(--muted); font-family: inherit; font-size: 13px; font-size: min(13px, 3.3cqi); font-weight: 600; line-height: 1;
+  cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
 .tab:hover { color: var(--text); background: var(--field); }
 .tab.on { color: var(--on-accent); background: var(--accent); }
 .tab.hidden, .panel-body > section.off-tab { display: none; }
@@ -665,7 +668,13 @@ body.phone-land.gp-on #status::after { content: none; }
 .lb-seat { flex: 1 1 0; max-width: 128px; min-height: 168px; position: relative; display: flex; flex-direction: column;
   align-items: center; justify-content: center; gap: 6px; padding: 30px 6px 12px; border-radius: 16px;
   background: rgba(255, 255, 255, .06); border: 2px solid var(--pc); text-align: center; }
-.lb-seat.free { border-style: dashed; border-color: color-mix(in srgb, var(--pc) 55%, transparent); background: rgba(255, 255, 255, .03); }
+.lb-seat.free { border-color: transparent; background: rgba(255, 255, 255, .03); }
+/* a free seat's dashed outline (lobby.js): an SVG rect over the border, centered on it, with the
+   same curve as the card (16px outside, 15px at the middle of the 2px border), so the dashes
+   run around the corners too */
+.lb-ring { position: absolute; top: -1px; left: -1px; width: calc(100% + 2px); height: calc(100% + 2px);
+  overflow: visible; pointer-events: none; }
+.lb-ring rect { fill: none; stroke: color-mix(in srgb, var(--pc) 55%, transparent); stroke-width: 2; stroke-dasharray: 7 5; }
 .lb-seat.me { box-shadow: 0 0 0 3px color-mix(in srgb, var(--pc) 35%, transparent); }
 .lb-seat b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lb-seat small { color: var(--muted); }
@@ -683,6 +692,40 @@ body.phone-land.gp-on #status::after { content: none; }
 .lb-strip .lb-av { width: 34px; height: 34px; font-size: 16px; }
 .lobby footer { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 16px; }
 .lb-start:disabled { opacity: .5; }
+/* phones: the lobby fills the screen and keeps its contents in the middle (a tall lobby
+   scrolls from its top instead of being cut: "safe center") */
+@media (max-width: 600px), (max-height: 500px) {
+  .lobby { inset: calc(env(safe-area-inset-top) + 10px) calc(env(safe-area-inset-right) + 10px)
+      calc(env(safe-area-inset-bottom) + 10px) calc(env(safe-area-inset-left) + 10px);
+    width: auto; max-width: 560px; max-height: none; margin-inline: auto; transform: none;
+    display: flex; flex-direction: column; justify-content: safe center; }
+  .lobby > * { flex: none; }
+}
+/* upright: 3-4 players in two rows of two (a third alone stays centered), the watchers below */
+@media (max-width: 600px) {
+  .lb-seats[data-n="3"], .lb-seats[data-n="4"] { flex-wrap: wrap; }
+  .lb-seats[data-n="3"] .lb-seat, .lb-seats[data-n="4"] .lb-seat { flex: 0 0 calc(50% - 5px); max-width: 180px; min-height: 150px; }
+}
+/* sideways: one row, shorter cards, so the buttons still fit */
+@media (max-height: 500px) {
+  .lobby { padding: 12px 16px; }
+  .lobby header { margin-bottom: 8px; }
+  .lb-seat { min-height: 0; padding: 26px 6px 8px; gap: 4px; }
+  .lb-av.big, .lb-free { width: 48px; height: 48px; font-size: 22px; }
+  .lb-watch { margin-top: 10px; }
+  .lobby footer { margin-top: 10px; }
+}
+/* the lobby hidden with "Ver o jogo" while the console still waits in it: one tap brings it back */
+.lobby-back { position: fixed; z-index: 29; left: 50%; top: calc(env(safe-area-inset-top) + 76px); transform: translateX(-50%);
+  display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 16px; border-radius: 999px;
+  color: var(--on-accent); background: var(--accent); border: 0; font: inherit; font-size: 14px; font-weight: 600;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .45); cursor: pointer; white-space: nowrap; animation: lb-pop .25s ease; }
+.lobby-back.hidden { display: none; }
+.lb-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; animation: lb-pulse 1.4s ease-in-out infinite; }
+@keyframes lb-pulse { 50% { opacity: .3; } }
+@keyframes lb-pop { from { opacity: 0; transform: translate(-50%, -8px); } }
+body.phone-land .lobby-back { top: calc(env(safe-area-inset-top) + 10px); }
+body.idle .lobby-back, body.immersive .lobby-back { top: calc(env(safe-area-inset-top) + 12px); }
 
 /* ---------- a friend's invitation (invites.js): bottom right, a click opens it ---------- */
 .invite { position: fixed; right: 16px; bottom: 16px; z-index: 30; width: min(320px, calc(100% - 32px));
