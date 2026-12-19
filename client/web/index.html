@@ -350,6 +350,15 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
     <div class="group">
       <label class="field"><span>Botões na tela</span>
         <select id="in-pad-show"><option value="auto">Automático (em telas de toque)</option><option value="on">Sempre</option><option value="off">Nunca</option></select></label>
+      <label class="field"><span>Tipo de controle na tela</span>
+        <select id="in-pad-mode"><option value="buttons">Botões (como no console)</option><option value="areas">Por áreas (toque solto)</option></select></label>
+      <div id="pad-areas-opts" class="hidden">
+        <p class="hint">O analógico aparece onde o polegar esquerdo tocar. À direita, A, B, X e Y viram quatro áreas grandes (A à direita, B embaixo, X em cima, Y à esquerda): basta tocar perto, e deslizar o polegar troca o botão.</p>
+        <label class="field"><span>Polegar esquerdo aperta</span>
+          <select id="in-pad-areastick"><option value="stick">Analógico</option><option value="dpad">Direcional (setas)</option></select></label>
+        <button id="pad-areas-tune" class="btn wide">Ajustar áreas</button>
+        <p class="hint" id="pad-areas-msg">Arraste as linhas e o centro até onde o seu polegar descansa. Fica salvo neste aparelho, separado para em pé e deitado.</p>
+      </div>
       <label class="check"><span>Analógico na tela</span><input id="in-pad-stick" type="checkbox" class="switch"></label>
       <p class="hint">Os botões ficam ao lado da imagem (tela deitada) ou embaixo dela (tela em pé), sem cobrir o jogo. Apertar aqui aperta o botão do próprio console: funciona no menu e em todos os jogos. O botão com o controle, na barra de cima, mostra e esconde.</p>
       <label class="check"><span>Teclado aperta os botões</span><input id="in-pad-kbd" type="checkbox" class="switch"></label>
@@ -421,6 +430,7 @@ try { const g = (k, d) => { const v = localStorage.getItem("sb." + k); return v 
 </aside>
 
 <script src="gl.js"></script>
+<script src="pad-areas.js"></script>
 <script src="pad.js"></script>
   <div id="ctl-only" class="pin hidden" role="dialog" aria-labelledby="ctl-only-title"><div class="pin-box glass ctl-box">
     <h2 id="ctl-only-title">Modo controle</h2>

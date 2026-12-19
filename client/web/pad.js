@@ -4,6 +4,8 @@
  *    L1 L2 R2 R1 (as on the console), Select, Start, FN and a virtual analog stick. It lives in
  *    space taken away from the picture (beside it when the screen is wide,
  *    under it when it is tall), never on top of it.
+ *    Mode 2 "por áreas" (pad-areas.js): a stick that appears under the left
+ *    thumb and A B X Y as big areas on the right; chosen in Controles.
  *  - Keyboard: arrows for the d-pad and RetroArch's usual keys, every one of
  *    them can be changed.
  *  - A controller connected to the PC/iPad (USB, Bluetooth, wireless):
@@ -64,6 +66,8 @@
     const prefs = {
       show: store.get("pad.show", "auto"),           // auto (touch screens) | on | off
       stick: store.get("pad.stick", true),
+      mode: store.get("pad.mode", "buttons"),        // buttons (mode 1) | areas (mode 2, pad-areas.js)
+      areaStick: store.get("pad.areaStick", "stick"),  // mode 2's left thumb: stick | dpad
       kbd: store.get("pad.kbd", true),
       gp: store.get("pad.gp", true),
       keys: withChat(Object.assign({}, store.get("pad.keys", DEFAULT_KEYS))),
@@ -151,6 +155,7 @@
       }
       keyStick.clear();
       for (const k of stickEls) k.reset();
+      if (areas) areas.reset();
     }
     // One source lets go of everything (it is changing player, or went away).
     function releaseSource(src) {
@@ -163,7 +168,7 @@
         for (const n of ["left", "right"]) if (stickOf(+p, n).from === src) stickAs(+p, n, 0, 0, src);
       }
       if (src === "key") keyStick.clear();
-      if (src === "screen") for (const k of stickEls) k.reset();
+      if (src === "screen") { for (const k of stickEls) k.reset(); if (areas) areas.reset(); }
     }
 
     // ---- on-screen pad ------------------------------------------------------------------
@@ -277,6 +282,15 @@
     const stickL = $q('.pad-stick[data-s="left"]'), stickR = $q('.pad-stick[data-s="right"]');
     root.addEventListener("pointerdown", (e) => { if (e.target === root) e.preventDefault(); });
 
+    // mode 2 "por áreas": its own file; it presses through the same press()/stick()
+    const areas = window.SBPadAreas ? window.SBPadAreas.create({
+      root, store, noteLag, vibrate,
+      press: (b, down) => press(b, "screen", down),
+      stick: (x, y) => stick("left", x, y, "screen"),
+      stickMode: () => prefs.areaStick,
+    }) : null;
+    const areasOn = () => !!areas && prefs.mode === "areas";
+
     // ---- where it goes ----------------------------------------------------------------
     // a phone always shows the on-screen pad (no button to hide it; a saved "off" is ignored)
     const phone = ((coarse || navigator.maxTouchPoints > 0) && Math.min(screen.width, screen.height) < 600) ||
@@ -323,6 +337,8 @@
       root.classList.toggle("hidden", !vis);
       if (!vis) return;
       root.classList.toggle("disabled", !o.allowed());
+      root.classList.toggle("mode-areas", areasOn());
+      if (!areasOn() && areas && areas.tuning) areas.tune(false);
       for (const el of [stickL, stickR]) el.style.display = prefs.stick ? "" : "none";
       const ins = insets(st);
       const W = st.width;
@@ -333,6 +349,10 @@
       const B = (n) => $q(`[data-b="${n}"]`);
       const face = $q(".pad-face");
       const badge = $q(".pad-badge");
+      if (areasOn()) {
+        areas.place({ W, H, ins, img, B, badge, rightEdge: W - (ins.right - ins.left) });
+        return;
+      }
       if (ins.left) {
         // R36H: screen in the middle; d-pad over the left stick, A B X Y over the
         // right one, shoulders at the top corners, Select / Start under the sticks.
@@ -664,6 +684,39 @@
       };
       if (sel) sel.addEventListener("change", () => { renderPlayers(); announce(); });
       bind("in-pad-stick", "stick");
+      const mode = document.getElementById("in-pad-mode");
+      const modeRows = () => {
+        const a = prefs.mode === "areas";
+        const opts = document.getElementById("pad-areas-opts");
+        if (opts) opts.classList.toggle("hidden", !a);
+        const st = document.getElementById("in-pad-stick");
+        if (st && st.closest("label")) st.closest("label").classList.toggle("hidden", a);
+      };
+      if (mode) {
+        mode.value = areas && prefs.mode === "areas" ? "areas" : "buttons";
+        if (!areas) mode.disabled = true;
+        mode.addEventListener("change", () => {
+          releaseSource("screen");
+          prefs.mode = mode.value; store.set("pad.mode", prefs.mode);
+          modeRows(); onChange();
+        });
+      }
+      const aStick = document.getElementById("in-pad-areastick");
+      if (aStick) {
+        aStick.value = prefs.areaStick;
+        aStick.addEventListener("change", () => { releaseSource("screen"); prefs.areaStick = aStick.value; store.set("pad.areaStick", prefs.areaStick); });
+      }
+      const tuneBtn = document.getElementById("pad-areas-tune");
+      if (tuneBtn) tuneBtn.addEventListener("click", () => {
+        const msg = document.getElementById("pad-areas-msg");
+        if (!areasOn() || !shown()) { if (msg) msg.textContent = "Os botões na tela precisam estar aparecendo (conectado a um console)."; return; }
+        if (msg) msg.textContent = "";
+        const panel = document.getElementById("panel");
+        if (panel) panel.classList.add("hidden");
+        releaseSource("screen");
+        areas.tune(true);
+      });
+      modeRows();
       bind("in-pad-kbd", "kbd", () => { renderPlayers(); announce(); });
       bind("in-pad-gp", "gp", () => { if (prefs.gp && !gpRaf) gpRaf = requestAnimationFrame(pollGamepads); gpStatus(); renderPlayers(); announce(); });
       const lat = document.getElementById("pad-lat-test");
@@ -675,7 +728,9 @@
     }
 
     return {
-      insets, place, key, releaseAll, bindSettings, gpStatus, gpBackground, setPlayers, onPlayers, announce,
+      insets, place, key, releaseAll,
+      tuneAreas(on) { if (areas) areas.tune(on && areasOn()); },
+      get mode() { return areasOn() ? "areas" : "buttons"; }, bindSettings, gpStatus, gpBackground, setPlayers, onPlayers, announce,
       setSupported(on) { supported = !!on; if (!on) releaseAll(); },
       get supported() { return supported; },
       get shown() { return shown(); },
