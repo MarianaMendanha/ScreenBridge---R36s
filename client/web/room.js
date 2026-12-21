@@ -575,7 +575,7 @@
     const head = document.createElement("div"); head.className = "msg-head";
     const name = document.createElement("b"); name.textContent = it.nick;
     const tag = document.createElement("small");
-    tag.textContent = (it.role === "host" ? "quem convidou" : it.player ? "P" + it.player : "assistindo") + " · " + timeOf(it.ts);
+    tag.textContent = (it.role === "console" ? "no console" : it.role === "host" ? "quem convidou" : it.player ? "P" + it.player : "assistindo") + " · " + timeOf(it.ts);
     head.append(name, tag);
     const text = document.createElement("p"); text.textContent = it.text;
     body.append(head, text);

@@ -15,5 +15,6 @@ config/room.json
 # Friends, cloud identity and picture are per console (the server and its tests write them here)
 config/friends.json
 config/friends.json.lock
+config/chat-history.json
 config/cloud.json
 config/avatar.png

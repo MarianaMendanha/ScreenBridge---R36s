@@ -309,13 +309,15 @@ UPD_DEMO = {"state": "available", "msg": "", "stage": "", "frac": 0.0,
                      "latest": ".".join(__version__.split(".")[:2] + [str(int(__version__.split(".")[2]) + 1)])
                      if __version__.count(".") == 2 and __version__.split(".")[2].isdigit() else "0.9.0"}}
 # Main menu tabs (side rail, L1/R1): a few items each instead of one long list.
-TABS = (("Início", ("power", "join", "games", "qr", "quit")),
+TABS = (("Início", ("power", "msgs", "join", "games", "qr")),
         ("Conexão", ("conn", "pin", "devices", "auto")),
         ("Imagem", ("preset", "theme")),
-        ("Sistema", ("update", "diag")),
+        ("Sistema", ("update", "diag", "quit")),
         ("Amigos", ()))   # rows from friends.json: see friend_items()
 TAB_ICONS = ("home", "link", "image", "sliders", "people")
 FRIEND_ROWS = 6  # what fits in the sheet
+CHAT_TYPE_MAX = 60   # letters typed with the on-screen letters (Mensagens > Escrever)
+CHAT_QUICK = ("Já vou!", "Bora jogar!", "Um minuto", "Tô jogando agora", "Valeu!", "Boa!")
 
 
 def ago(ts) -> str:
@@ -585,6 +587,7 @@ class MenuApp:
         st = self.st
         return [
             ("power", "Transmissão", "LIGADA" if st["running"] else "DESLIGADA"),
+            ("msgs", "Mensagens", self.msgs_value()),
             ("join", "Entrar numa partida", self.invites_value()),
             ("games", "Jogos multiplayer", self.games_value()),
             ("preset", "Qualidade", SHORT.get(st["profile"]["preset"], st["profile"]["preset"])),
@@ -1657,6 +1660,140 @@ class MenuApp:
             self.screen = "main"
             self.notify(msg, BAD if p.error else OK)
 
+    # -- Mensagens: the room's chat on the console (chatnote keeps the history) ----------------
+    def chat_data(self) -> dict:
+        from .. import chatnote
+        if self.demo:
+            now = time.time() * 1000
+            return {"read": 1, "items": [
+                {"n": 1, "nick": "Bia", "from": "celular", "text": "Oi! Liga a sala que eu entro", "ts": now - 600000},
+                {"n": 2, "nick": "Console", "from": "console", "text": "Já vou!", "ts": now - 540000, "mine": True},
+                {"n": 3, "nick": "Leo", "from": "convidado · P2", "text": "Bora Cuphead?", "ts": now - 60000}]}
+        return chatnote.load()
+
+    def msgs_value(self) -> str:
+        from .. import chatnote
+        try:
+            d = self.chat_data()
+        except Exception:  # noqa: BLE001
+            return ""
+        n = len(chatnote.unread(d))
+        if n:
+            return f"{n} nova" if n == 1 else f"{n} novas"
+        return ""
+
+    def open_chat(self) -> None:
+        from .. import chatnote
+        self.c_top = 0            # rows scrolled up from the newest
+        self.screen, self.dirty = "chat", True
+        if not self.demo:
+            try:
+                chatnote.mark_read()
+            except OSError:
+                pass
+
+    def _chat_send(self, text: str):
+        if self.demo:
+            return True, "Demonstração: enviada"
+        if not self.st.get("running"):
+            return False, "Ligue a transmissão: a sala e o chat rodam com ela"
+        r = self.ctl._post("/api/chat", {"text": text}, timeout=4)
+        if r is None:
+            return False, "O servidor não respondeu"
+        return (True, "Enviada") if r.get("ok") else (False, r.get("error") or "Não foi")
+
+    def _act_chat(self, action: str) -> None:
+        items = self.chat_data()["items"]
+        if self.screen == "creply":
+            opts = len(CHAT_QUICK) + 1
+            if action in ("up", "down"):
+                self.c_reply = (self.c_reply + (1 if action == "down" else -1)) % opts
+            elif action == "back":
+                self.screen = "chat"
+            elif action == "ok":
+                if self.c_reply == 0:
+                    self._open_fedit("chat", "")
+                    self.f_back = "chat"
+                else:
+                    text = CHAT_QUICK[self.c_reply - 1]
+                    self.screen = "chat"
+                    self.run_bg(lambda: self._chat_send(text))
+            return
+        if action == "up":
+            self.c_top = min(self.c_top + 1, max(0, len(items) - 1))
+        elif action == "down":
+            self.c_top = max(0, self.c_top - 1)
+        elif action == "back":
+            self.screen = "main"
+        elif action == "ok":
+            self.c_reply, self.screen = 1, "creply"
+
+    def _draw_chat(self, c: Canvas) -> None:
+        items = self.chat_data()["items"]
+        c.text(24, 58, "Mensagens", 20, TEXT, BG)
+        c.text(W - 24, 62, "da sala por link", 14, MUTED, BG, align="right")
+        if not items:
+            for i, t in enumerate(wrap("Ainda não chegou nenhuma. Quando alguém escrever no chat da sala "
+                                       "(pelo celular, pelo PC ou como convidado), a mensagem aparece aqui "
+                                       "e num aviso no alto da tela, até durante o jogo.", 16, W - 48, 4)):
+                c.text(24, 110 + i * 24, t, 16, MUTED, BG)
+            return
+        # newest at the bottom; Up scrolls back
+        bottom = H - 36 - 12
+        end = len(items) - min(self.c_top, len(items) - 1)
+        y = bottom
+        for it in reversed(items[:end]):
+            mine = it.get("mine")
+            lines = wrap(it.get("text", ""), 16, W - 120, 3)
+            h = 30 + 20 * len(lines)
+            if y - h < 86:
+                break
+            y -= h + 8
+            x0, w = (96, W - 112) if mine else (16, W - 112)
+            c.round_rect(x0, y, w, h, ACCENT if mine else PANEL, 12)
+            bg = ACCENT if mine else PANEL
+            fg = DARK if mine else TEXT
+            head = "Você" if mine else f"{it.get('nick', '')} · {it.get('from', '')}"
+            c.text(x0 + 12, y + 7, head, 14, fg if mine else ACCENT, bg, max_w=w - 90)
+            c.text(x0 + w - 12, y + 7, ago(it.get("ts", 0) / 1000), 14, fg if mine else MUTED, bg, align="right")
+            for i, t in enumerate(lines):
+                c.text(x0 + 12, y + 27 + i * 20, t, 16, fg, bg)
+        if self.c_top:
+            c.text(W // 2, 86, f"▲ {self.c_top} mais nova(s) abaixo", 14, MUTED, BG, align="center")
+
+    def _draw_creply(self, c: Canvas) -> None:
+        c.text(24, 58, "Responder", 20, TEXT, BG)
+        c.text(24, 88, "Vai para todos na sala, assinada por este console.", 16, MUTED, BG)
+        opts = ("Escrever…",) + CHAT_QUICK
+        y = 122
+        for i, t in enumerate(opts):
+            on = i == self.c_reply
+            c.round_rect(16, y, W - 32, 40, ACCENT if on else PANEL, 12)
+            c.text(32, y + 11, t, 16, DARK if on else TEXT, ACCENT if on else PANEL)
+            y += 46
+
+    def poll_chat(self) -> None:
+        """Every 2 s: new messages refresh the Mensagens row (the notice itself comes from the
+        server, over the whole screen); with the screen open they count as read."""
+        now = time.monotonic()
+        if self.demo or now < getattr(self, "c_next_poll", 0):
+            return
+        self.c_next_poll = now + 2.0
+        try:
+            d = self.chat_data()
+        except Exception:  # noqa: BLE001
+            return
+        top = d["items"][-1]["n"] if d["items"] else 0
+        if top != getattr(self, "c_seen", None):
+            self.c_seen = top
+            self.dirty = True
+            if self.screen == "chat":
+                from .. import chatnote
+                try:
+                    chatnote.mark_read()
+                except OSError:
+                    pass
+
     def _open_fedit(self, mode: str, text: str) -> None:
         self.f_mode, self.f_text, self.f_edit = mode, text, 0
         self.f_back = self.screen if self.screen != "fedit" else "main"   # B goes back to where it came from
@@ -1685,11 +1822,17 @@ class MenuApp:
                     self.f_text += ch
                     if len(self.f_text) == CODE_LEN:
                         self.f_edit = ED_CHARS.index("pronto")
-            elif len(self.f_text) < 16:
+            elif len(self.f_text) < (CHAT_TYPE_MAX if self.f_mode == "chat" else 16):
                 self.f_text += ch if not self.f_text or self.f_text[-1] == " " else ch.lower()
 
     def _fedit_done(self) -> None:
         from ..friends import CODE_LEN
+        if self.f_mode == "chat":
+            self.screen = "chat"
+            if self.f_text.strip():
+                text = self.f_text.strip()
+                self.run_bg(lambda: self._chat_send(text))
+            return
         fr = self.friends_store()
         if self.f_mode == "nick":
             if self.f_text.strip():
@@ -2162,9 +2305,11 @@ class MenuApp:
 
     def _draw_fedit(self, c: Canvas) -> None:
         code = self.f_mode in ("code", "match")
-        c.text(24, 70, {"code": "Adicionar amigo", "match": "Partida rápida"}.get(self.f_mode, "Meu apelido"),
-               20, TEXT, BG)
-        if self.f_mode == "match":
+        c.text(24, 70, {"code": "Adicionar amigo", "match": "Partida rápida", "chat": "Responder"}.get(
+               self.f_mode, "Meu apelido"), 20, TEXT, BG)
+        if self.f_mode == "chat":
+            sub = "Sua mensagem vai para todos na sala, assinada por este console."
+        elif self.f_mode == "match":
             sub = "Digite o código que aparece no console de quem vai jogar com você. Você entra como P2."
         elif code and self.cloud():
             sub = "Digite o código do console do amigo (ele vê em Amigos, ao lado do apelido)."
@@ -2188,7 +2333,11 @@ class MenuApp:
                     text_mid(c, x0 + i * cell + cell // 2, 195, ch, 30, TEXT, PANEL, align="center")
         else:
             shown = self.f_text or "…"
-            text_mid(c, W // 2, 195, shown + ("|" if len(self.f_text) < 16 else ""), 30, TEXT, PANEL,
+            room = CHAT_TYPE_MAX if self.f_mode == "chat" else 16
+            size = 30 if len(shown) <= 22 else 20 if len(shown) <= 36 else 16
+            if self.f_mode == "chat" and len(shown) > 52:
+                shown = "…" + shown[-51:]
+            text_mid(c, W // 2, 195, shown + ("|" if len(self.f_text) < room else ""), size, TEXT, PANEL,
                      max_w=W - 64, align="center")
         self._draw_letters(c, 262, self.f_edit)
 
@@ -2456,6 +2605,10 @@ class MenuApp:
             self._act_fedit(action)
             self.dirty = True
             return True
+        if self.screen in ("chat", "creply"):
+            self._act_chat(action)
+            self.dirty = True
+            return True
         if self.screen == "flink":
             self._act_flink(action)
             self.dirty = True
@@ -2628,6 +2781,8 @@ class MenuApp:
                 self.open_games()
             elif key == "together" and action == "ok":
                 self.screen, self.j_sel, self.dirty = "together", 0, True
+            elif key == "msgs" and action == "ok":
+                self.open_chat()
             elif key == "join" and action == "ok":
                 self.screen, self.dirty = "join", True
                 self.jn_sel = 1 if self.invite_rows() else 0
@@ -4219,6 +4374,10 @@ class MenuApp:
             self._draw_pick(c)
         elif self.screen == "fedit":
             self._draw_fedit(c)
+        elif self.screen == "chat":
+            self._draw_chat(c)
+        elif self.screen == "creply":
+            self._draw_creply(c)
         elif self.screen == "flink":
             self._draw_flink(c)
         elif self.screen == "flinkinfo":
@@ -4259,6 +4418,10 @@ class MenuApp:
                 hint = "Cima/Baixo escolher   A meu perfil   L1/R1 abas"
         if self.screen == "fedit":
             hint = "Esq/Dir letra   A pôr   Y apagar   B cancelar"
+        if self.screen == "chat":
+            hint = "Cima/Baixo rolar   A responder   B voltar"
+        if self.screen == "creply":
+            hint = "Cima/Baixo escolher   A enviar   B voltar"
         if self.screen == "flink":
             hint = "Cima/Baixo amigo   A chamar   B voltar"
         if self.screen == "flinkinfo":
@@ -4797,7 +4960,7 @@ class MenuApp:
             for i, (key, label, value) in enumerate(items):
                 y = i * row_h
                 vcol = self._value_color(key, value) if value else TEXT
-                if home and key == "join":
+                if home and key in ("join", "msgs"):
                     ltop = int(round(y + row_h / 2 - ink_mid(16, label)))
                     self._sheet_text(c, row_x + 12, ltop, label, 16, TEXT, "left", row_w - 60, fast, hy, hh, hi)
                     if value:
@@ -5561,7 +5724,7 @@ def build(argv=None):
     ap = argparse.ArgumentParser(prog="screenbridge.console_ui")
     ap.add_argument("--window", action="store_true", help="windowed (development)")
     ap.add_argument("--screenshot", help="render one screen to PNG and exit (docs)")
-    ap.add_argument("--screen", default="main", choices=["main", "qr", "diag", "conn", "update", "pin", "devices", "games"])
+    ap.add_argument("--screen", default="main", choices=["main", "qr", "diag", "conn", "update", "pin", "devices", "games", "chat", "creply"])
     ap.add_argument("--open", choices=["games"], help="open on this screen (back from a game started here)")
     ap.add_argument("--select", type=int, default=0)
     ap.add_argument("--demo", action="store_true", help="fake status (docs)")
@@ -5601,6 +5764,7 @@ def main(argv=None, disp=None, prepared=None) -> int:
         library.close_other_games()  # a crash or a second port must not leave a game behind
     if args.screenshot:
         app.screen, app.sel = args.screen, args.select
+        app.c_top, app.c_reply = 0, 1
         app.tab = int(os.environ.get("SB_SHOT_TAB", "0"))
         if args.screen == "games":
             app.g_sel = args.select
@@ -5657,6 +5821,7 @@ def main(argv=None, disp=None, prepared=None) -> int:
                 actions = disp.poll() + pads.poll(0.0 if hot else 0.03)
             app.poll_conn()
             app.poll_friends()
+            app.poll_chat()
             app.cloud_sync()
             app.poll_room_close()
             if app.g_wait is None:

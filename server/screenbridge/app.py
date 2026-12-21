@@ -1322,23 +1322,50 @@ class App:
         self.chat_seq += 1
         item = {"n": self.chat_seq, "from": c.id, "nick": c.nick or ("Convidado" if c.guest else c.device or "Navegador"),
                 "role": "guest" if c.guest else "host", "player": c.player if c.guest else 0,
-                "text": text, "ts": int(time.time() * 1000), "avatar": c.avatar}
+                "device": c.device, "text": text, "ts": int(time.time() * 1000), "avatar": c.avatar}
+        self.chat_send(item)
+
+    def chat_send(self, item: dict):
+        """One message into the room: the pages get it, the console's history keeps it, and
+        the console's screen shows it (chatnote) unless the console itself sent it."""
         self.chat_log.append(item)
         # a photo is up to ~20 KB: pages take it from the room list (sender is here), not from every message
-        out = json.dumps({"t": "chat", **item, "avatar": {} if c.avatar.get("img") else c.avatar})
+        av = item.get("avatar") or {}
+        out = json.dumps({"t": "chat", **{k: v for k, v in item.items() if k != "device"},
+                          "avatar": {} if av.get("img") else av})
         for o in list(self.clients.values()):
             if o.authed and not o.dropped and (o.sid or not o.local):
                 try:
                     o.ws.send_text(out)
                 except Exception:  # noqa: BLE001
                     pass
+        try:
+            from . import chatnote
+            chatnote.incoming(item)
+        except Exception as e:  # noqa: BLE001 - the chat itself never depends on the console's notice
+            log.warning("chat no console: %s", e)
+
+    def console_chat(self, text: str) -> dict:
+        """A message the console's menu sends into the room (POST /api/chat)."""
+        text = "".join(ch for ch in str(text or "") if ch.isprintable()).strip()[:CHAT_MAX]
+        if not text:
+            return {"ok": False, "error": "mensagem vazia"}
+        nick = "Console"
+        try:
+            nick = (self.friends.me.get("nick") if getattr(self, "friends", None) else None) or nick
+        except Exception:  # noqa: BLE001
+            pass
+        self.chat_seq += 1
+        self.chat_send({"n": self.chat_seq, "from": "console", "nick": nick, "role": "console", "player": 1,
+                        "device": "console", "text": text, "ts": int(time.time() * 1000), "avatar": {}})
+        return {"ok": True}
 
     def chat_history(self, c: Client):
         """The last messages for a page that just arrived (each picture once)."""
         avatars, items = {}, []
         for it in self.chat_log:
             avatars[it["from"]] = it["avatar"]
-            items.append({k: v for k, v in it.items() if k != "avatar"})
+            items.append({k: v for k, v in it.items() if k not in ("avatar", "device")})
         try:
             c.ws.send_text(json.dumps({"t": "chat_history", "items": items, "avatars": avatars}))
         except Exception:  # noqa: BLE001
@@ -1929,6 +1956,12 @@ class App:
                 return reply({"ok": ok, "viewers": self.viewers()}, 200 if ok else 404)
             if path == "/api/players/prepare" and method == "POST":
                 return reply({"ok": True, "pads": self.prepare_players(int(body.get("count") or 0))})
+            if path == "/api/chat" and method == "POST":   # the console's menu answers the room
+                return reply(self.console_chat(body.get("text")))
+            if path == "/api/chat/read" and method == "POST":
+                from . import chatnote
+                chatnote.mark_read(body.get("n"))
+                return reply({"ok": True})
             if path == "/api/lobby":
                 if method == "POST":
                     return reply(self.set_lobby(body))

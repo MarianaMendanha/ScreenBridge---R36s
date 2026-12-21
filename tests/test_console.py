@@ -624,14 +624,14 @@ class TestMenu(unittest.TestCase):
         self.assertEqual(cov.call_count, 1)
 
     def test_tabs_with_l1_r1(self):
-        self.assertEqual([k for k, *_ in self.app.items()], ["power", "join", "games", "qr", "quit"])
+        self.assertEqual([k for k, *_ in self.app.items()], ["power", "msgs", "join", "games", "qr"])
         self.app.act("tab_next")
         self.assertIn("conn", [k for k, *_ in self.app.items()])
         self.app.act("tab_prev")
         self.app.act("tab_prev")   # wraps to the last tab: Amigos
         self.assertEqual([k for k, *_ in self.app.items()][-2:], ["f_add", "f_me"])
         self.app.act("tab_prev")
-        self.assertEqual([k for k, *_ in self.app.items()], ["update", "diag"])
+        self.assertEqual([k for k, *_ in self.app.items()], ["update", "diag", "quit"])
         every = {k for _n, keys in menu.TABS for k in keys}
         self.assertEqual(every, {k for k, *_ in self.app.all_items()}, "every item is in a tab")
 

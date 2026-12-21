@@ -443,9 +443,9 @@ class TestMenuScreen(unittest.TestCase):
     def test_main_menu_lists_the_games_entry(self):
         a = menu.MenuApp(controller(), demo=True)
         keys = [k for k, _, _ in a.items()]
-        self.assertEqual(keys[1:3], ["join", "games"])
-        self.assertEqual(a.items()[2][2], "7 jogos")
-        a.sel = 2
+        self.assertEqual(keys[1:4], ["msgs", "join", "games"])
+        self.assertEqual(a.items()[3][2], "7 jogos")
+        a.sel = 3
         with mock.patch.object(a, "scan_games") as scan:
             a.act("ok")
         self.assertEqual(a.screen, "games")
@@ -526,7 +526,7 @@ class TestJogarJunto(unittest.TestCase):
 
     def test_join_a_match(self):
         a = self.app()
-        a.sel = 1
+        a.sel = 2
         a.act("ok")
         self.assertEqual(a.screen, "join")
         a.draw(Canvas(menu.W, menu.H))
