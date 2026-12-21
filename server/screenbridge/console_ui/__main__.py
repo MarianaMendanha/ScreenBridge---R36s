@@ -1227,9 +1227,16 @@ class MenuApp:
             from .. import config as config_mod
             from ..cloud import Cloud
             fr = self.friends_store()
-            url = config_mod.load().get("friends", "hub_url")
+            try:
+                config_mod.migrate_hub()   # an install from before 0.2.41: the default hub
+            except Exception as e:  # noqa: BLE001 - the menu works without it
+                print(f"friends hub setup: {e}", file=sys.stderr)
+            url = config_mod.hub_url(config_mod.load())
+            # Not registered there yet (a new console, or one that only had Tailscale): the first
+            # cloud_sync registers it with its nickname and, when the hub has it free, its own code.
             self.f_cloud = Cloud(url, config_mod.PROJECT_ROOT / "config" / "cloud.json",
-                                 nick=(fr.me.get("nick") if fr else "") or "Console") if url else False
+                                 nick=(fr.me.get("nick") if fr else "") or "Console",
+                                 code=(fr.me.get("code") if fr else "") or "") if url else False
         return self.f_cloud or None
 
     def cloud_sync(self) -> None:

@@ -1042,7 +1042,7 @@ class App:
 
     def start_presence(self, cfg) -> None:
         """'Mostrar o que estou jogando' while a game runs (presence.py; off unless turned on)."""
-        url = cfg.get("friends", "hub_url")
+        url = config_mod.hub_url(cfg)
         if not url or not sys.platform.startswith("linux"):
             return
         from .cloud import Cloud
@@ -1228,7 +1228,7 @@ class App:
     def make_live(self, cfg):
         """The room's stream through Cloudflare: only with the friends hub, the WebRTC library
         and a console the menu registered there. The Worker says whether Realtime is set up."""
-        url = cfg.get("friends", "hub_url")
+        url = config_mod.hub_url(cfg)
         if not url or not sys.platform.startswith("linux"):
             return None
         from .streaming.rtc import RtcLib
@@ -2374,6 +2374,12 @@ def main(argv=None) -> int:
             log.info("Equilibrado updated (quality 80, 3 frames in flight)")
     except (OSError, ValueError) as e:
         log.warning("could not update the config: %s", e)
+    try:
+        if config_mod.migrate_hub():   # installs from before 0.2.41 had no friends hub
+            cfg = config_mod.load(args.config, overrides)
+            log.info("friends hub set to %s", config_mod.DEFAULT_HUB_URL)
+    except Exception as e:  # noqa: BLE001 - friends through Tailscale still work
+        log.warning("could not set the friends hub: %s", e)
     app = App(cfg)
     try:
         asyncio.run(app.run())

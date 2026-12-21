@@ -43,10 +43,11 @@ class CloudError(Exception):
 class Cloud:
     """Client of the hub at `url` (empty = no hub configured: every call says so)."""
 
-    def __init__(self, url: str, path, nick: str = "Console", timeout: float = 8.0):
+    def __init__(self, url: str, path, nick: str = "Console", timeout: float = 8.0, code: str = ""):
         self.url = (url or "").strip().rstrip("/")
         self.path = Path(path)
         self.nick = nick
+        self.code = code   # this console's own friend code (friends.py): the hub keeps it when it is free
         self.timeout = timeout
         self.lock = threading.Lock()
 
@@ -116,7 +117,10 @@ class Cloud:
                         d["install"] = True
                         self._save(d)
                 return d
-            st, r = self._http("POST", "/v1/register", {"nick": self.nick, "install": self.install_id()}, token="")
+            body = {"nick": self.nick, "install": self.install_id()}
+            if self.code:
+                body["code"] = self.code   # an older hub ignores it and makes a new code
+            st, r = self._http("POST", "/v1/register", body, token="")
             if st != 200 or not r.get("token"):
                 raise CloudError(st, r.get("error") or "o servidor de amigos não respondeu")
             d = {"url": self.url, "id": r["id"], "token": r["token"], "code": r["code"], "install": True}

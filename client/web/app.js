@@ -38,10 +38,18 @@
   // there, so its height is the screen's (for the way the phone is held).
   if (document.body.classList.contains("pwa") && (navigator.standalone === true || /iPhone|iPad/.test(navigator.userAgent))) {
     const fitApp = () => {
-      // the window's real height: iOS 27.2 (WebKit bug 301994) may keep the app below the
-      // status bar, so the window is shorter than the screen and anything past it is off-screen
       const vv = window.visualViewport;
-      const px = Math.round(Math.max(innerHeight, vv ? vv.height : 0));
+      const win = Math.round(Math.max(innerHeight, vv ? vv.height : 0));
+      // iPhone, iOS 27.2 (WebKit bug 301994): the app is drawn over the whole screen but the
+      // window it reports is shorter by the status bar's height, which left a black band at
+      // the bottom. Use the screen's height for the way the phone is held (screen.width/height
+      // do not swap when it turns). iPad keeps the window's height.
+      let px = win;
+      if (/iPhone/.test(navigator.userAgent)) {
+        const portrait = matchMedia("(orientation: portrait)").matches;
+        const scr = portrait ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
+        px = Math.max(win, scr);
+      }
       document.documentElement.style.setProperty("--app-h", px + "px");
       window.SBAppHeight = px;
     };
@@ -569,7 +577,10 @@
       }
       onCable = !!(m.link && CABLE_LINKS.includes(m.link.kind));
       rtcAvailable = !!m.webrtc; rtcMaybeStart(); renderRtc();
-      $("row-audio").classList.toggle("hidden", !m.audio);
+      // Always shown (0.2.41): without parecord on the console it stays locked, with the reason.
+      $("in-audio").disabled = !m.audio;
+      if (!m.audio) $("in-audio").value = "console";
+      $("audio-missing").classList.toggle("hidden", !!m.audio);
       if (window.SBsaves) window.SBsaves.available(!!m.saves);
       applySettingsToUI(m.settings);
       if (m.capture_error) overlay("Erro de captura", m.capture_error);
@@ -932,7 +943,7 @@
     $("in-fps").value = String(s.fps);
     $("in-scale").value = String(s.scale);
     $("in-inflight").value = String(Math.min(3, s.max_inflight));
-    if (s.audio) { $("in-audio").value = s.audio; audioMode = s.audio; updateAudio(); }
+    if (s.audio) { audioMode = s.audio; $("in-audio").value = info && !info.audio ? "console" : s.audio; updateAudio(); }
     showProfile();
   }
   // "Qualidade da imagem": three ready mixes of the four fine settings, explained in plain words.
@@ -974,7 +985,7 @@
   function pushSettings() {
     send({ t: "settings", quality: +$("in-quality").value, fps: +$("in-fps").value,
       scale: +$("in-scale").value, max_inflight: +$("in-inflight").value, subsampling: $("in-subsampling").value,
-      delta: $("in-delta").checked, audio: $("in-audio").value });
+      delta: $("in-delta").checked, audio: $("in-audio").disabled ? audioMode : $("in-audio").value });
   }
   // ---- console sound (server audio.py): Opus via WebCodecs, else raw PCM ----
   let actx = null, playhead = 0, adec = null, audioMode = "console", audioCodec = null, audioSent = null;

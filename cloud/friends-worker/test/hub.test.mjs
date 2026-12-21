@@ -30,6 +30,17 @@ test("register keeps only the token's hash and makes a valid code", async () => 
   assert.equal((await call("GET", "/v1/state", {}, "x".repeat(30))).status, 401);
 });
 
+test("register keeps the console's own code when it is free", async () => {
+  const { call } = setup();
+  const a = (await call("POST", "/v1/register", { nick: "Lia", code: "lea-234" })).body;
+  assert.equal(a.code, "LEA234");
+  const b = (await call("POST", "/v1/register", { nick: "Teo", code: "LEA234" })).body;
+  assert.notEqual(b.code, "LEA234");
+  assert.match(b.code, new RegExp(`^[${ALPHABET}]{6}$`));
+  const c = (await call("POST", "/v1/register", { nick: "Rui", code: "I0O1AB" })).body;   // not a valid code
+  assert.match(c.code, new RegExp(`^[${ALPHABET}]{6}$`));
+});
+
 test("friends by code: request, accept, presence, remove", async () => {
   const { call, clock } = setup();
   const a = await reg(call, "Mariana"), b = await reg(call, "Lucas");

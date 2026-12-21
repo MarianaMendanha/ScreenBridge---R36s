@@ -71,6 +71,17 @@ class TestCloud(unittest.TestCase):
         self.assertEqual(st["me"]["nick"], "Mariana")
         self.assertNotIn(me["token"], json.dumps(st))
 
+    def test_register_keeps_the_consoles_own_code_and_nick(self):
+        """0.2.41: a console that had only Tailscale registers with its local code and nickname."""
+        a = Cloud(self.url, os.path.join(self.dir.name, "a.json"), nick="Lia", code="LEA234")
+        me = a.me()
+        self.assertEqual(me["code"], "LEA234")
+        self.assertEqual(a.state()["me"]["nick"], "Lia")
+        b = Cloud(self.url, os.path.join(self.dir.name, "b.json"), nick="Teo", code="LEA234")
+        self.assertNotEqual(b.me()["code"], "LEA234")   # taken: a new one
+        bad = Cloud(self.url, os.path.join(self.dir.name, "c.json"), nick="Rui", code="??")
+        self.assertRegex(bad.me()["code"], r"^[A-Z2-9]{6}$")
+
     def test_friends_by_code_and_presence(self):
         a, b = self.console("Mariana"), self.console("Lucas")
         with self.assertRaises(CloudError) as e:
