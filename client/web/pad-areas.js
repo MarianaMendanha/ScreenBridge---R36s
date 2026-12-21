@@ -355,9 +355,10 @@
         box(B("r2"), rx + pad, top, half, shH); box(B("r1"), rx + pad + half + gap, top, half, shH);
         const zTop = top + shH + gap, zBot = bot - pillH - gap;
         L = { x: pad, y: zTop, w: S - 2 * pad, h: zBot - zTop };
-        // a tall column (iPad on its side) would make thin areas the thumb cannot reach:
-        // A B X Y keep a reachable height, at the bottom where the hands hold it
-        const fh = Math.min(zBot - zTop, Math.max(240, (S - 2 * pad) * 1.5));
+        // A B X Y take the same height as the stick's box (a phone on its side). Only a much
+        // taller column (iPad on its side) keeps a reachable height, at the bottom where the
+        // hands hold it, so its areas do not become thin strips the thumb cannot reach.
+        const fh = Math.min(zBot - zTop, Math.max(360, (S - 2 * pad) * 2.4));
         Rr = { x: rx + pad, y: zBot - fh, w: S - 2 * pad, h: fh };
         const pillW = Math.min(S * 0.48, 78), pY = bot - pillH / 2;
         put(B("select"), S / 2, pY, pillW, pillH);

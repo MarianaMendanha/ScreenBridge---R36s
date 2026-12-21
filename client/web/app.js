@@ -33,23 +33,18 @@
   const standalone = matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches || navigator.standalone === true;
   // Home-screen install (not the PC's fullscreen): the black bars belong only here.
   if (matchMedia("(display-mode: standalone)").matches || navigator.standalone === true) document.body.classList.add("pwa");
-  // iPhone home-screen app: iOS gives 100dvh/100vh the screen minus the status bar, so a
-  // dark band the status bar's height is left at the bottom. The app owns the whole screen
-  // there, so its height is the screen's (for the way the phone is held).
+  // iPhone/iPad home-screen app: the page's height is the window's, measured (iOS's
+  // 100dvh/100vh can disagree with it there).
   if (document.body.classList.contains("pwa") && (navigator.standalone === true || /iPhone|iPad/.test(navigator.userAgent))) {
     const fitApp = () => {
       const vv = window.visualViewport;
       const win = Math.round(Math.max(innerHeight, vv ? vv.height : 0));
-      // iPhone, iOS 27.2 (WebKit bug 301994): the app is drawn over the whole screen but the
-      // window it reports is shorter by the status bar's height, which left a black band at
-      // the bottom. Use the screen's height for the way the phone is held (screen.width/height
-      // do not swap when it turns). iPad keeps the window's height.
-      let px = win;
-      if (/iPhone/.test(navigator.userAgent)) {
-        const portrait = matchMedia("(orientation: portrait)").matches;
-        const scr = portrait ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
-        px = Math.max(win, scr);
-      }
+      // iPhone, iOS 27.2 (WebKit bug 301994): with the translucent status bar the window is
+      // shorter than the screen by the status bar's height and everything past it is cut, so
+      // sizing the page to the screen (0.2.41) only hid the bottom buttons under the band.
+      // The app now asks for the opaque black status bar (index.html): iOS puts the window
+      // under it and the window's height is the real one. Follow the window.
+      const px = win;
       document.documentElement.style.setProperty("--app-h", px + "px");
       window.SBAppHeight = px;
     };
