@@ -233,6 +233,8 @@ body.idle #bar { display: none; }
 .field > span { display: flex; justify-content: space-between; font-weight: 500; }
 .field output { color: var(--muted); font-variant-numeric: tabular-nums; }
 .field select, .field input[type=range] { width: 100%; }
+.field select:disabled { opacity: .45; cursor: not-allowed; }
+.hint.audio-missing { color: var(--text); }
 .check { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin: 12px 0; cursor: pointer; }
 .check span { font-weight: 500; }
 .row { display: flex; gap: 8px; margin: 10px 0; align-items: center; flex-wrap: wrap; }

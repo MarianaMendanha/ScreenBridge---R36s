@@ -96,6 +96,11 @@ cpu_affinity =
 discovery = true
 discovery_port = 47800
 
+[friends]
+# Friends server (Cloudflare): each console gets a 6-letter code there and friends
+# add each other by code, with no Tailscale. off = friends only through Tailscale.
+hub_url = https://screenbridge-friends.screenbridge-friends.workers.dev
+
 [ui]
 # Colour theme of the console menu; also the default of the PC/iPad page
 # (each browser can still pick its own). theme: grafite | rubi | ametista |

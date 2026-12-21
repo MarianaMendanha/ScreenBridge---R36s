@@ -184,11 +184,15 @@ export class Hub {
       game === undefined ? dev.game : presence(game), dev.id);
   }
 
+  codeFree(c) {
+    return !this.one("SELECT 1 AS x FROM devices WHERE code = ?", c) && !this.one("SELECT 1 AS x FROM matches WHERE code = ?", c)
+      && !this.one("SELECT 1 AS x FROM old_codes WHERE code = ?", c);
+  }
+
   uniqueCode() {
     for (let i = 0; i < 20; i++) {
       const c = newCode();
-      if (!this.one("SELECT 1 AS x FROM devices WHERE code = ?", c) && !this.one("SELECT 1 AS x FROM matches WHERE code = ?", c)
-        && !this.one("SELECT 1 AS x FROM old_codes WHERE code = ?", c)) return c;
+      if (this.codeFree(c)) return c;
     }
     throw new HttpError(503, "tente de novo");
   }
@@ -341,7 +345,10 @@ export class Hub {
       return { ok: true, id: same.id, token, code: same.code, again: true };
     }
     const id = hex(randomBytes(8));
-    const code = this.uniqueCode();
+    // 0.2.41: a console that already had its own code (friends through Tailscale) keeps it here
+    // when no other console, quick match or old code has it; otherwise it gets a new one.
+    const wanted = cleanCode(body.code);
+    const code = wanted && this.codeFree(wanted) ? wanted : this.uniqueCode();
     this.sql("INSERT INTO devices (id, token_hash, nick, code, created, last_seen, install_hash) VALUES (?, ?, ?, ?, ?, ?, ?)",
       id, await sha256(token), cleanNick(body.nick, "Console"), code, now, now, inst);
     return { ok: true, id, token, code };

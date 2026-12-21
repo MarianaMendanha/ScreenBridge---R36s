@@ -131,8 +131,9 @@ DEFAULTS: dict[str, dict[str, str]] = {
         "tailscale": "",
     },
     "friends": {
-        # Address of the friends hub (cloud/friends-worker, e.g. https://screenbridge-friends.<you>.workers.dev).
-        # Empty = friends only through Tailscale.
+        # Address of the friends hub (cloud/friends-worker). A console's own screenbridge.conf
+        # gets DEFAULT_HUB_URL (migrate_hub); "off" = friends only through Tailscale.
+        # Empty here so tests and a bare checkout never reach the real hub.
         "hub_url": "",
     },
     "ui": {
@@ -144,6 +145,45 @@ DEFAULTS: dict[str, dict[str, str]] = {
 }
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+# 0.2.41: the friends hub every console uses unless its screenbridge.conf says otherwise.
+# Before, hub_url came empty, so a new console stayed on Tailscale only: its code and
+# nickname were local and the hub (and its admin page) never heard of it.
+DEFAULT_HUB_URL = "https://screenbridge-friends.screenbridge-friends.workers.dev"
+HUB_OFF = ("off", "none", "no", "false", "0", "desligado")
+
+
+def hub_url(cfg: "Config") -> str:
+    """The friends hub to use, or "" (none configured, or turned off with hub_url = off)."""
+    v = cfg.get("friends", "hub_url")
+    return "" if v.lower() in HUB_OFF else v.rstrip("/")
+
+
+def migrate_hub(path=None) -> bool:
+    """Give an installed console the default friends hub: when its screenbridge.conf has no
+    hub_url (every install before 0.2.41) or an empty one, write DEFAULT_HUB_URL there.
+    An update keeps that file, so the new default would never reach it otherwise. A console
+    with its own hub, or with hub_url = off, is left alone. True when the file changed."""
+    p = Path(path) if path else PROJECT_ROOT / "config" / "screenbridge.conf"
+    if not p.is_file():
+        return False   # not an install (a checkout, a test): nothing to fill in
+    try:
+        text = p.read_text(encoding="utf-8")
+        parser = configparser.ConfigParser(interpolation=None)
+        parser.read_string(text)
+    except (OSError, UnicodeError, configparser.Error):
+        return False
+    if parser.get("friends", "hub_url", fallback="").strip():
+        return False
+    from .settings_store import update_text   # it imports this module
+    new = update_text(text, {"friends": {"hub_url": DEFAULT_HUB_URL}})
+    tmp = p.with_name(p.name + ".tmp")
+    try:
+        tmp.write_text(new, encoding="utf-8")
+        os.replace(str(tmp), str(p))
+    except OSError:
+        return False
+    return True
 
 
 def default_paths() -> list[Path]:

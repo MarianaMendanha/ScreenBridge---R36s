@@ -577,7 +577,10 @@
       }
       onCable = !!(m.link && CABLE_LINKS.includes(m.link.kind));
       rtcAvailable = !!m.webrtc; rtcMaybeStart(); renderRtc();
-      $("row-audio").classList.toggle("hidden", !m.audio);
+      // Always shown (0.2.41): without parecord on the console it stays locked, with the reason.
+      $("in-audio").disabled = !m.audio;
+      if (!m.audio) $("in-audio").value = "console";
+      $("audio-missing").classList.toggle("hidden", !!m.audio);
       if (window.SBsaves) window.SBsaves.available(!!m.saves);
       applySettingsToUI(m.settings);
       if (m.capture_error) overlay("Erro de captura", m.capture_error);
@@ -940,7 +943,7 @@
     $("in-fps").value = String(s.fps);
     $("in-scale").value = String(s.scale);
     $("in-inflight").value = String(Math.min(3, s.max_inflight));
-    if (s.audio) { $("in-audio").value = s.audio; audioMode = s.audio; updateAudio(); }
+    if (s.audio) { audioMode = s.audio; $("in-audio").value = info && !info.audio ? "console" : s.audio; updateAudio(); }
     showProfile();
   }
   // "Qualidade da imagem": three ready mixes of the four fine settings, explained in plain words.
@@ -982,7 +985,7 @@
   function pushSettings() {
     send({ t: "settings", quality: +$("in-quality").value, fps: +$("in-fps").value,
       scale: +$("in-scale").value, max_inflight: +$("in-inflight").value, subsampling: $("in-subsampling").value,
-      delta: $("in-delta").checked, audio: $("in-audio").value });
+      delta: $("in-delta").checked, audio: $("in-audio").disabled ? audioMode : $("in-audio").value });
   }
   // ---- console sound (server audio.py): Opus via WebCodecs, else raw PCM ----
   let actx = null, playhead = 0, adec = null, audioMode = "console", audioCodec = null, audioSent = null;
