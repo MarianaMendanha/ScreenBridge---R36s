@@ -38,10 +38,18 @@
   // there, so its height is the screen's (for the way the phone is held).
   if (document.body.classList.contains("pwa") && (navigator.standalone === true || /iPhone|iPad/.test(navigator.userAgent))) {
     const fitApp = () => {
-      // the window's real height: iOS 27.2 (WebKit bug 301994) may keep the app below the
-      // status bar, so the window is shorter than the screen and anything past it is off-screen
       const vv = window.visualViewport;
-      const px = Math.round(Math.max(innerHeight, vv ? vv.height : 0));
+      const win = Math.round(Math.max(innerHeight, vv ? vv.height : 0));
+      // iPhone, iOS 27.2 (WebKit bug 301994): the app is drawn over the whole screen but the
+      // window it reports is shorter by the status bar's height, which left a black band at
+      // the bottom. Use the screen's height for the way the phone is held (screen.width/height
+      // do not swap when it turns). iPad keeps the window's height.
+      let px = win;
+      if (/iPhone/.test(navigator.userAgent)) {
+        const portrait = matchMedia("(orientation: portrait)").matches;
+        const scr = portrait ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
+        px = Math.max(win, scr);
+      }
       document.documentElement.style.setProperty("--app-h", px + "px");
       window.SBAppHeight = px;
     };
