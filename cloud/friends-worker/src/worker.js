@@ -10,7 +10,7 @@ const OPEN_ROUTES = ["/v1/live/watch", "/v1/live/watch/ready"];
 const CORS = { "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
   "access-control-allow-headers": "content-type", "access-control-max-age": "86400" };
 
-const TG_SETUP_VERSION = "4";  // bump to send the bot's commands and texts again
+const TG_SETUP_VERSION = "5";  // bump to send the bot's commands and texts again
 
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 
@@ -58,8 +58,13 @@ export class FriendsHub extends DurableObject {
     this.tgChecked = true;
     const want = (await hookSecret(this.token + "|" + origin)) + ":" + TG_SETUP_VERSION;
     const row = this.hub.one("SELECT value FROM meta WHERE key = 'tg_setup'");
-    if (row && row.value === want) return;
     try {
+      if (row && row.value === want) {
+        // set up before; still check the webhook: if anything cleared it, the bot stops answering
+        const hook = await this.hub.tg.api("getWebhookInfo");
+        if (hook.url === origin + "/tg/hook") return;
+        console.log("telegram webhook was " + (hook.url ? "elsewhere" : "off") + ": setting it again");
+      }
       await this.hub.tg.setup(origin + "/tg/hook", await hookSecret(this.token));
       this.hub.sql("INSERT OR REPLACE INTO meta (key, value) VALUES ('tg_setup', ?)", want);
     } catch (e) {
@@ -72,7 +77,8 @@ export class FriendsHub extends DurableObject {
     const url = new URL(request.url);
     const ip = request.headers.get("cf-connecting-ip") || "";
     const auth = request.headers.get("authorization") || "";
-    if (this.token && !this.tgChecked) this.ctx.waitUntil(this.tgSetup(url.origin));
+    // the admin Worker reaches this object as https://hub/admin/...: not the bot's address
+    if (this.token && !this.tgChecked && !url.pathname.startsWith("/admin/")) this.ctx.waitUntil(this.tgSetup(url.origin));
     if (url.pathname === "/tg/hook") {
       let update = {};
       try { update = await request.json(); } catch {}
