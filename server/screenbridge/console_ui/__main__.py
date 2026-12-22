@@ -3320,7 +3320,7 @@ class MenuApp:
         elif action == "ok" and g and not self.j_mode:
             return self.open_play(g)
         elif action in ("ok", "x", "start"):   # X (blue): Ajustes; START does the same
-            self.g_menu = 0
+            self.g_menu, self.g_menu_off = 0, 0
         elif action == "back":
             if self.g_query:
                 self.g_query = ""
@@ -4108,42 +4108,77 @@ class MenuApp:
         if top + shown < len(rows):
             arrow(c, bx + bw - 30, by + bh - 10, MUTED, up=False)
 
-    def _draw_game_menu(self, c: Canvas, g, part: str = "all"):
-        """START: "Ajustes", settings only, in groups with a small heading each (Este jogo /
-        Lista de jogos). part "box" = panel, title and headings; "rows" = the rows only."""
+    def _game_menu_layout(self, g):
+        """START's box: where it is and how far its content is scrolled, so it always fits the
+        screen (more rows than fit: the selected one stays in view, arrows show there is more)."""
         groups = self.game_option_groups(g)
         n = sum(len(rows) for _h, rows in groups)
         self.g_menu %= n
         bw, rowh, headh = 440, 40, 28
-        bh = 64 + rowh * n + headh * len(groups) + 6 * (len(groups) - 1)
+        items, y, i = [], 0, 0          # (kind, y in the content, ...)
+        for gi, (head, rows) in enumerate(groups):
+            if gi:
+                y += 6
+                items.append(("line", y - 4))
+            items.append(("head", y, head))
+            y += headh
+            for key, label, value in rows:
+                items.append(("row", y, i, key, label, value))
+                y += rowh
+                i += 1
+        full = y
+        bh = min(64 + full, H - 8 - 56)
+        avail = bh - 64
         bx, by = (W - bw) // 2, max(56, (H - bh) // 2 - 10)
+        off = int(getattr(self, "g_menu_off", 0) or 0)
+        for it in items:
+            if it[0] == "row" and it[2] == self.g_menu:
+                top = it[1]
+                # its group's heading too, when it is the group's first row
+                if any(o[0] == "head" and o[1] + headh == top for o in items):
+                    top -= headh
+                if top < off:
+                    off = top
+                elif it[1] + rowh > off + avail:
+                    off = it[1] + rowh - avail
+        off = max(0, min(off, full - avail))
+        self.g_menu_off = off
+        return groups, items, (bx, by, bw, bh, rowh, headh, off, avail, full)
+
+    def _draw_game_menu(self, c: Canvas, g, part: str = "all"):
+        """START: "Ajustes", settings only, in groups with a small heading each (Este jogo /
+        Lista de jogos / Som). part "box" = panel, title and headings; "rows" = the rows only."""
+        _groups, items, (bx, by, bw, bh, rowh, headh, off, avail, full) = self._game_menu_layout(g)
         if part != "rows":
             c.round_rect(bx - 2, by - 2, bw + 4, bh + 4, LINE, 14)
             c.round_rect(bx, by, bw, bh, PANEL, 12)
             c.stamp(bx + bw // 2, by + 10, font(20).fit("Ajustes", bw - 32), 20, TEXT, PANEL, align="center")
             if g:
                 c.stamp(bx + bw // 2, by + 36, font(14).fit(g["name"], bw - 40), 14, MUTED, PANEL, align="center")
-        y, i = by + 58, 0
-        for gi, (head, rows) in enumerate(groups):
-            if gi:
-                y += 6
-                if part != "rows":
-                    c.rect(bx + 20, y - 4, bw - 40, 1, LINE)
-            if part != "rows":
-                stamp_mid(c, bx + 26, y + headh / 2, head.upper(), 14, ACCENT, PANEL)
-            y += headh
-            for key, label, value in rows:
-                if part != "box":
-                    sel = i == self.g_menu
-                    bg = ACCENT if sel else PANEL
-                    c.round_rect(bx + 12, y, bw - 24, rowh - 4, bg, 8)
-                    cy = y + (rowh - 4) / 2
-                    stamp_mid(c, bx + 26, cy, label, 16, DARK if sel else TEXT, bg, max_w=bw - 190)
-                    if value:
-                        shown = ("< " + value + " >") if sel and key in ("players", "all", "hide") else value
-                        stamp_mid(c, bx + bw - 26, cy, shown, 16, DARK if sel else ACCENT, bg, align="right")
-                y += rowh
-                i += 1
+            if off > 0:
+                arrow(c, bx + bw - 22, by + 22, MUTED, up=True)
+            if off + avail < full:
+                arrow(c, bx + bw - 22, by + bh - 8, MUTED, up=False)
+        y0 = by + 58 - off
+        for it in items:
+            kind, y = it[0], it[1]
+            h = rowh if kind == "row" else headh if kind == "head" else 1
+            if y < off or y + h > off + avail:
+                continue                      # out of view
+            if kind == "line" and part != "rows":
+                c.rect(bx + 20, y0 + y, bw - 40, 1, LINE)
+            elif kind == "head" and part != "rows":
+                stamp_mid(c, bx + 26, y0 + y + headh / 2, it[2].upper(), 14, ACCENT, PANEL)
+            elif kind == "row" and part != "box":
+                _k, yy, i, key, label, value = it
+                sel = i == self.g_menu
+                bg = ACCENT if sel else PANEL
+                c.round_rect(bx + 12, y0 + yy, bw - 24, rowh - 4, bg, 8)
+                cy = y0 + yy + (rowh - 4) / 2
+                stamp_mid(c, bx + 26, cy, label, 16, DARK if sel else TEXT, bg, max_w=bw - 190)
+                if value:
+                    shown = ("< " + value + " >") if sel and key in ("players", "all", "hide") else value
+                    stamp_mid(c, bx + bw - 26, cy, shown, 16, DARK if sel else ACCENT, bg, align="right")
 
     def _diagnose(self):
         lines = []
@@ -4274,8 +4309,11 @@ class MenuApp:
         dialog = "menu" if self.g_menu is not None else "sys" if self.g_sys_pick is not None else None
         if dialog:  # the rows and the dialog's box do not change while it is open: one copy
             g = view[min(self.g_sel, n - 1)] if n else None
+            if dialog == "menu":
+                self._game_menu_layout(g)       # the scroll, before the copy's key
             bkey = (key, dialog, self.g_top, self.g_sel, (g or {}).get("path"),
-                    len(self.game_options(g)) if dialog == "menu" else len(self.system_counts()))
+                    len(self.game_options(g)) if dialog == "menu" else len(self.system_counts()),
+                    getattr(self, "g_menu_off", 0) if dialog == "menu" else 0)
             base = self.__dict__.get("_games_dialog")
             if base is None or base[0] != bkey:
                 self._draw_game_rows(c, view)
