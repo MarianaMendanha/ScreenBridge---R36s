@@ -15,8 +15,9 @@ from . import library
 EVERY = 60.0
 
 
-def current_game(read=None) -> dict | None:
-    """{"name", "system"} of the game runemu.sh is running, or None."""
+def current_run(read=None) -> dict | None:
+    """{"name", "system", "path"} of the game runemu.sh is running, or None (path: the ROM or
+    port script, for the server's own use only: it never leaves the console)."""
     read = read or library._read_processes
     for _pid, raw in read():
         args = library._proc_args(raw)
@@ -30,8 +31,14 @@ def current_game(read=None) -> dict | None:
                 os.path.basename(os.path.dirname(rom))
             name = library.clean_name(os.path.splitext(os.path.basename(rom))[0])
             if name:
-                return {"name": name, "system": system}
+                return {"name": name, "system": system, "path": rom}
     return None
+
+
+def current_game(read=None) -> dict | None:
+    """{"name", "system"} of the game runemu.sh is running, or None."""
+    run = current_run(read)
+    return {"name": run["name"], "system": run["system"]} if run else None
 
 
 class Presence(threading.Thread):

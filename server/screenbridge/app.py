@@ -465,6 +465,7 @@ class App:
         self.demand = threading.Event()
         self.force_frame = True
         self.any_streaming = False
+        self.paused_game: str | None = None   # a game marked "Pausar o ScreenBridge" runs (gamepause.py)
         self.last_frame: EncodedFrame | None = None
         self.pointer = PointerState()
         self.input = InputManager(cfg, self.pointer)
@@ -483,6 +484,9 @@ class App:
         from .presence import current_game
         self.friends.playing = current_game   # friends on the same network/Tailscale see the game
         self.start_presence(cfg)
+        if sys.platform.startswith("linux"):   # "Pausar o ScreenBridge" while a chosen game runs
+            from .gamepause import GamePause
+            GamePause(self._game_pause_threadsafe).start()
         self.live = self.make_live(cfg)   # many spectators through Cloudflare (live.py), or None
         if sys.platform.startswith("linux"):  # "Convites dentro do jogo": the port's rule again after a reboot
             from . import ingame
@@ -578,7 +582,7 @@ class App:
         return c.win.limit() if c.win is not None else self.settings.max_inflight
 
     def update_audio(self):
-        codecs = {c.audio for c in self.clients.values() if c.streaming and c.audio}
+        codecs = set() if self.paused_game else {c.audio for c in self.clients.values() if c.streaming and c.audio}
         self.audio.configure(self.settings.audio, codecs)
 
     def _audio_packet(self, codec: int, data: bytes):  # audio thread -> loop
@@ -596,7 +600,8 @@ class App:
                     pass
 
     def update_demand(self):
-        streaming = [c for c in self.clients.values() if c.streaming]
+        # a marked game runs: nobody counts as watching, so the capture and the encoder rest
+        streaming = [] if self.paused_game else [c for c in self.clients.values() if c.streaming]
         self.any_streaming = bool(streaming)
         if any(c.inflight < self.window(c) for c in streaming):
             self.demand.set()
@@ -776,8 +781,10 @@ class App:
             c.ack_wait = 0.0
             c.need_all = True
             self.force_frame = True
-            if self.last_frame is not None and c.inflight < self.window(c) and not c.live:
+            if self.last_frame is not None and c.inflight < self.window(c) and not c.live and not self.paused_game:
                 self._send_frame(c, self.last_frame)
+            if self.paused_game:
+                c.ws.send_text(json.dumps({"t": "game_pause", "game": self.paused_game}))
             self.update_demand()
             self.update_audio()
         elif t == "audio":  # this viewer plays the sound ("opus" / "pcm") or not
@@ -1039,6 +1046,27 @@ class App:
             pass
         self.broadcast_json(self.input.players_state())
         self.broadcast_room()
+
+    # -- "Pausar o ScreenBridge" while a chosen game runs (gamepause.py) ----------------------
+    def _game_pause_threadsafe(self, name: str | None) -> None:   # gamepause thread -> loop
+        if self.loop is not None:
+            self.loop.call_soon_threadsafe(self.set_game_pause, name)
+        else:
+            self.paused_game = name
+
+    def set_game_pause(self, name: str | None) -> None:
+        if name == self.paused_game:
+            return
+        log.info("game %s: ScreenBridge picture and sound %s", name or self.paused_game,
+                 "paused" if name else "back")
+        self.paused_game = name
+        if not name:
+            self.force_frame = True
+            for c in self.clients.values():
+                c.need_all = True
+        self.broadcast_json({"t": "game_pause", "game": name or ""})
+        self.update_demand()
+        self.update_audio()
 
     def start_presence(self, cfg) -> None:
         """'Mostrar o que estou jogando' while a game runs (presence.py; off unless turned on)."""

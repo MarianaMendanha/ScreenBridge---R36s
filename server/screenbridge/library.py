@@ -182,7 +182,7 @@ def lobby_min(game: dict) -> int:
 
 
 def save_override(path_key: str, players: int | None = None, hidden: bool | None = None,
-                  file: Path = OVERRIDES_FILE) -> dict:
+                  file: Path = OVERRIDES_FILE, pause: bool | None = None) -> dict:
     """Remember the user's choice for one game (players 0 = back to automatic)."""
     games = load_overrides(file)
     cur = dict(games.get(path_key) or {})
@@ -196,6 +196,11 @@ def save_override(path_key: str, players: int | None = None, hidden: bool | None
             cur["hidden"] = True
         else:
             cur.pop("hidden", None)
+    if pause is not None:   # "Pausar o ScreenBridge" while this game runs (gamepause.py)
+        if pause:
+            cur["pause"] = True
+        else:
+            cur.pop("pause", None)
     if cur:
         games[path_key] = cur
     else:
@@ -205,6 +210,11 @@ def save_override(path_key: str, players: int | None = None, hidden: bool | None
     tmp.write_text(json.dumps({"games": games}, ensure_ascii=False, indent=1), encoding="utf-8")
     os.replace(tmp, file)
     return games
+
+
+def pause_paths(file: Path = OVERRIDES_FILE) -> set[str]:
+    """The games whose run pauses ScreenBridge's picture and sound (config/games.json "pause")."""
+    return {k for k, v in load_overrides(file).items() if isinstance(v, dict) and v.get("pause")}
 
 
 # -- systems.cfg: which extensions each system's folder takes ----------------------
@@ -364,6 +374,7 @@ def scan(roots=ROOTS, db: dict | None = None, extra: dict | None = None, overrid
                 games.append({"path": path, "system": system, "name": name, "players": players,
                               "min_players": _int(ov.get("min_players")),
                               "source": source, "image": image, "hidden": bool(ov.get("hidden")),
+                              "pause": bool(ov.get("pause")),
                               "link": system in LINK})
                 if len(games) >= MAX_GAMES:
                     return games
