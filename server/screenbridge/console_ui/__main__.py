@@ -316,6 +316,7 @@ TABS = (("Início", ("power", "msgs", "join", "games", "qr")),
         ("Amigos", ()))   # rows from friends.json: see friend_items()
 TAB_ICONS = ("home", "link", "image", "sliders", "people")
 FRIEND_ROWS = 6  # what fits in the sheet
+GAME_MENU_MAX_H = 360   # the START box (Ajustes): 60 px free above and below on the 480 px screen
 CHAT_TYPE_MAX = 60   # letters typed with the on-screen letters (Mensagens > Escrever)
 CHAT_QUICK = ("Já vou!", "Bora jogar!", "Um minuto", "Tô jogando agora", "Valeu!", "Boa!")
 
@@ -4155,9 +4156,9 @@ class MenuApp:
                 y += rowh
                 i += 1
         full = y
-        bh = min(64 + full, H - 8 - 56)
+        bh = min(64 + full, GAME_MENU_MAX_H)   # more rows than fit: it scrolls
         avail = bh - 64
-        bx, by = (W - bw) // 2, max(56, (H - bh) // 2 - 10)
+        bx, by = (W - bw) // 2, (H - bh) // 2   # centred on the whole screen, clear of both edges
         off = int(getattr(self, "g_menu_off", 0) or 0)
         for it in items:
             if it[0] == "row" and it[2] == self.g_menu:
