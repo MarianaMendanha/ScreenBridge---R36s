@@ -1140,6 +1140,11 @@ class App:
                 tmp.write_bytes(data)
                 tmp.replace(own)
                 ref = "img:" + hashlib.sha1(data).hexdigest()[:16]
+                from .friends import keep_photo
+                try:
+                    keep_photo(fr.photos_dir, data)   # one of the last 5, to choose again on the console
+                except OSError:
+                    pass
             with fr.edit() as d:
                 d["me"]["avatar"], d["me"]["avatar_dirty"] = ref, True
         fr.reload()

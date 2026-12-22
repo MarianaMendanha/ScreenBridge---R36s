@@ -52,6 +52,38 @@ KEY_USES = 6           # reconnects allowed with one key
 PROBES_PER_MIN = 12    # wrong codes from anyone, per minute, before a pause
 
 
+PHOTOS_KEEP = 5   # my own photos kept to choose again (config/avatars/<hash>.png, <= 96 KB each)
+
+
+def keep_photo(folder: Path, data: bytes) -> str:
+    """One more photo of my own: kept by its hash in `folder`; past PHOTOS_KEEP the oldest goes.
+    -> "img:<hash>" (the same hash as faces.png_hash)."""
+    h = hashlib.sha1(data).hexdigest()[:16]
+    folder.mkdir(parents=True, exist_ok=True)
+    p = folder / f"{h}.png"
+    if p.is_file():
+        os.utime(p)                       # sent again: it is the newest now
+    else:
+        tmp = p.with_suffix(".tmp")
+        tmp.write_bytes(data)
+        tmp.replace(p)
+    for old in [f for f in photo_files(folder) if f != p][PHOTOS_KEEP - 1:]:
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    return "img:" + h
+
+
+def photo_files(folder: Path) -> list:
+    """My own photos, newest first."""
+    try:
+        fs = [p for p in folder.glob("*.png") if len(p.stem) == 16]
+    except OSError:
+        return []
+    return sorted(fs, key=lambda p: p.stat().st_mtime, reverse=True)
+
+
 def new_code() -> str:
     return "".join(secrets.choice(ALPHABET) for _ in range(CODE_LEN))
 
@@ -192,6 +224,55 @@ class Friends:
             return (self.path.parent / "avatar.png").read_bytes()
         except OSError:
             return None
+
+    @property
+    def photos_dir(self) -> Path:
+        return self.path.parent / "avatars"
+
+    def my_photos(self) -> list:
+        """"img:<hash>" of my last own photos, newest first. The picture in use from before this
+        list existed (config/avatar.png) joins it the first time."""
+        own = self.path.parent / "avatar.png"
+        if not self.me.get("photos_since") and own.is_file():   # once
+            try:
+                keep_photo(self.photos_dir, own.read_bytes())
+            except OSError:
+                pass
+        if not self.me.get("photos_since"):
+            with self.edit() as d:
+                d["me"]["photos_since"] = int(time.time())
+        return ["img:" + p.stem for p in photo_files(self.photos_dir)]
+
+    def drop_photo(self, ref: str) -> bool:
+        """Deletes one of my own photos (never a ready-made one). -> it was the one in use."""
+        h = str(ref)[4:] if str(ref).startswith("img:") else ""
+        if len(h) != 16 or not all(c in "0123456789abcdef" for c in h):
+            return False
+        try:
+            (self.photos_dir / f"{h}.png").unlink()
+        except OSError:
+            pass
+        if str(self.me.get("avatar") or "") == ref:
+            with self.edit() as d:
+                d["me"]["avatar"], d["me"]["avatar_dirty"] = "", True
+            return True
+        return False
+
+    def use_photo(self, ref: str) -> bool:
+        """One of my own photos goes back in use (copied to config/avatar.png; the hub hears it)."""
+        h = str(ref)[4:]
+        try:
+            data = (self.photos_dir / f"{h}.png").read_bytes()
+        except OSError:
+            return False
+        own = self.path.parent / "avatar.png"
+        tmp = own.with_suffix(".tmp")
+        tmp.write_bytes(data)
+        tmp.replace(own)
+        os.utime(self.photos_dir / f"{h}.png")
+        with self.edit() as d:
+            d["me"]["avatar"], d["me"]["avatar_dirty"] = ref, True
+        return True
 
     def set_avatar(self, ref: str) -> None:
         with self.edit() as d:

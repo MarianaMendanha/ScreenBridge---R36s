@@ -25,6 +25,7 @@ from .lobby import AVATAR_RGB, Sprite, _bgra, disc_sprite, initial_of
 PRESET_DIR = config_mod.PROJECT_ROOT / "client" / "web" / "avatars"
 FACE_DIR = _CACHE / "faces"
 OWN = config_mod.PROJECT_ROOT / "config" / "avatar.png"
+PHOTOS = OWN.parent / "avatars"   # my last own photos (friends.keep_photo)
 PNG_MAX = 96 * 1024
 _REF = re.compile(r"^(preset:[a-z]{2,16}|img:[0-9a-f]{16})$")
 COLORS = list(AVATAR_RGB.values())
@@ -68,7 +69,8 @@ def path_of(ref: str) -> Path | None:
                 return OWN
         except OSError:
             pass
-        return FACE_DIR / f"{h}.png"
+        mine = PHOTOS / f"{h}.png"
+        return mine if mine.is_file() else FACE_DIR / f"{h}.png"
     return None
 
 
@@ -93,6 +95,11 @@ def save_own(data: bytes) -> str:
     tmp = OWN.with_suffix(".tmp")
     tmp.write_bytes(data)
     tmp.replace(OWN)
+    from ..friends import keep_photo
+    try:
+        keep_photo(PHOTOS, data)
+    except OSError:
+        pass
     return "img:" + png_hash(data)
 
 

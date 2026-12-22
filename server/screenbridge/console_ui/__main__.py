@@ -1062,15 +1062,21 @@ class MenuApp:
         gamemenu.footer(c, P, draw_hint, "A Ajustes (foto, apelido, avisos)   B Voltar")
 
     # -- "Minha foto": a ready-made one, or my own from the phone/PC page or Telegram ---------
+    def pic_cells(self) -> list:
+        """Minha foto: my last own photos, the ready-made ones, then none (the initial)."""
+        fr = self.friends_store()
+        mine = fr.my_photos() if fr is not None and not self.demo else []
+        return mine + ["preset:" + nm for nm in faces_mod.presets()] + [""]
+
     def open_fpic(self) -> None:
-        names = faces_mod.presets()
+        cells = self.pic_cells()
         cur = str(self.friends_store().me.get("avatar") or "")
-        self.pic_sel = names.index(cur[7:]) if cur.startswith("preset:") and cur[7:] in names else 0
+        self.pic_sel = cells.index(cur) if cur in cells else 0
         self.screen = "fpic"
 
     def _act_fpic(self, action: str) -> bool:
-        names = faces_mod.presets()
-        n = len(names) + 1   # the last cell: no picture (the initial)
+        cells = self.pic_cells()
+        n = len(cells)
         cols = 6
         if action == "back":
             self.screen = "fopts"
@@ -1081,10 +1087,27 @@ class MenuApp:
         elif action in ("up", "down"):
             self.pic_sel = (self.pic_sel + (cols if action == "down" else -cols)) % n
         elif action == "ok":
-            ref = ("preset:" + names[self.pic_sel]) if self.pic_sel < len(names) else ""
-            self.set_my_avatar(ref)
+            ref = cells[self.pic_sel % n]
+            if ref.startswith("img:"):
+                if not self.friends_store().use_photo(ref):
+                    self.notify("Essa foto não está mais aqui", BAD)
+                    return True
+                self.f_cloud_next = 0.0
+                self.faces.cache.clear()
+            else:
+                self.set_my_avatar(ref)
             self.notify("Foto escolhida" if ref else "Sem foto: aparece a sua inicial", OK)
             self.screen = "fopts"
+        elif action == "x":
+            ref = cells[self.pic_sel % n]
+            if not ref.startswith("img:"):
+                self.notify("As fotos prontas não podem ser apagadas", BAD)
+                return True
+            was_on = self.friends_store().drop_photo(ref)
+            self.f_cloud_next = 0.0
+            self.faces.cache.clear()
+            self.pic_sel = min(self.pic_sel, len(self.pic_cells()) - 1)
+            self.notify("Foto apagada" + (": agora aparece a sua inicial" if was_on else ""), OK)
         return True
 
     def set_my_avatar(self, ref: str) -> None:
@@ -1123,10 +1146,10 @@ class MenuApp:
     def _draw_fpic(self, c: Canvas, P: dict) -> None:
         c.fill(P["BG"])
         c.text(20, 14, "Minha foto", 20, P["TEXT"], P["BG"])
-        names = faces_mod.presets()
         fr = self.friends_store()
         nick = fr.me.get("nick", "?")
-        cells = [("preset:" + nm) for nm in names] + [""]
+        cells = self.pic_cells()
+        cur = str(fr.me.get("avatar") or "")
         for i, ref in enumerate(cells):
             col, row = i % 6, i // 6
             cx, cy = 70 + col * 100, 86 + row * 80
@@ -1135,15 +1158,20 @@ class MenuApp:
                 c.round_rect(cx - 38, cy - 38, 76, 76, gamemenu.PINK, 20)
                 c.round_rect(cx - 35, cy - 35, 70, 70, P["BG"], 18)
             self.faces.draw(c, cx, cy, ref, nick, 60, P["BG"], text_mid)
-        own = str(fr.me.get("avatar") or "").startswith("img:")
+            if ref and ref == cur:   # the one in use: a small pink dot
+                c.round_rect(cx + 18, cy - 34, 14, 14, gamemenu.PINK, 7)
+        mine = sum(1 for r in cells if r.startswith("img:"))
         y = 86 + ((len(cells) - 1) // 6) * 80 + 46
-        c.round_rect(20, y, 600, 94, P["PANEL"], 14)
-        c.text(36, y + 10, "Foto sua" + (" (em uso)" if own else ""), 16, P["TEXT"], P["PANEL"])
-        lines = ["Celular ou PC: abra a página do ScreenBridge, Console > Minha foto.",
-                 "Telegram: mande a foto para o bot do ScreenBridge (com os avisos ligados)."]
-        for k, t in enumerate(lines):
-            c.text(36, y + 38 + k * 24, t, 14, P["MUTED"], P["PANEL"], max_w=570)
-        gamemenu.footer(c, P, draw_hint, "Direcionais Escolher   A Usar esta   B Voltar")
+        if y + 94 <= 420:
+            c.round_rect(20, y, 600, 94, P["PANEL"], 14)
+            c.text(36, y + 10, f"Suas fotos: {mine} de 5" if mine else "Foto sua", 16, P["TEXT"], P["PANEL"])
+            lines = ["Mande pela página do ScreenBridge (Console > Minha foto) ou pelo bot do Telegram.",
+                     "Ficam as últimas 5; a mais antiga sai quando chega outra."]
+            for k, t in enumerate(lines):
+                c.text(36, y + 38 + k * 24, t, 14, P["MUTED"], P["PANEL"], max_w=570)
+        sel = cells[self.pic_sel % len(cells)]
+        gamemenu.footer(c, P, draw_hint, "Direcionais Escolher   A Usar esta   "
+                        + ("X Apagar   " if sel.startswith("img:") else "") + "B Voltar")
 
     # -- friends through the hub (cloud.py): when [friends] hub_url is set ----------------------
     @staticmethod
@@ -3320,7 +3348,7 @@ class MenuApp:
         elif action == "ok" and g and not self.j_mode:
             return self.open_play(g)
         elif action in ("ok", "x", "start"):   # X (blue): Ajustes; START does the same
-            self.g_menu = 0
+            self.g_menu, self.g_menu_off = 0, 0
         elif action == "back":
             if self.g_query:
                 self.g_query = ""
@@ -4108,42 +4136,77 @@ class MenuApp:
         if top + shown < len(rows):
             arrow(c, bx + bw - 30, by + bh - 10, MUTED, up=False)
 
-    def _draw_game_menu(self, c: Canvas, g, part: str = "all"):
-        """START: "Ajustes", settings only, in groups with a small heading each (Este jogo /
-        Lista de jogos). part "box" = panel, title and headings; "rows" = the rows only."""
+    def _game_menu_layout(self, g):
+        """START's box: where it is and how far its content is scrolled, so it always fits the
+        screen (more rows than fit: the selected one stays in view, arrows show there is more)."""
         groups = self.game_option_groups(g)
         n = sum(len(rows) for _h, rows in groups)
         self.g_menu %= n
         bw, rowh, headh = 440, 40, 28
-        bh = 64 + rowh * n + headh * len(groups) + 6 * (len(groups) - 1)
+        items, y, i = [], 0, 0          # (kind, y in the content, ...)
+        for gi, (head, rows) in enumerate(groups):
+            if gi:
+                y += 6
+                items.append(("line", y - 4))
+            items.append(("head", y, head))
+            y += headh
+            for key, label, value in rows:
+                items.append(("row", y, i, key, label, value))
+                y += rowh
+                i += 1
+        full = y
+        bh = min(64 + full, H - 8 - 56)
+        avail = bh - 64
         bx, by = (W - bw) // 2, max(56, (H - bh) // 2 - 10)
+        off = int(getattr(self, "g_menu_off", 0) or 0)
+        for it in items:
+            if it[0] == "row" and it[2] == self.g_menu:
+                top = it[1]
+                # its group's heading too, when it is the group's first row
+                if any(o[0] == "head" and o[1] + headh == top for o in items):
+                    top -= headh
+                if top < off:
+                    off = top
+                elif it[1] + rowh > off + avail:
+                    off = it[1] + rowh - avail
+        off = max(0, min(off, full - avail))
+        self.g_menu_off = off
+        return groups, items, (bx, by, bw, bh, rowh, headh, off, avail, full)
+
+    def _draw_game_menu(self, c: Canvas, g, part: str = "all"):
+        """START: "Ajustes", settings only, in groups with a small heading each (Este jogo /
+        Lista de jogos / Som). part "box" = panel, title and headings; "rows" = the rows only."""
+        _groups, items, (bx, by, bw, bh, rowh, headh, off, avail, full) = self._game_menu_layout(g)
         if part != "rows":
             c.round_rect(bx - 2, by - 2, bw + 4, bh + 4, LINE, 14)
             c.round_rect(bx, by, bw, bh, PANEL, 12)
             c.stamp(bx + bw // 2, by + 10, font(20).fit("Ajustes", bw - 32), 20, TEXT, PANEL, align="center")
             if g:
                 c.stamp(bx + bw // 2, by + 36, font(14).fit(g["name"], bw - 40), 14, MUTED, PANEL, align="center")
-        y, i = by + 58, 0
-        for gi, (head, rows) in enumerate(groups):
-            if gi:
-                y += 6
-                if part != "rows":
-                    c.rect(bx + 20, y - 4, bw - 40, 1, LINE)
-            if part != "rows":
-                stamp_mid(c, bx + 26, y + headh / 2, head.upper(), 14, ACCENT, PANEL)
-            y += headh
-            for key, label, value in rows:
-                if part != "box":
-                    sel = i == self.g_menu
-                    bg = ACCENT if sel else PANEL
-                    c.round_rect(bx + 12, y, bw - 24, rowh - 4, bg, 8)
-                    cy = y + (rowh - 4) / 2
-                    stamp_mid(c, bx + 26, cy, label, 16, DARK if sel else TEXT, bg, max_w=bw - 190)
-                    if value:
-                        shown = ("< " + value + " >") if sel and key in ("players", "all", "hide") else value
-                        stamp_mid(c, bx + bw - 26, cy, shown, 16, DARK if sel else ACCENT, bg, align="right")
-                y += rowh
-                i += 1
+            if off > 0:
+                arrow(c, bx + bw - 22, by + 22, MUTED, up=True)
+            if off + avail < full:
+                arrow(c, bx + bw - 22, by + bh - 8, MUTED, up=False)
+        y0 = by + 58 - off
+        for it in items:
+            kind, y = it[0], it[1]
+            h = rowh if kind == "row" else headh if kind == "head" else 1
+            if y < off or y + h > off + avail:
+                continue                      # out of view
+            if kind == "line" and part != "rows":
+                c.rect(bx + 20, y0 + y, bw - 40, 1, LINE)
+            elif kind == "head" and part != "rows":
+                stamp_mid(c, bx + 26, y0 + y + headh / 2, it[2].upper(), 14, ACCENT, PANEL)
+            elif kind == "row" and part != "box":
+                _k, yy, i, key, label, value = it
+                sel = i == self.g_menu
+                bg = ACCENT if sel else PANEL
+                c.round_rect(bx + 12, y0 + yy, bw - 24, rowh - 4, bg, 8)
+                cy = y0 + yy + (rowh - 4) / 2
+                stamp_mid(c, bx + 26, cy, label, 16, DARK if sel else TEXT, bg, max_w=bw - 190)
+                if value:
+                    shown = ("< " + value + " >") if sel and key in ("players", "all", "hide") else value
+                    stamp_mid(c, bx + bw - 26, cy, shown, 16, DARK if sel else ACCENT, bg, align="right")
 
     def _diagnose(self):
         lines = []
@@ -4274,8 +4337,11 @@ class MenuApp:
         dialog = "menu" if self.g_menu is not None else "sys" if self.g_sys_pick is not None else None
         if dialog:  # the rows and the dialog's box do not change while it is open: one copy
             g = view[min(self.g_sel, n - 1)] if n else None
+            if dialog == "menu":
+                self._game_menu_layout(g)       # the scroll, before the copy's key
             bkey = (key, dialog, self.g_top, self.g_sel, (g or {}).get("path"),
-                    len(self.game_options(g)) if dialog == "menu" else len(self.system_counts()))
+                    len(self.game_options(g)) if dialog == "menu" else len(self.system_counts()),
+                    getattr(self, "g_menu_off", 0) if dialog == "menu" else 0)
             base = self.__dict__.get("_games_dialog")
             if base is None or base[0] != bkey:
                 self._draw_game_rows(c, view)

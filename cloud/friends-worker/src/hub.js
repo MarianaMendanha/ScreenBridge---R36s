@@ -441,6 +441,14 @@ export class Hub {
       "DELETE FROM invites WHERE from_id = ? OR to_id = ?", "DELETE FROM sessions WHERE a = ? OR b = ?"]) this.sql(q, a.id, a.id);
     this.sql("DELETE FROM matches WHERE host = ?", a.id);
     this.sql("DELETE FROM tg_chats WHERE dev = ?", a.id);
+    // the profile picture: the newer of the two stays (a photo sent to the bot may be on `from`)
+    if ((a.avatar_t || 0) > (b.avatar_t || 0)) {
+      const pic = this.one("SELECT hash, data, t FROM avatars WHERE dev = ?", a.id);
+      if (pic) this.sql("INSERT OR REPLACE INTO avatars (dev, hash, data, t) VALUES (?, ?, ?, ?)", b.id, pic.hash, pic.data, pic.t);
+      if (pic || !String(a.avatar).startsWith("img:"))
+        this.sql("UPDATE devices SET avatar = ?, avatar_t = ? WHERE id = ?", a.avatar, a.avatar_t, b.id);
+    }
+    this.sql("DELETE FROM avatars WHERE dev = ?", a.id);
     this.sql("DELETE FROM devices WHERE id = ?", a.id);
     if (!b.install_hash && a.install_hash) this.sql("UPDATE devices SET install_hash = ? WHERE id = ?", a.install_hash, b.id);
     if (a.created < b.created) this.sql("UPDATE devices SET created = ? WHERE id = ?", a.created, b.id);
