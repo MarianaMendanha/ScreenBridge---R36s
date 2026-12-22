@@ -1062,15 +1062,21 @@ class MenuApp:
         gamemenu.footer(c, P, draw_hint, "A Ajustes (foto, apelido, avisos)   B Voltar")
 
     # -- "Minha foto": a ready-made one, or my own from the phone/PC page or Telegram ---------
+    def pic_cells(self) -> list:
+        """Minha foto: my last own photos, the ready-made ones, then none (the initial)."""
+        fr = self.friends_store()
+        mine = fr.my_photos() if fr is not None and not self.demo else []
+        return mine + ["preset:" + nm for nm in faces_mod.presets()] + [""]
+
     def open_fpic(self) -> None:
-        names = faces_mod.presets()
+        cells = self.pic_cells()
         cur = str(self.friends_store().me.get("avatar") or "")
-        self.pic_sel = names.index(cur[7:]) if cur.startswith("preset:") and cur[7:] in names else 0
+        self.pic_sel = cells.index(cur) if cur in cells else 0
         self.screen = "fpic"
 
     def _act_fpic(self, action: str) -> bool:
-        names = faces_mod.presets()
-        n = len(names) + 1   # the last cell: no picture (the initial)
+        cells = self.pic_cells()
+        n = len(cells)
         cols = 6
         if action == "back":
             self.screen = "fopts"
@@ -1081,10 +1087,27 @@ class MenuApp:
         elif action in ("up", "down"):
             self.pic_sel = (self.pic_sel + (cols if action == "down" else -cols)) % n
         elif action == "ok":
-            ref = ("preset:" + names[self.pic_sel]) if self.pic_sel < len(names) else ""
-            self.set_my_avatar(ref)
+            ref = cells[self.pic_sel % n]
+            if ref.startswith("img:"):
+                if not self.friends_store().use_photo(ref):
+                    self.notify("Essa foto não está mais aqui", BAD)
+                    return True
+                self.f_cloud_next = 0.0
+                self.faces.cache.clear()
+            else:
+                self.set_my_avatar(ref)
             self.notify("Foto escolhida" if ref else "Sem foto: aparece a sua inicial", OK)
             self.screen = "fopts"
+        elif action == "x":
+            ref = cells[self.pic_sel % n]
+            if not ref.startswith("img:"):
+                self.notify("As fotos prontas não podem ser apagadas", BAD)
+                return True
+            was_on = self.friends_store().drop_photo(ref)
+            self.f_cloud_next = 0.0
+            self.faces.cache.clear()
+            self.pic_sel = min(self.pic_sel, len(self.pic_cells()) - 1)
+            self.notify("Foto apagada" + (": agora aparece a sua inicial" if was_on else ""), OK)
         return True
 
     def set_my_avatar(self, ref: str) -> None:
@@ -1123,10 +1146,10 @@ class MenuApp:
     def _draw_fpic(self, c: Canvas, P: dict) -> None:
         c.fill(P["BG"])
         c.text(20, 14, "Minha foto", 20, P["TEXT"], P["BG"])
-        names = faces_mod.presets()
         fr = self.friends_store()
         nick = fr.me.get("nick", "?")
-        cells = [("preset:" + nm) for nm in names] + [""]
+        cells = self.pic_cells()
+        cur = str(fr.me.get("avatar") or "")
         for i, ref in enumerate(cells):
             col, row = i % 6, i // 6
             cx, cy = 70 + col * 100, 86 + row * 80
@@ -1135,15 +1158,20 @@ class MenuApp:
                 c.round_rect(cx - 38, cy - 38, 76, 76, gamemenu.PINK, 20)
                 c.round_rect(cx - 35, cy - 35, 70, 70, P["BG"], 18)
             self.faces.draw(c, cx, cy, ref, nick, 60, P["BG"], text_mid)
-        own = str(fr.me.get("avatar") or "").startswith("img:")
+            if ref and ref == cur:   # the one in use: a small pink dot
+                c.round_rect(cx + 18, cy - 34, 14, 14, gamemenu.PINK, 7)
+        mine = sum(1 for r in cells if r.startswith("img:"))
         y = 86 + ((len(cells) - 1) // 6) * 80 + 46
-        c.round_rect(20, y, 600, 94, P["PANEL"], 14)
-        c.text(36, y + 10, "Foto sua" + (" (em uso)" if own else ""), 16, P["TEXT"], P["PANEL"])
-        lines = ["Celular ou PC: abra a página do ScreenBridge, Console > Minha foto.",
-                 "Telegram: mande a foto para o bot do ScreenBridge (com os avisos ligados)."]
-        for k, t in enumerate(lines):
-            c.text(36, y + 38 + k * 24, t, 14, P["MUTED"], P["PANEL"], max_w=570)
-        gamemenu.footer(c, P, draw_hint, "Direcionais Escolher   A Usar esta   B Voltar")
+        if y + 94 <= 420:
+            c.round_rect(20, y, 600, 94, P["PANEL"], 14)
+            c.text(36, y + 10, f"Suas fotos: {mine} de 5" if mine else "Foto sua", 16, P["TEXT"], P["PANEL"])
+            lines = ["Mande pela página do ScreenBridge (Console > Minha foto) ou pelo bot do Telegram.",
+                     "Ficam as últimas 5; a mais antiga sai quando chega outra."]
+            for k, t in enumerate(lines):
+                c.text(36, y + 38 + k * 24, t, 14, P["MUTED"], P["PANEL"], max_w=570)
+        sel = cells[self.pic_sel % len(cells)]
+        gamemenu.footer(c, P, draw_hint, "Direcionais Escolher   A Usar esta   "
+                        + ("X Apagar   " if sel.startswith("img:") else "") + "B Voltar")
 
     # -- friends through the hub (cloud.py): when [friends] hub_url is set ----------------------
     @staticmethod

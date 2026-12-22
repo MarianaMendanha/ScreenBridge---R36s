@@ -391,3 +391,17 @@ test("avatar: preset or own picture; friends see it with last seen and since; a 
   await hub.telegram({ message: { chat: { id: 5 }, photo: [{ file_id: "x", width: 320 }] } });
   assert.match(tg.sent.at(-1).text, /ligue os avisos/);
 });
+
+test("merge keeps the newer profile picture", async () => {
+  const { call, clock, hub } = setup();
+  const a = (await call("POST", "/v1/register", { nick: "Mari" })).body;
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+  await hub.storeAvatar(a.id, new Uint8Array(png));
+  clock.t += 10;
+  const b = (await call("POST", "/v1/register", { nick: "Mari" })).body;
+  hub.merge(a.id, b.id);
+  const me = hub.one("SELECT avatar FROM devices WHERE id = ?", b.id);
+  assert.match(me.avatar, /^img:[0-9a-f]{16}$/);
+  assert.ok(hub.one("SELECT 1 AS x FROM avatars WHERE dev = ?", b.id));
+  assert.ok(!hub.one("SELECT 1 AS x FROM avatars WHERE dev = ?", a.id));
+});
