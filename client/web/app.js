@@ -555,6 +555,11 @@
     }
     if (m.t === "room" && window.SBlive) window.SBlive.onRoom(m);
     if (m.t === "room" || m.t === "room_net" || m.t === "room_closed" || m.t === "room_invite" || m.t === "chat" || m.t === "chat_history" || m.t === "chat_wait") { if (window.SBroom) window.SBroom.onMessage(m); return; }
+    if (m.t === "game_pause") {   // a game marked "Pausar o ScreenBridge" runs on the console
+      toast(m.game ? `Imagem e som pausados: o console está rodando ${m.game}. Voltam sozinhos quando o jogo fechar. Os controles continuam funcionando.`
+                   : "O jogo fechou: imagem e som de volta.");
+      return;
+    }
     if (m.t === "paired") { store.set("pinkey:" + host, m.key); return; }
     if (m.t === "hello") {
       if (askingPin) { hidePin(); setStatus("ok", "Conectado"); if (wantPlay) start(); else overlay("Conectado", "Toque em Iniciar para ver a tela do console."); }

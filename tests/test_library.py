@@ -374,7 +374,7 @@ class TestMenuScreen(unittest.TestCase):
         groups = a.game_option_groups(g)
         self.assertEqual([h for h, _ in groups], ["Este jogo", "Lista de jogos", "Som"])
         keys = [k for k, _l, _v in a.game_options(g)]
-        self.assertEqual(keys, ["players", "hide", "sys", "all", "rescan", "music", "opening"])   # playing is A, never here
+        self.assertEqual(keys, ["players", "hide", "pause", "sys", "all", "rescan", "music", "opening"])   # playing is A, never here
         self.assertEqual([k for k, _l, _v in a.game_options(None)], ["sys", "all", "rescan", "music", "opening"])
         a.act("x")      # X (blue) opens Ajustes
         self.assertEqual(a.g_menu, 0)

@@ -316,6 +316,7 @@ TABS = (("Início", ("power", "msgs", "join", "games", "qr")),
         ("Amigos", ()))   # rows from friends.json: see friend_items()
 TAB_ICONS = ("home", "link", "image", "sliders", "people")
 FRIEND_ROWS = 6  # what fits in the sheet
+GAME_MENU_MAX_H = 360   # the START box (Ajustes): 60 px free above and below on the 480 px screen
 CHAT_TYPE_MAX = 60   # letters typed with the on-screen letters (Mensagens > Escrever)
 CHAT_QUICK = ("Já vou!", "Bora jogar!", "Um minuto", "Tô jogando agora", "Valeu!", "Boa!")
 
@@ -3072,7 +3073,8 @@ class MenuApp:
             auto = g["source"] != "voce"
             groups.append(("Este jogo", [
                 ("players", "Jogadores", f"{g['players'] or '?'}" + (" (automático)" if auto else " (você)")),
-                ("hide", "Aparece na lista", "Não" if g["hidden"] else "Sim")]))
+                ("hide", "Aparece na lista", "Não" if g["hidden"] else "Sim"),
+                ("pause", "Pausar o ScreenBridge", "Sim" if g.get("pause") else "Não")]))
         sys_label = next((label for s, label, _n in self.system_counts() if s == self.g_sys), "Todos os consoles")
         groups.append(("Lista de jogos", [
             ("sys", "Console", sys_label),
@@ -3322,6 +3324,9 @@ class MenuApp:
                 self.set_game(g, hidden=not g["hidden"])
                 if g["hidden"] and not self.g_all:   # it left the list: nothing to adjust here now
                     self.g_menu = None
+            elif action in ("ok", "left", "right") and key == "pause":
+                # while this game runs the server stops the picture and the sound (gamepause.py)
+                self.set_game(g, pause=not g.get("pause"))
             elif action in ("ok", "left", "right") and key == "all":
                 self.g_all = not self.g_all
                 self.g_sel = self.g_top = 0
@@ -3832,15 +3837,19 @@ class MenuApp:
                     self._set_invite(inv["fid"], None)
                     self.notify(f"{inv['nick']} recusou", MUTED)
 
-    def set_game(self, g, players=None, hidden=None):
+    def set_game(self, g, players=None, hidden=None, pause=None):
         """The user's own choice for one game, kept in config/games.json."""
         self._games_rev = self.__dict__.get("_games_rev", 0) + 1
         if not self.demo:
             try:
-                library.save_override(g["path"], players=players, hidden=hidden)
+                library.save_override(g["path"], players=players, hidden=hidden, pause=pause)
             except OSError as e:
                 self.notify(f"Não deu para salvar: {e.strerror or e}", BAD)
                 return
+        if pause is not None:
+            g["pause"] = pause
+            self.notify("Enquanto este jogo rodar, o ScreenBridge pausa imagem e som" if pause
+                        else "O ScreenBridge não pausa mais neste jogo", OK)
         if hidden is not None:
             g["hidden"] = hidden
             self.notify("Fora da lista (volta em X, Mostrar todos os jogos)" if hidden
@@ -4155,9 +4164,9 @@ class MenuApp:
                 y += rowh
                 i += 1
         full = y
-        bh = min(64 + full, H - 8 - 56)
+        bh = min(64 + full, GAME_MENU_MAX_H)   # more rows than fit: it scrolls
         avail = bh - 64
-        bx, by = (W - bw) // 2, max(56, (H - bh) // 2 - 10)
+        bx, by = (W - bw) // 2, (H - bh) // 2   # centred on the whole screen, clear of both edges
         off = int(getattr(self, "g_menu_off", 0) or 0)
         for it in items:
             if it[0] == "row" and it[2] == self.g_menu:
@@ -4205,7 +4214,7 @@ class MenuApp:
                 cy = y0 + yy + (rowh - 4) / 2
                 stamp_mid(c, bx + 26, cy, label, 16, DARK if sel else TEXT, bg, max_w=bw - 190)
                 if value:
-                    shown = ("< " + value + " >") if sel and key in ("players", "all", "hide") else value
+                    shown = ("< " + value + " >") if sel and key in ("players", "all", "hide", "pause") else value
                     stamp_mid(c, bx + bw - 26, cy, shown, 16, DARK if sel else ACCENT, bg, align="right")
 
     def _diagnose(self):
