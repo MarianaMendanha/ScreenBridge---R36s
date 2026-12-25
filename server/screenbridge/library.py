@@ -157,6 +157,16 @@ def load_extra(path: Path = EXTRA_FILE) -> dict:
     return out
 
 
+def tip_for(name: str, path: Path = EXTRA_FILE) -> str:
+    """A short how-to for joining a game together ("_tips" in our list), or ""."""
+    try:
+        tips = json.loads(path.read_text(encoding="utf-8")).get("_tips") or {}
+    except (OSError, ValueError, AttributeError):
+        return ""
+    want = norm_name(name or "")
+    return next((t for k, t in tips.items() if want and norm_name(k) == want), "")
+
+
 def load_overrides(path: Path = OVERRIDES_FILE) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))

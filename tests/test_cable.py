@@ -109,7 +109,7 @@ class MultitapTest(unittest.TestCase):
     def test_ps1_with_three_pads_gets_the_multitap_and_it_goes_back(self):
         self.assertTrue(netplay.multitap_needed("psx", 3))
         self.assertFalse(netplay.multitap_needed("psx", 2))
-        self.assertFalse(netplay.multitap_needed("snes", 4))
+        self.assertFalse(netplay.multitap_needed("n64", 4))
         with tempfile.TemporaryDirectory() as d:
             opt = os.path.join(d, "PCSX-ReARMed", "PCSX-ReARMed.opt")
             note = os.path.join(d, "note.json")
@@ -121,3 +121,55 @@ class MultitapTest(unittest.TestCase):
             self.assertIn('pcsx_rearmed_multitap = "port 1"', open(opt).read())
             netplay.restore_settings(note)
             self.assertEqual(open(opt).read(), 'pcsx_rearmed_frameskip = "0"\npcsx_rearmed_multitap = "disabled"\n')
+
+    def test_each_system_gets_its_own_adapter(self):
+        a = netplay.adapter_settings
+        snes, gpgx = netplay.core_remap("Snes9x"), netplay.core_remap("Genesis Plus GX")
+        self.assertEqual(snes, "/storage/remappings/Snes9x/Snes9x.rmp")
+        self.assertEqual(a("snes", "Super Bomberman 4", 4), {snes: {"input_libretro_device_p2": "257"}})
+        self.assertEqual(a("megadrive", "Mega Bomberman", 4), {gpgx: {"input_libretro_device_p1": "1537"}})
+        self.assertEqual(a("genesis", "FIFA Soccer '95", 3),
+                         {gpgx: {"input_libretro_device_p1": "1025", "input_libretro_device_p2": "1025"}})
+        self.assertEqual(a("megadrive", "Madden NFL '92", 3)[gpgx]["input_libretro_device_p1"], "1537")
+        self.assertEqual(a("nes", "Gauntlet II (USA).nes", 4), {netplay.NESTOPIA_OPT: {"nestopia_select_adapter": "ntsc"}})
+        self.assertEqual(a("nes", "Bomberman II (Japan).nes", 3)[netplay.NESTOPIA_OPT]["nestopia_select_adapter"], "famicom")
+        self.assertEqual(a("famicom", "Bomberman II (USA).zip", 3)[netplay.NESTOPIA_OPT]["nestopia_select_adapter"], "ntsc")
+        self.assertEqual(a("nes", "089 Bomberman II.nes", 3), {})
+        self.assertEqual(a("pcengine", "Bomberman '93", 5), {})
+        self.assertEqual(a("snes", "Super Bomberman 4", 2), {})
+
+    def test_a_remap_file_made_for_the_adapter_goes_after(self):
+        with tempfile.TemporaryDirectory() as d:
+            note = os.path.join(d, "note.json")
+            old = netplay.REMAP_DIR
+            netplay.REMAP_DIR = os.path.join(d, "remappings")
+            try:
+                rmp = netplay.core_remap("Snes9x")
+                netplay.note_settings({rmp: ("input_libretro_device_p2",)}, note=note)
+                netplay.set_opts({rmp: {"input_libretro_device_p2": "257"}})
+                self.assertIn('input_libretro_device_p2 = "257"', open(rmp).read())
+                with open(rmp, "a") as f:  # RetroArch writes the whole remap when the game ends
+                    f.write('input_libretro_device_p1 = "1"\ninput_remap_port_p1 = "0"\n')
+                netplay.restore_settings(note)
+                self.assertFalse(os.path.exists(rmp))
+                with open(rmp, "w") as f:  # the user's own remap: only our line goes
+                    f.write('input_player1_btn_a = "8"\n')
+                netplay.note_settings({rmp: ("input_libretro_device_p2",)}, note=note)
+                netplay.set_opts({rmp: {"input_libretro_device_p2": "257"}})
+                netplay.restore_settings(note)
+                self.assertEqual(open(rmp).read(), 'input_player1_btn_a = "8"\n')
+            finally:
+                netplay.REMAP_DIR = old
+
+    def test_set_adapter_writes_and_restore_takes_it_out(self):
+        with tempfile.TemporaryDirectory() as d:
+            cfg = os.path.join(d, "retroarch.cfg")
+            note = os.path.join(d, "note.json")
+            with open(cfg, "w") as f:
+                f.write('video_driver = "gl"\ninput_libretro_device_p2 = "1"\n')
+            want = {cfg: {"input_libretro_device_p2": "257"}}
+            netplay.note_settings({cfg: ("input_libretro_device_p2",)}, note=note)
+            netplay.set_opts(want)
+            self.assertIn('input_libretro_device_p2 = "257"', open(cfg).read())
+            netplay.restore_settings(note)
+            self.assertEqual(open(cfg).read(), 'video_driver = "gl"\ninput_libretro_device_p2 = "1"\n')

@@ -6136,6 +6136,11 @@ def recent_log(n: int = 120) -> list:
             for ln in out.splitlines() if ln.strip()][-n:]
 
 
+def _game_label(game: dict) -> str:
+    """Title and file name together: the region tag (Japan) is often only in the file name."""
+    return f'{game.get("name") or ""} {os.path.basename(game.get("path") or "")}'
+
+
 def start_game(game: dict, sdl_pads, extra=()) -> None:
     """Run the game the way ArchR's launcher does (runemu.sh, the pads in SDL order, so the
     controllers ScreenBridge adds come in as P2-P4), then come back to this list.
@@ -6153,11 +6158,11 @@ def start_game(game: dict, sdl_pads, extra=()) -> None:
             netplay.set_delay(game.get("system", ""))
         except OSError:
             pass
-    elif netplay.multitap_needed(game.get("system", ""), len(sdl_pads or ())):
-        # PS1 with 3-4 pads: the multitap for this game only (put back when the menu returns)
+    elif netplay.multitap_needed(game.get("system", ""), len(sdl_pads or ()), _game_label(game)):
+        # 3-5 pads: the system's adapter (multitap, Team Player, Four Score...) for this game
+        # only, put back when the menu returns
         try:
-            netplay.note_settings(netplay.MULTITAP_KEEP)
-            netplay.set_multitap()
+            netplay.set_adapter(game.get("system", ""), _game_label(game), len(sdl_pads or ()))
         except OSError:
             pass
     args = library.launch_args(game, sdl_pads) + list(extra or ())

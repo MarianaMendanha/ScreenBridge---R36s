@@ -330,11 +330,20 @@ def seat_box(top: int, player: int):
     return x0 + (player - 1) * (w + gap), CARD_Y, w, CARD_H
 
 
-def video_note(host_nick: str, system: str) -> str:
+def _tip(game: str) -> str:
+    try:
+        from .. import library
+        return library.tip_for(game)
+    except Exception:  # the lobby must draw even if the list is broken
+        return ""
+
+
+def video_note(host_nick: str, system: str, tip: str = "") -> str:
+    """tip: how to join this game together; it takes the place of the lag warning (3 lines at most)."""
     port = "Este jogo é um port, então ele roda só no console de {n}. " if (system or "").lower() == "ports" \
         else "O jogo roda só no console de {n}. "
     return (f"Você vai jogar vendo a tela de {host_nick}. " + port.format(n=host_nick) +
-            "Funciona, mas com um pouco mais de atraso e a imagem pode perder qualidade.")
+            (tip or "Funciona, mas com um pouco mais de atraso e a imagem pode perder qualidade."))
 
 
 def paint_guest(c: Canvas, room: dict, people: list, me_id, host_nick: str, faces, face_of, P: dict,
@@ -345,7 +354,7 @@ def paint_guest(c: Canvas, room: dict, people: list, me_id, host_nick: str, face
     c.wallpaper(P["BG"], P["ACCENT"]) if hasattr(c, "wallpaper") else c.fill(P["BG"])
     draw_header(c, lb.get("game") or "Jogo", f"Esperando {host_nick} começar", P["TEXT"], P, text_mid)
     if video:
-        draw_note(c, video_note(host_nick, lb.get("system") or ""), P, text_mid, eye=True)
+        draw_note(c, video_note(host_nick, lb.get("system") or "", _tip(lb.get("game") or "")), P, text_mid, eye=True)
     else:
         draw_note(c, LEGEND_GUEST, P, text_mid)
     top = max(2, min(4, int(lb.get("max") or lb.get("top") or 2)))
