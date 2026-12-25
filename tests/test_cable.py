@@ -109,7 +109,7 @@ class MultitapTest(unittest.TestCase):
     def test_ps1_with_three_pads_gets_the_multitap_and_it_goes_back(self):
         self.assertTrue(netplay.multitap_needed("psx", 3))
         self.assertFalse(netplay.multitap_needed("psx", 2))
-        self.assertFalse(netplay.multitap_needed("snes", 4))
+        self.assertFalse(netplay.multitap_needed("n64", 4))
         with tempfile.TemporaryDirectory() as d:
             opt = os.path.join(d, "PCSX-ReARMed", "PCSX-ReARMed.opt")
             note = os.path.join(d, "note.json")
@@ -121,3 +121,28 @@ class MultitapTest(unittest.TestCase):
             self.assertIn('pcsx_rearmed_multitap = "port 1"', open(opt).read())
             netplay.restore_settings(note)
             self.assertEqual(open(opt).read(), 'pcsx_rearmed_frameskip = "0"\npcsx_rearmed_multitap = "disabled"\n')
+
+    def test_each_system_gets_its_own_adapter(self):
+        a = netplay.adapter_settings
+        self.assertEqual(a("snes", "Super Bomberman 4", 4), {netplay.RA_CFG: {"input_libretro_device_p2": "257"}})
+        self.assertEqual(a("megadrive", "Mega Bomberman", 4), {netplay.RA_CFG: {"input_libretro_device_p1": "1537"}})
+        self.assertEqual(a("genesis", "FIFA Soccer '95", 3),
+                         {netplay.RA_CFG: {"input_libretro_device_p1": "1025", "input_libretro_device_p2": "1025"}})
+        self.assertEqual(a("megadrive", "Madden NFL '92", 3)[netplay.RA_CFG]["input_libretro_device_p1"], "1537")
+        self.assertEqual(a("nes", "Gauntlet II (USA).nes", 4), {netplay.NESTOPIA_OPT: {"nestopia_select_adapter": "ntsc"}})
+        self.assertEqual(a("nes", "Bomberman II (Japan).nes", 3)[netplay.NESTOPIA_OPT]["nestopia_select_adapter"], "famicom")
+        self.assertEqual(a("pcengine", "Bomberman '93", 5), {})
+        self.assertEqual(a("snes", "Super Bomberman 4", 2), {})
+
+    def test_set_adapter_writes_and_restore_takes_it_out(self):
+        with tempfile.TemporaryDirectory() as d:
+            cfg = os.path.join(d, "retroarch.cfg")
+            note = os.path.join(d, "note.json")
+            with open(cfg, "w") as f:
+                f.write('video_driver = "gl"\ninput_libretro_device_p2 = "1"\n')
+            want = {cfg: {"input_libretro_device_p2": "257"}}
+            netplay.note_settings({cfg: ("input_libretro_device_p2",)}, note=note)
+            netplay.set_opts(want)
+            self.assertIn('input_libretro_device_p2 = "257"', open(cfg).read())
+            netplay.restore_settings(note)
+            self.assertEqual(open(cfg).read(), 'video_driver = "gl"\ninput_libretro_device_p2 = "1"\n')

@@ -206,31 +206,81 @@ def set_same_opts(system: str) -> bool:
     return True
 
 
-# PS1 with 3 or 4 players (Crash Bash, Crash Team Racing...): the games want a multitap in
-# port 1, and PCSX-ReARMed has it off. Turned on for that run only, put back like the rest.
+# 3 to 5 players on one console: each system's adapter, on for that game only and put back
+# like the netplay keys (PS1 multitap, SNES Super Multitap, Mega Drive Team Player or EA 4 Way
+# Play, NES Four Score / Famicom 4-player adapter). PC Engine needs nothing: Beetle PCE Fast
+# always has its 5-port multitap. Cores are ArchR's defaults (pcsx_rearmed, snes9x,
+# genesis_plus_gx, nestopia); device numbers are the cores' RETRO_DEVICE_SUBCLASS values.
 PCSX_OPT = "/storage/.config/retroarch/config/PCSX-ReARMed/PCSX-ReARMed.opt"
+NESTOPIA_OPT = "/storage/.config/retroarch/config/Nestopia/Nestopia.opt"
 MULTITAP_SYSTEMS = {"psx", "ps1", "playstation"}
+SNES_SYSTEMS = {"snes", "sfc", "snesh", "sfch", "snesmsu1"}
+MD_SYSTEMS = {"megadrive", "genesis", "megadrive-japan", "megadriveh"}
+NES_SYSTEMS = {"nes", "famicom", "nesh"}
+SNES_MULTITAP = "257"       # snes9x: multitap in port 2 = players 2-5
+MD_TEAMPLAYER = "1537"      # Genesis Plus GX: 3-button pads on a Team Player in port 1
+MD_WAYPLAY = "1025"         # Genesis Plus GX: EA 4 Way Play (takes both ports)
+# EA's games want the 4 Way Play, not Sega's Team Player.
+EA_4WAY = re.compile(r"fifa|madden nfl '?9[4-8]|nhl hockey '?9[4-8]|nhl '?9[5-8]|nba live|"
+                     r"general chaos|rugby world cup|australian rugby|bill walsh|"
+                     r"college football usa|coach k|mutant league hockey|triple play|"
+                     r"img international|elitserien|pga tour 96|nba showdown", re.I)
+JAPAN = re.compile(r"\((japan|j)\b|\(j\)", re.I)
 MULTITAP_KEEP = {PCSX_OPT: ("pcsx_rearmed_multitap",)}
 
 
-def multitap_needed(system: str, pads: int) -> bool:
-    return (system or "").lower() in MULTITAP_SYSTEMS and pads > 2
+def adapter_settings(system: str, name: str = "", pads: int = 0) -> dict:
+    """{file: {key: value}} that gives this game its multiplayer adapter; {} when it needs none."""
+    s = (system or "").lower()
+    if pads <= 2:
+        return {}
+    if s in MULTITAP_SYSTEMS:
+        return {PCSX_OPT: {"pcsx_rearmed_multitap": "port 1"}}
+    if s in SNES_SYSTEMS:
+        return {RA_CFG: {"input_libretro_device_p2": SNES_MULTITAP}}
+    if s in MD_SYSTEMS:
+        if EA_4WAY.search(name or ""):
+            return {RA_CFG: {"input_libretro_device_p1": MD_WAYPLAY, "input_libretro_device_p2": MD_WAYPLAY}}
+        return {RA_CFG: {"input_libretro_device_p1": MD_TEAMPLAYER}}
+    if s in NES_SYSTEMS:
+        fam = s == "famicom" or bool(JAPAN.search(name or ""))
+        return {NESTOPIA_OPT: {"nestopia_select_adapter": "famicom" if fam else "ntsc"}}
+    return {}
+
+
+def multitap_needed(system: str, pads: int, name: str = "") -> bool:
+    return bool(adapter_settings(system, name, pads))
+
+
+def set_opts(want: dict) -> None:
+    """Writes each {file: {key: value}} (note_settings first, so restore_settings puts them back)."""
+    import os
+    for path, kv in want.items():
+        try:
+            with open(path, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+        except OSError:
+            lines = []
+        out = [ln for ln in lines if not ("=" in ln and _key(ln) in kv)]
+        out += [f'{k} = "{v}"' for k, v in kv.items()]
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".sb-tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("\n".join(out) + "\n")
+        os.replace(tmp, path)
+
+
+def set_adapter(system: str, name: str, pads: int) -> bool:
+    want = adapter_settings(system, name, pads)
+    if not want:
+        return False
+    note_settings({p: tuple(kv) for p, kv in want.items()})
+    set_opts(want)
+    return True
 
 
 def set_multitap(path: str = PCSX_OPT) -> None:
-    import os
-    try:
-        with open(path, encoding="utf-8") as f:
-            lines = f.read().splitlines()
-    except OSError:
-        lines = []
-    out = [ln for ln in lines if not ("=" in ln and _key(ln) == "pcsx_rearmed_multitap")]
-    out.append('pcsx_rearmed_multitap = "port 1"')
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".sb-tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write("\n".join(out) + "\n")
-    os.replace(tmp, path)
+    set_opts({path: {"pcsx_rearmed_multitap": "port 1"}})
 
 
 def restore_settings(note: str = NOTE) -> bool:
