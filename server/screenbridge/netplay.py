@@ -34,15 +34,39 @@ CABLE_PORT = 56400      # where the host's Gambatte listens
 CABLE_RUN_PORT = CABLE_PORT - 1
 
 
-def cable_ok(system: str) -> bool:
-    return (system or "") in CABLE_SYSTEMS
+# GBA: the Wireless Adapter. ArchR's gpSP hands RetroArch's netplay to its own link code
+# (SET_NETPACKET_INTERFACE): each console runs its own game and save and only the adapter's
+# packets travel. Its "Automatic" link mode picks the adapter for the games in its list (the
+# Pokémon FireRed / LeafGreen / Emerald codes BPR*, BPG*, BPE* are in the core), which use it
+# to trade and battle (the Union Room, the Pokémon Center's 2nd floor).
+WIRELESS_SYSTEMS = {"gba", "gbah"}
+WIRELESS_CORE = "gpsp"
+WIRELESS_RE = re.compile(r"pok[eé]mon\b.*\b(fire ?red|leaf ?green|emerald)", re.I)
 
 
-def cable_host_args(nick: str, port: int = CABLE_RUN_PORT) -> list:
+def wireless_ok(system: str, name: str = "") -> bool:
+    return (system or "") in WIRELESS_SYSTEMS and bool(WIRELESS_RE.search(name or ""))
+
+
+def cable_ok(system: str, name: str = "") -> bool:
+    """Each one with their own game and save: the Game Boy cable, or the GBA wireless adapter."""
+    return (system or "") in CABLE_SYSTEMS or wireless_ok(system, name)
+
+
+def cable_port(system: str = "", name: str = "") -> int:
+    """Where the guest waits for the host: Gambatte's link port, or RetroArch's own (gpSP)."""
+    return PORT if wireless_ok(system, name) else CABLE_PORT
+
+
+def cable_host_args(nick: str, port: int = CABLE_RUN_PORT, system: str = "", name: str = "") -> list:
+    if wireless_ok(system, name):
+        return [f"--core={WIRELESS_CORE}"] + host_args(nick, PORT)
     return [f"--core={CABLE_CORE}"] + host_args(nick, port)
 
 
-def cable_client_args(host: str, nick: str, port: int = CABLE_RUN_PORT) -> list:
+def cable_client_args(host: str, nick: str, port: int = CABLE_RUN_PORT, system: str = "", name: str = "") -> list:
+    if wireless_ok(system, name):
+        return [f"--core={WIRELESS_CORE}"] + client_args(host, nick, PORT)
     return [f"--core={CABLE_CORE}"] + client_args(host, nick, port)
 
 

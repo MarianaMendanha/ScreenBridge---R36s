@@ -687,7 +687,7 @@ class Lobby:
     def cable(self) -> bool:
         """A Game Boy link-cable game: two consoles, each with its own game (the two-card lobby)."""
         from ..netplay import cable_ok
-        return bool(self.game.get("link")) and cable_ok(self.game.get("system"))
+        return bool(self.game.get("link")) and cable_ok(self.game.get("system"), self.game.get("name", ""))
 
     def invite_seats(self) -> dict:
         """player -> invitation, on the free seats in order (an invited friend holds a seat)."""

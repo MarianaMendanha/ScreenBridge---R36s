@@ -46,6 +46,10 @@ CABLE = {"key": "cable", "title": "Jogar com amigo pela rede", "chip": "no conso
 LINK_CABLE = {"key": "cable", "title": "Cabo link", "chip": "amigo com o próprio save", "icon": "link",
               "rgb": (183, 148, 255),
               "text": "Trocar e batalhar, como o cabo de verdade. Cada um abre o próprio jogo."}
+# GBA Pokémon FireRed / LeafGreen / Emerald: the Wireless Adapter (gpSP, netplay.wireless_ok)
+WIRELESS = {"key": "cable", "title": "Adaptador sem fio", "chip": "amigo com o próprio save", "icon": "link",
+            "rgb": (183, 148, 255),
+            "text": "Trocar e batalhar no 2º andar do Centro Pokémon. Cada um abre o próprio jogo."}
 
 
 # "Chamar amigos" says what the friend will really get, by the kind of game
@@ -64,10 +68,12 @@ def play_cards(g: dict) -> tuple:
     Jogar sozinho, and the other ways stay (her order). Other link games: two consoles only.
     Ports run only here: a friend plays watching this screen. One player: nothing to share."""
     g = g or {}
+    from ..netplay import cable_ok, netplay_ok, wireless_ok
+    system = g.get("system")
+    if wireless_ok(system, g.get("name", "")):   # one player on screen; trades over the adapter
+        return (PLAY[0], WIRELESS)
     if int(g.get("players") or 2) < 2:
         return (PLAY[0],)
-    from ..netplay import cable_ok, netplay_ok
-    system = g.get("system")
     port = (system or "").lower() == "ports"
     friends = FRIENDS_PORT if port else FRIENDS_EMU
     rest = (friends,) + PLAY[2:]

@@ -554,12 +554,15 @@ def cable_partner(wanted: dict, games: list, sha=rom_sha256) -> tuple:
     friend's very file, ("different", g) for the same title, ("partner", g) for another version
     of the series (Red for Blue, Gold for Red: the cable joins Game Boy and Color), else
     ("missing", None)."""
-    from .netplay import CABLE_SYSTEMS
-    cable = [g for g in games if g.get("system") in CABLE_SYSTEMS]
+    from .netplay import cable_ok, wireless_ok
+    w = wanted or {}
+    gba = wireless_ok(w.get("system"), w.get("name", ""))   # the GBA adapter pairs only GBA games
+    cable = [g for g in games if cable_ok(g.get("system"), g.get("name", ""))
+             and wireless_ok(g.get("system"), g.get("name", "")) == gba]
     m, g = same_rom(wanted, cable, sha) if cable else ("missing", None)
     if g is not None:
         return m, g
-    series = _series((wanted or {}).get("name", ""))
+    series = _series(w.get("name", ""))
     if series:
         for g in cable:
             if _series(g.get("name", "")) == series:

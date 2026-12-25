@@ -33,6 +33,30 @@ class CableTest(unittest.TestCase):
         self.assertEqual(friends.cable_partner({"system": "gb", "name": "Tetris"}, games, sha), ("missing", None))
         self.assertEqual(friends.cable_partner({"system": "gb", "name": "x", "sha256": "s/b"}, games, sha)[0], "same")
 
+    def test_gba_wireless_adapter_for_pokemon(self):
+        fr = "Pokemon - FireRed Version (USA)"
+        self.assertTrue(netplay.cable_ok("gba", fr))
+        self.assertTrue(netplay.wireless_ok("gba", "Pokemon - Emerald Version (USA, Europe)"))
+        self.assertFalse(netplay.cable_ok("gba", "Advance Wars 2 - Black Hole Rising (USA)"))
+        self.assertFalse(netplay.wireless_ok("gb", "Pokemon - Red Version (USA)"))
+        self.assertEqual(netplay.cable_host_args("Mari", system="gba", name=fr),
+                         ["--core=gpsp", "--host", "--port=55435", "--nick=Mari"])
+        self.assertEqual(netplay.cable_client_args("192.168.137.50", "Luan", system="gba", name=fr),
+                         ["--core=gpsp", "--connect=192.168.137.50", "--port=55435", "--nick=Luan"])
+        self.assertEqual(netplay.cable_port("gba", fr), netplay.PORT)
+        self.assertEqual(netplay.cable_port("gbc"), netplay.CABLE_PORT)
+        games = [{"system": "gb", "name": "Pokemon - Blue Version (USA, Europe)", "path": "/b"},
+                 {"system": "gba", "name": "Pokemon - LeafGreen Version (USA)", "path": "/lg"}]
+        sha = lambda p: "s" + p  # noqa: E731
+        # FireRed pairs with LeafGreen (GBA), never with Blue (Game Boy), and back
+        self.assertEqual(friends.cable_partner({"system": "gba", "name": fr}, games, sha), ("partner", games[1]))
+        self.assertEqual(friends.cable_partner({"system": "gb", "name": "Pokemon - Red Version"}, games, sha),
+                         ("partner", games[0]))
+        cards = [c["key"] for c in gamemenu.play_cards({"system": "gba", "name": fr, "players": 1, "link": True})]
+        self.assertEqual(cards, ["solo", "cable"])
+        self.assertEqual(gamemenu.play_cards({"system": "gba", "name": fr, "players": 1})[1]["title"],
+                         "Adaptador sem fio")
+
     def test_gambatte_keys_go_again_when_the_file_was_not_there(self):
         d = tempfile.mkdtemp()
         opt, note = os.path.join(d, "Gambatte.opt"), os.path.join(d, "note.json")

@@ -1599,7 +1599,8 @@ class MenuApp:
             fr.drop_call(fid)
             host = (fr.data["friends"].get(fid) or {}).get("host") or reach_any((cl.get("game") or {}).get("addrs"))
             mine = self.f_mine.get(fid)
-            cable = netplay.cable_ok((cl.get("game") or {}).get("system")) and m in ("same", "different", "partner")
+            cg = cl.get("game") or {}
+            cable = netplay.cable_ok(cg.get("system"), cg.get("name", "")) and m in ("same", "different", "partner")
             if (m == "same" or cable) and host and mine:
                 if cl.get("invite") and self.cloud():   # a hub invite: the yes goes back there
                     c_ = self.cloud()
@@ -2126,7 +2127,8 @@ class MenuApp:
         try:
             games = self.games if self.games is not None else library.refresh()[0]
             # Game Boy / Color: the real cable, each one with their own game (Red with Blue)
-            m, mine = (cable_partner(game, games) if netplay.cable_ok((game or {}).get("system"))
+            m, mine = (cable_partner(game, games) if netplay.cable_ok((game or {}).get("system"),
+                                                                     (game or {}).get("name", ""))
                        else same_rom(game, games))
             self.f_match[fid] = m
             self.f_mine[fid] = mine
@@ -3518,8 +3520,9 @@ class MenuApp:
             if lb.ready_invites():  # friends on their own consoles: this one hosts the netplay
                 fr = self.friends_store()
                 nick = ((fr.me if fr else {}) or {}).get("nick") or "ScreenBridge"
-                self.launch_extra = (netplay.cable_host_args(nick) if netplay.cable_ok(lb.game.get("system"))
-                                     else netplay.host_args(nick, system=lb.game.get("system", "")))
+                gs, gn = lb.game.get("system", ""), lb.game.get("name", "")
+                self.launch_extra = (netplay.cable_host_args(nick, system=gs, name=gn) if netplay.cable_ok(gs, gn)
+                                     else netplay.host_args(nick, system=gs))
             return True
         self.dirty = True
         return False
@@ -4079,15 +4082,16 @@ class MenuApp:
         self.screen = "npwait"
         fr.add_history([fid], game)
 
-        cable = netplay.cable_ok(game.get("system"))
+        gs, gn = game.get("system", ""), game.get("name", "")
+        cable = netplay.cable_ok(gs, gn)
 
         def run():
             # the cable: the host's Gambatte listens one port up; netplay: RetroArch's own port
-            if netplay.wait_for_host(host, port=netplay.CABLE_PORT if cable else netplay.PORT, limit=600.0,
+            if netplay.wait_for_host(host, port=netplay.cable_port(gs, gn) if cable else netplay.PORT, limit=600.0,
                                      stop=lambda: self.np_wait is not wait):
                 self.launch = game
                 nick = me.get("nick") or "ScreenBridge"
-                self.launch_extra = (netplay.cable_client_args(host, nick) if cable
+                self.launch_extra = (netplay.cable_client_args(host, nick, system=gs, name=gn) if cable
                                      else netplay.client_args(host, nick, system=game.get("system", "")))
                 self.np_go = True
             elif self.np_wait is wait:
@@ -4317,7 +4321,8 @@ class MenuApp:
         game = w.get("game") or {}
         host = {"nick": w.get("nick") or "Amigo", "face": str(f.get("avatar") or ""), "fid": w.get("fid") or ""}
         mine = {"nick": me.get("nick") or "Você", "face": str(me.get("avatar") or ""), "fid": ""}
-        lobby_mod.paint_npwait(c, pal, game, host, mine, netplay.cable_ok(game.get("system")), self.faces,
+        lobby_mod.paint_npwait(c, pal, game, host, mine, netplay.cable_ok(game.get("system"), game.get("name", "")),
+                               self.faces,
                                draw_hint, draw_button, text_mid)
 
     def _draw_npwait(self, c: Canvas) -> None:
