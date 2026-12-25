@@ -40,7 +40,7 @@ HERE = Path(__file__).resolve().parent
 WEB_CANDIDATES = [HERE / "web", HERE.parent / "web"]
 if getattr(sys, "_MEIPASS", None):  # PyInstaller build (web/ is in _internal/)
     WEB_CANDIDATES.insert(0, Path(sys._MEIPASS) / "web")
-VERSION = "0.2.45"
+VERSION = "0.2.46"
 REPO = "MarianaMendanha/ScreenBridge---R36s"
 MANIFEST_URL = f"https://github.com/{REPO}/releases/latest/download/latest.json"
 WINDOW: dict = {"proc": None}  # the app window (closed before an update restarts the launcher)

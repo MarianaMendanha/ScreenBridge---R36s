@@ -82,11 +82,19 @@ export function cleanNick(v, fallback = "") {
 export function cleanGame(g) {
   if (!g || typeof g !== "object") return null;
   const sha = String(g.sha256 ?? "").toLowerCase();
-  return {
+  // where the host's console answers on its own network (cable, Wi-Fi, Tailscale): the friend's
+  // console tries them for netplay, with no Tailscale needed when both are on the same network
+  const addrs = (Array.isArray(g.addrs) ? g.addrs : [])
+    .map((a) => String(a ?? ""))
+    .filter((a) => /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.test(a) && a.split(".").every((n) => Number(n) <= 255))
+    .slice(0, 4);
+  const out = {
     name: String(g.name ?? "").slice(0, 80),
     system: String(g.system ?? "").slice(0, 20),
     sha256: /^[0-9a-f]{64}$/.test(sha) ? sha : "",
   };
+  if (addrs.length) out.addrs = addrs;
+  return out;
 }
 
 export function presence(g) {

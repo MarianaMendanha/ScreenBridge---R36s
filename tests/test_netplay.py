@@ -184,3 +184,25 @@ class TestPageAnswer(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SameBiosTest(unittest.TestCase):
+    def test_gba_netplay_uses_builtin_bios_and_puts_it_back(self):
+        import os
+        import tempfile
+        from unittest import mock
+        from screenbridge import netplay
+        d = tempfile.mkdtemp()
+        opt, note = os.path.join(d, "gpSP", "gpSP.opt"), os.path.join(d, "note.json")
+        os.makedirs(os.path.dirname(opt))
+        with open(opt, "w", encoding="utf-8") as f:
+            f.write('gpsp_bios = "auto"\ngpsp_drc = "enabled"\n')
+        with mock.patch.dict(netplay.SAME_OPTS, {"gba": (opt, {"gpsp_bios": "builtin"})}):
+            netplay.note_settings({opt: ("gpsp_bios",)}, note=note)
+            self.assertTrue(netplay.set_same_opts("gba"))
+            self.assertIn('gpsp_bios = "builtin"', open(opt, encoding="utf-8").read())
+            self.assertFalse(netplay.set_same_opts("snes"))
+            netplay.restore_settings(note=note)
+        text = open(opt, encoding="utf-8").read()
+        self.assertIn('gpsp_bios = "auto"', text)
+        self.assertIn('gpsp_drc = "enabled"', text)

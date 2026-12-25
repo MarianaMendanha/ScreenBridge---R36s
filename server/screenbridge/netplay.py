@@ -21,6 +21,31 @@ def safe_nick(nick: str) -> str:
     return s or "ScreenBridge"
 
 
+# The real link cable (Game Boy / Color): each console runs its OWN game with its OWN save
+# and only the cable's bytes travel, through Gambatte's network link. ArchR's setsettings.sh
+# already does it when the core is gambatte and the run has a netplay mode: the host's
+# Gambatte listens on port + 1 ("Network Server"), the guest's connects to the host's IP
+# ("Network Client"); RetroArch's own netplay stays off. Red and Blue link like the cable.
+# Gambatte only takes link ports 56400-56420 (any other value falls back to 56400, seen on
+# the console), and setsettings.sh writes port + 1: so the run's port is 56399.
+CABLE_SYSTEMS = {"gb", "gbh", "gbc", "gbch"}
+CABLE_CORE = "gambatte"
+CABLE_PORT = 56400      # where the host's Gambatte listens
+CABLE_RUN_PORT = CABLE_PORT - 1
+
+
+def cable_ok(system: str) -> bool:
+    return (system or "") in CABLE_SYSTEMS
+
+
+def cable_host_args(nick: str, port: int = CABLE_RUN_PORT) -> list:
+    return [f"--core={CABLE_CORE}"] + host_args(nick, port)
+
+
+def cable_client_args(host: str, nick: str, port: int = CABLE_RUN_PORT) -> list:
+    return [f"--core={CABLE_CORE}"] + client_args(host, nick, port)
+
+
 def host_args(nick: str, port: int = PORT) -> list:
     return ["--host", f"--port={int(port)}", f"--nick={safe_nick(nick)}"]
 
@@ -59,7 +84,19 @@ def wait_for_host(host: str, port: int = PORT, limit: float = 600.0, stop=lambda
 # notes those lines before a netplay game and puts them back when its menu comes back.
 SYSTEM_CFG = "/storage/.config/system/configs/system.cfg"
 RA_CFG = "/storage/.config/retroarch/retroarch.cfg"
+# setsettings.sh writes the link keys into Gambatte's options and never takes them out: a
+# later game alone would still try to be the cable's server. Noted and put back like the rest.
+GAMBATTE_OPT = "/storage/.config/retroarch/config/Gambatte/Gambatte.opt"
+# GBA (gpSP): with "auto" each console boots its own BIOS file, or the built-in one when it has
+# none. Two consoles with different BIOSes run the game differently and the netplay drops at
+# once (seen 25/12: C1 without gba_bios.bin, C2 with it). A netplay game uses the built-in
+# one on both; noted and put back like the rest.
+GPSP_OPT = "/storage/.config/retroarch/config/gpSP/gpSP.opt"
+SAME_OPTS = {"gba": (GPSP_OPT, {"gpsp_bios": "builtin"})}
 KEEP = {SYSTEM_CFG: ("netplay.mode",),
+        GPSP_OPT: ("gpsp_bios",),
+        GAMBATTE_OPT: ("gambatte_gb_link_mode", "gambatte_gb_link_network_port")
+        + tuple(f"gambatte_gb_link_network_server_ip_{i}" for i in range(1, 13)),
         RA_CFG: ("savestate_auto_save", "savestate_auto_load", "cheevos_hardcore_mode_enable",
                  "netplay_input_latency_frames_min", "netplay_input_latency_frames_range")}
 
@@ -83,7 +120,7 @@ def note_settings(keep=None, note: str = NOTE) -> None:
             with open(path, encoding="utf-8") as f:
                 lines = f.read().splitlines()
         except OSError:
-            continue
+            lines = []   # not there yet: whatever the game writes there goes again after
         saved[path] = {k: next((ln for ln in lines if "=" in ln and _key(ln) == k), None) for k in keys}
     with open(note, "w", encoding="utf-8") as f:
         json.dump(saved, f)
@@ -105,6 +142,27 @@ def set_delay(system: str, path: str = RA_CFG) -> int:
     import os
     os.replace(tmp, path)
     return frames
+
+
+def set_same_opts(system: str) -> bool:
+    """Core options both consoles must share for this system's netplay (see SAME_OPTS)."""
+    import os
+    if system not in SAME_OPTS:
+        return False
+    path, want = SAME_OPTS[system]
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        lines = []
+    out = [ln for ln in lines if not ("=" in ln and _key(ln) in want)]
+    out += [f'{k} = "{v}"' for k, v in want.items()]
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".sb-tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("\n".join(out) + "\n")
+    os.replace(tmp, path)
+    return True
 
 
 def restore_settings(note: str = NOTE) -> bool:

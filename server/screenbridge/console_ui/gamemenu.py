@@ -23,26 +23,59 @@ X0, CARD_GAP = 20, 7
 PLAY = (
     {"key": "solo", "title": "Jogar sozinho", "chip": "", "icon": "play", "rgb": PINK,
      "text": "Abre o jogo agora, só no seu console."},
-    {"key": "friends", "title": "Chamar amigos", "chip": "no console deles", "icon": "people",
+    {"key": "friends", "title": "Chamar amigos", "chip": "amigos, de qualquer lugar", "icon": "people",
      "rgb": (111, 182, 255),
-     "text": "{online}. Eles recebem o convite no console, no PC ou no Telegram."},
-    {"key": "link", "title": "Sala por link", "chip": "no celular ou PC", "icon": "link",
+     "text": "Manda convite para quem está na sua lista de amigos."},
+    {"key": "link", "title": "Sala por link", "chip": "quem não tem console", "icon": "link",
      "rgb": (141, 226, 154),
-     "text": "Liga a Sala e mostra o link e o PIN para mandar. Quem não tem console joga pelo navegador."},
-    {"key": "code", "title": "Alguém do seu lado", "chip": "no console da pessoa", "icon": "hash",
+     "text": "Manda um link; a pessoa joga pelo navegador do celular ou PC."},
+    {"key": "code", "title": "Alguém do seu lado", "chip": "qualquer pessoa, sem ser amiga", "icon": "hash",
      "rgb": (243, 199, 92),
-     "text": "Mostra um código de 6 letras. A pessoa digita no console dela e entra no seu lobby."},
+     "text": "Mostra um código de 6 letras para ela digitar no console dela."},
 )
 MORE = PLAY[1:]   # the lobby's "Chamar mais gente"
 # Game Boy / GBA trades and battles: each one on their own console, the cable between them
-CABLE = {"key": "cable", "title": "Cabo link com amigo", "chip": "no console deles", "icon": "people",
+# Today this is RetroArch netplay: one game (yours, with your save) and the friend is P2 on
+# their console. Not the emulator's link cable: no trades between two saves yet.
+CABLE = {"key": "cable", "title": "Jogar com amigo pela rede", "chip": "no console deles", "icon": "people",
          "rgb": (183, 148, 255),
-         "text": "Trocas e batalhas como no cabo do Game Boy. Cada um no próprio console, com a própria cópia."}
+         "text": "Seu amigo precisa ter o mesmo arquivo do jogo. O jogo e o save são os seus; ele joga como P2."}
+
+
+# Game Boy / Color: the real cable (Gambatte's network link, netplay.CABLE_SYSTEMS)
+LINK_CABLE = {"key": "cable", "title": "Cabo link", "chip": "amigo com o próprio save", "icon": "link",
+              "rgb": (183, 148, 255),
+              "text": "Trocar e batalhar, como o cabo de verdade. Cada um abre o próprio jogo."}
+
+
+# "Chamar amigos" says what the friend will really get, by the kind of game
+FRIENDS_PORT = dict(PLAY[1], chip="vendo a sua tela",
+                    text="Port: só roda no seu console. O amigo joga vendo a sua tela, com mais atraso.")
+# "Cada um no seu console" for any emulator game waits for the netplay to hold (25/12 it drops
+# right after connecting): until then the card says what really happens.
+FRIENDS_EMU = dict(PLAY[1], chip="vendo a sua tela",
+                   text="O amigo joga vendo a sua tela, de qualquer lugar, com um pouco de atraso.")
 
 
 def play_cards(g: dict) -> tuple:
-    """The cards of "how to play" for g: a link-cable game only makes sense on two consoles."""
-    return (PLAY[0], CABLE) if (g or {}).get("link") else PLAY
+    """The cards of "how to play" for g. Game Boy / Color: the cable comes second, after
+    Jogar sozinho, and the other ways stay (her order). Other link games: two consoles only.
+    Ports run only here: a friend plays watching this screen. One player: nothing to share."""
+    g = g or {}
+    if int(g.get("players") or 2) < 2:
+        return (PLAY[0],)
+    from ..netplay import cable_ok
+    if g.get("link") and not cable_ok(g.get("system")):
+        # other link games (GBA): their two-console way is the netplay, which drops today
+        # (25/12). Until it holds they get the ways that work: the friend sees this screen.
+        return (PLAY[0], FRIENDS_EMU) + PLAY[2:]
+    port = (g.get("system") or "").lower() == "ports"
+    friends = FRIENDS_PORT if port else FRIENDS_EMU
+    rest = (friends,) + PLAY[2:]
+    if g.get("link"):
+        return (PLAY[0], LINK_CABLE) + rest
+    return (PLAY[0],) + rest
+
 
 JOIN = (
     {"key": "code", "title": "Digitar código", "chip": "", "icon": "hash", "rgb": (243, 199, 92),
@@ -230,16 +263,17 @@ def draw_play(c: Canvas, g: dict, sel: int, P: dict, cover, online: int, draw_hi
             c.text(X0 + 22, 22, (g.get("name") or "?")[:1].upper(), 20, P["MUTED"], P["LINE"], align="center")
         tx = X0 + 44 + 12
         c.text(tx, 10, g.get("name") or "Jogo", 20, P["TEXT"], P["BG"], max_w=640 - tx - X0)
-        sub = f"{(g.get('system') or '').upper()} · até {min(4, int(g.get('players') or 2))} jogadores"
+        n = min(4, int(g.get('players') or 2))
+        sub = f"{(g.get('system') or '').upper()} · " + ("1 jogador" if n < 2 else f"até {n} jogadores")
         c.text(tx, 38, sub, 14, mix(P["BG"], P["TEXT"], 0.7), P["BG"], max_w=640 - tx - X0)
         footer(c, P, draw_hint, hint)
     _chrome(c, ("play", g.get("name"), g.get("system"), g.get("players"), g.get("image"),
                 None if cover is None else id(cover), _pal(P), draw_hint), paint)
     top, bottom = 72, 480 - 12 - 36 - 10
-    if len(cards) < len(PLAY):   # two cards: as tall as with four, in the middle
-        h = (bottom - top - CARD_GAP * 3) // 4
-        top += (bottom - top - (2 * h + CARD_GAP)) // 2
-        bottom = top + 2 * h + CARD_GAP
+    n = len(cards)   # cards of one height (at most 76), the block in the middle between header and footer
+    h = min(76, (bottom - top - CARD_GAP * (n - 1)) // n)
+    top += (bottom - top - (n * h + CARD_GAP * (n - 1))) // 2
+    bottom = top + n * h + CARD_GAP * (n - 1)
     draw_cards(c, cards, sel, cards_box(len(cards), top, bottom), P, {"online": online_text(online)})
 
 
@@ -266,7 +300,7 @@ def draw_join(c: Canvas, sel: int, P: dict, invites: int, draw_hint) -> None:
         fill["chip:invites"] = str(invites)
     else:
         fill["off:invites"] = "1"
-    top = 80 + (480 - 12 - 36 - 80 - (2 * 96 + CARD_GAP)) // 2 - 20   # in the middle of the free space
+    top = 80 + (480 - 12 - 36 - 80 - (2 * 96 + CARD_GAP)) // 2   # in the middle of the free space
     draw_cards(c, JOIN, sel, cards_box(len(JOIN), top, top + 2 * 96 + CARD_GAP), P, fill)
 
 

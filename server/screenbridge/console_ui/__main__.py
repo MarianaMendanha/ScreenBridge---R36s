@@ -463,6 +463,57 @@ def _light_swatch(name: str, bw: int, bh: int) -> list:
     return rows
 
 
+def spawn_hub_relay(session: str, key: str, port: int):
+    """The friend's buttons through the hub, in a process of its own: the menu exec()s
+    into the game, and a thread here would end with it (P2 would freeze at the lobby)."""
+    import subprocess
+    server_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    env = dict(os.environ, PYTHONPATH=server_dir)
+    try:
+        err = open("/tmp/screenbridge-relay.log", "ab")
+    except OSError:
+        err = subprocess.DEVNULL
+    return subprocess.Popen([sys.executable, "-m", "screenbridge.hubrelay", session, key, str(int(port))],
+                            cwd=server_dir, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=err, start_new_session=True, close_fds=True)
+
+
+def reach_any(addrs, port: int = 0, timeout: float = 1.5) -> str:
+    """The first of a friend's addresses whose ScreenBridge answers from here ("" if none):
+    the cable or Wi-Fi when both consoles are on it, Tailscale otherwise."""
+    import socket
+    from ..friends import PORT as FRIENDS_PORT
+    for a in [str(x) for x in (addrs or [])][:4]:
+        try:
+            socket.create_connection((a, port or FRIENDS_PORT), timeout=timeout).close()
+            return a
+        except OSError:
+            continue
+    return ""
+
+
+DECLINED: set = set()   # hub invites this console said no to (until the hub has it)
+
+
+def decline_invite(cl, invite: str, tries: int = 6, sleep=time.sleep) -> bool:
+    """Say no to a hub invite. The no has to reach the hub, or the friend's lobby keeps the
+    seat as "convidado" until the invite expires: a dropped connection is tried again."""
+    from ..cloud import CloudError
+    DECLINED.add(invite)
+    wait = 2.0
+    for _ in range(tries):
+        try:
+            cl.invite_answer(invite, False)
+            return True
+        except CloudError as e:
+            if e.status in (403, 404, 410):   # already over: nothing to say no to
+                return False
+        except Exception:  # noqa: BLE001 - offline for a moment
+            pass
+        sleep(wait)
+        wait = min(wait * 2, 30.0)
+    return False
+
 class MenuApp:
     def __init__(self, ctl: Controller, demo: bool = False):
         self.ctl = ctl
@@ -715,7 +766,7 @@ class MenuApp:
         for fid, cl in (fr.data.get("calls", {}) if fr else {}).items():
             if cl.get("link"):
                 game = (cl.get("game") or {}).get("name") or "um jogo"
-                rows.append(("call:" + fid, f"{cl.get('nick', 'Amigo')}: cabo link em {game}",
+                rows.append(("call:" + fid, f"{cl.get('nick', 'Amigo')}: {game} pela rede",
                              LINK_TEXT.get(self.f_match.get(fid), "conferindo…")))
             else:
                 game = (cl.get("game") or {}).get("name")
@@ -1318,6 +1369,8 @@ class MenuApp:
                         d["incoming"][r["id"]] = {"nick": r["nick"], "host": "", "t": t, "cloud": True}
                     d["calls"] = {k: v for k, v in d["calls"].items() if not v.get("cloud")}
                     for c in st.get("calls", []):
+                        if c["invite"] in DECLINED:
+                            continue   # said no; the hub hears it in a moment
                         d["calls"][c["from"]] = {"nick": c["nick"], "t": c.get("t") or time.time(), "cloud": True,
                                                  "invite": c["invite"], "link": bool(c.get("link")),
                                                  "game": c.get("game") or {}, "key": "", "port": 0}
@@ -1353,16 +1406,13 @@ class MenuApp:
 
     def _host_session(self, check, key: str, nick: str, limit: float) -> None:
         """Wait for the other console, then relay its buttons to 127.0.0.1 (its play key)."""
-        from ..cloud import WSConn, relay_to_local
         cl = self.cloud()
         try:
             session = cl.wait(check, every=2.0, limit=limit)
             if not session or session == "no":
                 self.notify(f"{nick} não entrou" if session == "no" else f"{nick} não respondeu a tempo", MUTED)
                 return
-            hub_ws = cl.socket(session)
-            local = WSConn(f"ws://127.0.0.1:{self.st.get('port') or 8090}/ws?play={key}")
-            relay_to_local(hub_ws, local)
+            spawn_hub_relay(session, key, self.st.get("port") or 8090).wait()
         except Exception as e:  # noqa: BLE001
             self.notify(f"A conexão com {nick} falhou: {e}", BAD)
         finally:
@@ -1399,14 +1449,11 @@ class MenuApp:
                     key_box["key"] = fr.make_key("match:" + code, guest_nick=holder["nick"])
                     self.notify(f"{holder['nick']} entrou pela partida rápida como P2. Abra o jogo.", OK)
                 return r
-            from ..cloud import WSConn, relay_to_local
             try:
                 session = cl.wait(check_and_key, every=2.0, limit=600.0)
                 if not session or session == "no":
                     return
-                hub_ws = cl.socket(session)
-                local = WSConn(f"ws://127.0.0.1:{self.st.get('port') or 8090}/ws?play={key_box['key']}")
-                relay_to_local(hub_ws, local)
+                spawn_hub_relay(session, key_box["key"], self.st.get("port") or 8090).wait()
             except Exception as e:  # noqa: BLE001
                 self.notify(f"Partida rápida: {e}", BAD)
             finally:
@@ -1489,25 +1536,11 @@ class MenuApp:
             fid = key[5:]
             c = fr.data["calls"][fid]
             if action == "ok" and not c.get("link"):
-                fr.drop_call(fid)
-
-                def join():
-                    from ..cloud import CloudError
-                    try:
-                        session = cl.invite_answer(c["invite"], True)["session"]
-                    except CloudError as e:
-                        self.f_cloud_next = 0.0
-                        if e.status in (403, 404, 410):
-                            return False, (f"Esse convite já acabou: {c.get('nick', 'o amigo')} fechou o lobby "
-                                           "ou o tempo passou")
-                        return False, "Sem conexão com o servidor de amigos. Tente de novo"
-                    self._pad_through_hub(c.get("nick", "Amigo"), session)
-                    return True, f"Entrando no jogo de {c.get('nick', 'Amigo')}…"
-                self.run_bg(join)
+                self.join_cloud_call(fid)
                 return
             if action == "y":
                 fr.drop_call(fid)
-                threading.Thread(target=lambda: cl.invite_answer(c["invite"], False), daemon=True).start()
+                threading.Thread(target=decline_invite, args=(cl, c["invite"]), daemon=True).start()
                 self.notify("Convite recusado", MUTED)
                 return
         if cl and key.startswith("friend:") and cloud_friend:
@@ -1563,9 +1596,13 @@ class MenuApp:
             game = (cl.get("game") or {}).get("name") or "o jogo"
             m = self.f_match.get(fid)
             fr.drop_call(fid)
-            host = (fr.data["friends"].get(fid) or {}).get("host")
+            host = (fr.data["friends"].get(fid) or {}).get("host") or reach_any((cl.get("game") or {}).get("addrs"))
             mine = self.f_mine.get(fid)
-            if m == "same" and host and mine:
+            cable = netplay.cable_ok((cl.get("game") or {}).get("system")) and m in ("same", "different", "partner")
+            if (m == "same" or cable) and host and mine:
+                if cl.get("invite") and self.cloud():   # a hub invite: the yes goes back there
+                    c_ = self.cloud()
+                    threading.Thread(target=lambda: c_.invite_answer(cl["invite"], True), daemon=True).start()
                 self._netplay_accept(fid, cl.get("nick", "Amigo"), host, mine)
             elif m == "same":
                 self.notify(f"Mesmo jogo: abra {game} aqui. Pela rede, só com amigos do Tailscale.", OK)
@@ -1576,6 +1613,8 @@ class MenuApp:
                 self.f_info_page = 0
                 self.f_info_back = self.screen
                 self.screen = "flinkinfo"
+        elif cl.get("cloud") and cl.get("invite"):
+            self.join_cloud_call(fid)
         else:
             self.join_call(fid)
 
@@ -1583,9 +1622,13 @@ class MenuApp:
         """Agora não: the call goes, and the friend's console hears it at once (its seat frees)."""
         fr = self.friends_store()
         me = fr.me
+        call = fr.data["calls"].get(fid) or {}
         fr.drop_call(fid)
+        cl = self.cloud() if call.get("cloud") and call.get("invite") else None
+        if cl:   # a hub invite: the no goes through the hub, tried again if the line drops
+            threading.Thread(target=decline_invite, args=(cl, call["invite"]), daemon=True).start()
         host = (fr.data["friends"].get(fid) or {}).get("host")
-        if host:
+        if host and not cl:
             # hangup = "no" on the host's side: its lobby frees the seat and says so
             threading.Thread(target=lambda: friends_post(host, "/friends/hangup", {"id": me["id"]}),
                              daemon=True).start()
@@ -1657,6 +1700,32 @@ class MenuApp:
             return True, f"Chamando {f['nick']}… quando entrar, abra o jogo neste console"
         return False, f"{f['nick']} não respondeu: o ScreenBridge dele está desligado ou fora do Tailscale"
 
+    def join_cloud_call(self, fid: str) -> None:
+        """A on a friend's invite that came through the hub (banner or Convites recebidos)."""
+        fr = self.friends_store()
+        cl = self.cloud()
+        c = fr.data["calls"].get(fid)
+        if not cl or not c:
+            self.notify("Esse convite expirou", BAD)
+            return
+
+        def join():
+            from ..cloud import CloudError
+            try:
+                session = cl.invite_answer(c["invite"], True)["session"]
+            except CloudError as e:
+                self.f_cloud_next = 0.0
+                if e.status in (403, 404, 410):
+                    fr.drop_call(fid)
+                    return False, (f"Esse convite já acabou: {c.get('nick', 'o amigo')} fechou o lobby "
+                                   "ou o tempo passou")
+                # the invite stays on the list: A again once the line is back
+                return False, "Sem conexão com o servidor de amigos. Tente de novo"
+            fr.drop_call(fid)
+            self._pad_through_hub(c.get("nick", "Amigo"), session)
+            return True, f"Entrando no jogo de {c.get('nick', 'Amigo')}…"
+        self.run_bg(join)
+
     def join_call(self, fid: str) -> None:
         from .friend_pad import FriendPad
         fr = self.friends_store()
@@ -1682,6 +1751,12 @@ class MenuApp:
         if p.state != getattr(self, "pad_state", None):
             self.pad_state = p.state
             self.dirty = True
+        sig = (p.in_lobby, tuple((x.get("id"), x.get("player"), x.get("watch")) for x in p.people()))
+        if sig != p.room_sig:
+            p.room_sig = sig
+            self.dirty = True
+        while p.keys:
+            self.guest_lobby_key(p, p.keys.pop(0))
         if p.done:
             msg = (f"Não deu para entrar: {p.error}" if p.error and p.state == "ended" and not p.ws
                    else p.error or f"Você saiu do jogo de {p.nick}")
@@ -2034,10 +2109,12 @@ class MenuApp:
 
     def _match_link(self, fid: str, game: dict) -> None:
         """Is the friend's ROM (by sha256) on this console? Only hashes, the ROM never travels."""
-        from ..friends import same_rom
+        from ..friends import cable_partner, same_rom
         try:
             games = self.games if self.games is not None else library.refresh()[0]
-            m, mine = same_rom(game, games)
+            # Game Boy / Color: the real cable, each one with their own game (Red with Blue)
+            m, mine = (cable_partner(game, games) if netplay.cable_ok((game or {}).get("system"))
+                       else same_rom(game, games))
             self.f_match[fid] = m
             self.f_mine[fid] = mine
         except Exception:  # noqa: BLE001
@@ -2071,10 +2148,15 @@ class MenuApp:
         if not info["sha256"]:
             return False, "Não deu para ler a ROM deste jogo"
         if f.get("cloud") and not f.get("host") and self.cloud():
-            self.cloud().invite(fid, game=info, link=True)
-            return True, f"Chamei {f['nick']} para cabo link em {info['name']}"
-        st, r = friends_post(f["host"], "/friends/call", {"id": fr.me["id"], "key": "", "port": 8090,
-                                                          "link": True, "game": info})
+            from ..cloud import local_addresses
+            # where this console answers: the friend's console tries these for the netplay
+            sent = self.cloud().invite(fid, game=dict(info, addrs=local_addresses()[:4]), link=True)
+            st, r = 200, {"ok": True}
+            if sent.get("invite"):   # the friend answers at the hub: bring the answer here
+                threading.Thread(target=self._watch_link_answer, args=(fid, sent["invite"]), daemon=True).start()
+        else:
+            st, r = friends_post(f["host"], "/friends/call", {"id": fr.me["id"], "key": "", "port": 8090,
+                                                              "link": True, "game": info})
         if st == 200 and r.get("ok"):
             top = min(int(g.get("players") or 2), 4)
             if top >= 2 and not self.demo:
@@ -2088,6 +2170,25 @@ class MenuApp:
                 self.screen = "games"
             return True, f"Chamei {f['nick']} para jogar {info['name']} pela rede"
         return False, f"{f['nick']} não respondeu: o ScreenBridge dele está desligado ou fora do Tailscale"
+
+    def _watch_link_answer(self, fid: str, invite: str, limit: float = 600.0) -> None:
+        """A netplay / cable invite through the hub: the friend's yes ("seen") or no comes back
+        here as a reply, the same as from a friend on the cable or Tailscale."""
+        cl, t0 = self.cloud(), time.monotonic()
+        while cl and time.monotonic() - t0 < limit:
+            try:
+                ans = cl.invite_status(invite).get("answer")
+            except Exception:  # noqa: BLE001
+                ans = None
+            if ans:
+                fr = self.friends_store()
+                with fr.edit() as d:
+                    d.setdefault("replies", {})[fid] = {"ok": ans in ("seen", "yes"), "t": time.time()}
+                self.dirty = True
+                return
+            if self.g_wait is None:
+                return
+            time.sleep(2.0)
 
     FLINK_PICTURE = ("A imagem vem do console do seu amigo pela internet: pode ter mais atraso "
                      "(normalmente uma fração de segundo), a qualidade cai se a internet de vocês "
@@ -2145,7 +2246,7 @@ class MenuApp:
     def _draw_flink(self, c: Canvas) -> None:
         from ..friends import PRESENCE_TEXT
         g, sel = self.f_link
-        c.text(24, 70, "Chamar amigo (cabo link)", 20, TEXT, BG)
+        c.text(24, 70, "Chamar amigo (jogar pela rede)", 20, TEXT, BG)
         for i, t in enumerate(wrap(f"{g['name']}: o amigo vê se tem a mesma ROM (só o código dela é enviado, "
                                    "nunca o jogo).", 16, W - 48, 2)):
             c.text(24, 102 + i * 22, t, 16, MUTED, BG)
@@ -2369,6 +2470,43 @@ class MenuApp:
             text_mid(c, W // 2, 195, shown + ("|" if len(self.f_text) < room else ""), size, TEXT, PANEL,
                      max_w=W - 64, align="center")
         self._draw_letters(c, 262, self.f_edit)
+
+    def guest_lobby_key(self, p, key: str) -> None:
+        """A button on this console while it waits in a friend's lobby. The friend's console
+        owns the room: only they start. Here: play or watch, and leave (SELECT held)."""
+        me = p.me()
+        if key in ("up", "a") and not me.get("player"):
+            p.seat(True)
+        elif key in ("down", "x") and me.get("player"):
+            p.seat(False)
+        elif key == "y":
+            self.notify(f"Quem chama mais gente é {p.nick}, dono da sala. Peça a ele.", MUTED)
+        elif key == "start":
+            self.notify(f"Só {p.nick} começa o jogo", MUTED)
+        elif key == "b":   # Sair do lobby
+            p.leave()
+        self.dirty = True
+
+    def _draw_guest_lobby(self, c: Canvas, p) -> None:
+        """This console is a guest in a friend's lobby: the owner's cards, no "Começar"."""
+        fr = self.friends_store()
+        friends = (fr.data.get("friends") or {}) if fr else {}
+
+        def face_of(x: dict) -> str:
+            fid = x.get("friend") or ""
+            if not fid and x.get("role") == "host":   # the owner: the friend with that nick
+                fid = next((k for k, f in friends.items() if f.get("nick") == p.nick), "")
+                x["friend"] = fid
+            if x.get("id") is not None and x.get("id") == me_id:   # this console: its own picture
+                return str(((fr.me if fr else {}) or {}).get("avatar") or "")
+            return str((friends.get(fid) or {}).get("avatar") or "")
+        pal = {k: globals()[k] for k in ("BG", "PANEL", "LINE", "TEXT", "MUTED", "ACCENT", "OK", "BAD")}
+        me_id = (p.room or {}).get("me")
+        people = [dict(x) for x in p.people()]
+        if not any(x.get("role") == "host" for x in people):   # the owner always has seat 1
+            people.insert(0, {"id": "host", "role": "host", "nick": p.nick, "player": 1})
+        lobby_mod.paint_guest(c, p.room or {}, people, (p.room or {}).get("me"), p.nick, self.faces, face_of,
+                              pal, draw_hint, draw_button, text_mid, video=p.view is not None)
 
     def _draw_padmode(self, c: Canvas) -> None:
         p = self.padmode
@@ -3186,10 +3324,16 @@ class MenuApp:
     def open_lobby(self, g, top: int) -> None:
         need = library.lobby_min(g)
         fr = self.friends_store()
-        host = {"nick": ((fr.me if fr else {}) or {}).get("nick") or self.st.get("name") or "Console"}
-        av = lobby_mod.Avatars(self.ctl.lobby_avatar, on_ready=self._lobby_dirty)
+        me = (fr.me if fr else {}) or {}
+        host = {"nick": me.get("nick") or self.st.get("name") or "Console", "face": str(me.get("avatar") or "")}
+        av = lobby_mod.Avatars(self.ctl.lobby_avatar, on_ready=self._lobby_dirty, faces=self.faces)
         pal = {k: globals()[k] for k in ("BG", "PANEL", "LINE", "TEXT", "MUTED", "ACCENT", "OK", "BAD")}
         self.g_wait = lobby_mod.Lobby(g, need, top, host, av, pal)
+
+        def face_of(fid: str) -> str:
+            f = (fr.data.get("friends") or {}).get(fid) if fr else None
+            return str((f or {}).get("avatar") or "")
+        self.g_wait.face_of = face_of
         self.g_menu = None
 
         def work():
@@ -3241,7 +3385,9 @@ class MenuApp:
                 fr.add_history(together_ids, lb.game)
             if lb.ready_invites():  # friends on their own consoles: this one hosts the netplay
                 fr = self.friends_store()
-                self.launch_extra = netplay.host_args(((fr.me if fr else {}) or {}).get("nick") or "ScreenBridge")
+                nick = ((fr.me if fr else {}) or {}).get("nick") or "ScreenBridge"
+                self.launch_extra = (netplay.cable_host_args(nick) if netplay.cable_ok(lb.game.get("system"))
+                                     else netplay.host_args(nick))
             return True
         self.dirty = True
         return False
@@ -3369,9 +3515,15 @@ class MenuApp:
         if not fr:
             return []
         out = []
+        from ..friends import LINK_TEXT
         for fid, cl in (fr.data.get("calls") or {}).items():
             game = (cl.get("game") or {}).get("name") or ""
-            out.append(("call:" + fid, f"{cl.get('nick', 'Amigo')} quer jogar" + (f" {game}" if game else "")))
+            nick = cl.get("nick", "Amigo")
+            # the invite says how it will be, before anyone picks it
+            how = (LINK_TEXT.get(self.f_match.get(fid), "conferindo…") if cl.get("link")
+                   else f"vendo a tela de {nick}")
+            name = game.split(" (")[0].split(" [")[0] if game else "jogar"   # no region tags
+            out.append(("call:" + fid, f"{nick}: {name} · {how}"))
         return out
 
     def invites_value(self) -> str:
@@ -3437,7 +3589,7 @@ class MenuApp:
         """Game Boy / GBA link cable with a friend (each one on their own console)."""
         fr = self.friends_store()
         if not fr or not fr.data.get("friends"):
-            self.notify("O cabo link é com um amigo. Adicione um na aba Amigos.", BAD)
+            self.notify("Jogar pela rede é com um amigo. Adicione um na aba Amigos.", BAD)
             return
         self.g_menu = None
         self.f_link = (g, 0)
@@ -3776,10 +3928,16 @@ class MenuApp:
         self.screen = "npwait"
         fr.add_history([fid], game)
 
+        cable = netplay.cable_ok(game.get("system"))
+
         def run():
-            if netplay.wait_for_host(host, limit=600.0, stop=lambda: self.np_wait is not wait):
+            # the cable: the host's Gambatte listens one port up; netplay: RetroArch's own port
+            if netplay.wait_for_host(host, port=netplay.CABLE_PORT if cable else netplay.PORT, limit=600.0,
+                                     stop=lambda: self.np_wait is not wait):
                 self.launch = game
-                self.launch_extra = netplay.client_args(host, me.get("nick") or "ScreenBridge")
+                nick = me.get("nick") or "ScreenBridge"
+                self.launch_extra = (netplay.cable_client_args(host, nick) if cable
+                                     else netplay.client_args(host, nick))
                 self.np_go = True
             elif self.np_wait is wait:
                 self.np_wait, self.screen = None, "main"
@@ -3998,6 +4156,18 @@ class MenuApp:
                max_w=W - 40, align="center")
         c.text(W // 2, 234, "por exemplo: jogando Contra (NES).", 16, MUTED, BG, max_w=W - 40, align="center")
         c.text(W // 2, 272, "Dá para mudar depois em Amigos.", 16, MUTED, BG, max_w=W - 40, align="center")
+
+    def _draw_npwait_lobby(self, c: Canvas) -> None:
+        w = self.np_wait or {}
+        fr = self.friends_store()
+        me = (fr.me if fr else {}) or {}
+        f = ((fr.data.get("friends") or {}).get(w.get("fid")) if fr else None) or {}
+        pal = {k: globals()[k] for k in ("BG", "PANEL", "LINE", "TEXT", "MUTED", "ACCENT", "OK", "BAD")}
+        game = w.get("game") or {}
+        host = {"nick": w.get("nick") or "Amigo", "face": str(f.get("avatar") or ""), "fid": w.get("fid") or ""}
+        mine = {"nick": me.get("nick") or "Você", "face": str(me.get("avatar") or ""), "fid": ""}
+        lobby_mod.paint_npwait(c, pal, game, host, mine, netplay.cable_ok(game.get("system")), self.faces,
+                               draw_hint, draw_button, text_mid)
 
     def _draw_npwait(self, c: Canvas) -> None:
         w = self.np_wait or {}
@@ -4247,10 +4417,35 @@ class MenuApp:
         self.dirty = True
 
     # -- drawing ---------------------------------------------------------------------
+    def remote_note(self) -> str:
+        """Someone works on this console from afar (remote_note.py): checked once a second."""
+        now = time.monotonic()
+        if now - getattr(self, "_rn_t", 0.0) >= 1.0:
+            self._rn_t = now
+            from ..remote_note import read
+            text = "" if self.demo else read()
+            if text != getattr(self, "_rn", ""):
+                self._rn = text
+                self.dirty = True
+        return getattr(self, "_rn", "")
+
     def draw(self, c: Canvas):
         self._draw_screen(c)
         if self.banner_on():
             self._draw_banner(c)
+        elif getattr(self, "_rn", ""):
+            self._draw_remote_note(c, self._rn)
+
+    def _draw_remote_note(self, c: Canvas, text: str) -> None:
+        """A thin bar on the screen's top edge: this console is being used from afar right now.
+        Thin and at the very top, so it covers no card, list or button of the screen under it."""
+        bg, fg = (243, 199, 92), (26, 16, 32)
+        c.rect(0, 0, W, 20, bg)
+        f = font(14)
+        t = f.fit(text, W - 40)
+        x = (W - f.width(t) - 14) // 2
+        c.round_rect(x, 7, 6, 6, fg, 3)
+        c.text(x + 14, 2, t, 14, fg, bg)
 
     def _draw_banner(self, c: Canvas) -> None:
         """Slides down from the top; A entra, B agora não (the console's own button pictures)."""
@@ -4261,19 +4456,33 @@ class MenuApp:
         x, w = 24, W - 48
         c.round_rect(x, y, w, h, TOAST, 14)
         c.rect(x + 14, y + 14, 4, h - 28, ACCENT)
-        c.text(x + 30, y + 10, b["nick"], 20, TEXT, TOAST, max_w=w - 230)
-        c.text(x + 30, y + 36, b["text"], 16, MUTED, TOAST, max_w=w - 230)
-        bx = x + w - 200
-        bw = draw_button(c, bx + 12, y + h // 2, "A", TOAST)
-        c.text(bx + 18 + bw // 2, y + h // 2 - 9, "entrar", 16, TEXT, TOAST)
-        bw = draw_button(c, bx + 108, y + h // 2, "B", TOAST)
-        c.text(bx + 114 + bw // 2, y + h // 2 - 9, "agora não", 16, MUTED, TOAST)
+        # the two buttons measured from the right edge, so "agora não" never leaves the box
+        from .button_data import ICONS
+        f16 = font(16)
+        aw, bw = ICONS["A"][0], ICONS["B"][0]
+        group = aw + 6 + f16.width("entrar") + 16 + bw + 6 + f16.width("agora não")
+        bx = x + w - 16 - group
+        c.text(x + 30, y + 10, b["nick"], 20, TEXT, TOAST, max_w=bx - x - 44)
+        c.text(x + 30, y + 36, b["text"], 16, MUTED, TOAST, max_w=bx - x - 44)
+        draw_button(c, bx + aw // 2, y + h // 2, "A", TOAST)
+        tx = bx + aw + 6
+        c.text(tx, y + h // 2 - 9, "entrar", 16, TEXT, TOAST)
+        bx2 = tx + f16.width("entrar") + 16
+        draw_button(c, bx2 + bw // 2, y + h // 2, "B", TOAST)
+        c.text(bx2 + bw + 6, y + h // 2 - 9, "agora não", 16, MUTED, TOAST)
         if e < 1 or time.monotonic() + 0.5 > b["until"]:
             self.dirty = True
 
     def _draw_screen(self, c: Canvas):
-        if self.screen == "games" and self.g_wait is not None:
-            self.g_wait.draw(c, draw_hint, draw_button, text_mid)
+        guest = self.screen == "padmode" and self.padmode is not None and self.padmode.in_lobby
+        npw = self.screen == "npwait" and self.np_wait is not None
+        if guest or npw or (self.screen == "games" and self.g_wait is not None):
+            if npw:     # a friend's lobby, playing on this console with its own game
+                self._draw_npwait_lobby(c)
+            elif guest:   # a friend's lobby: the whole screen, like the owner's
+                self._draw_guest_lobby(c, self.padmode)
+            else:
+                self.g_wait.draw(c, draw_hint, draw_button, text_mid)
             msg, until, col = self.toast
             if msg and time.monotonic() < until:
                 f = font(16)
@@ -5782,6 +5991,7 @@ def start_game(game: dict, sdl_pads, extra=()) -> None:
     if extra:  # netplay: ArchR leaves two settings behind, the menu puts them back after
         netplay.note_settings()
         try:
+            netplay.set_same_opts(game.get("system", ""))
             netplay.set_delay(game.get("system", ""))
         except OSError:
             pass
@@ -5877,7 +6087,7 @@ def main(argv=None, disp=None, prepared=None) -> int:
     if args.open == "games":
         app.open_games()
     last_status = time.monotonic()
-    last_lobby = last_dots = 0.0
+    last_lobby = 0.0
     running = True
     try:
         while running:
@@ -5894,6 +6104,7 @@ def main(argv=None, disp=None, prepared=None) -> int:
                 actions = []
             else:
                 actions = disp.poll() + pads.poll(0.0 if hot else 0.03)
+            app.remote_note()
             app.poll_conn()
             app.poll_friends()
             app.poll_chat()
@@ -5912,8 +6123,6 @@ def main(argv=None, disp=None, prepared=None) -> int:
             if app.np_go:  # netplay guest: the host's game is up, open ours connected to it
                 running = False
                 break
-            if app.screen == "npwait" and time.monotonic() - last_dots > 0.5:
-                last_dots, app.dirty = time.monotonic(), True
             if time.monotonic() - last_status > 2 and not app.busy:
                 last_status = time.monotonic()
                 threading.Thread(target=app.refresh, daemon=True).start()
@@ -5922,8 +6131,6 @@ def main(argv=None, disp=None, prepared=None) -> int:
                     last_lobby = time.monotonic()
                     threading.Thread(target=app.poll_lobby, args=(True,), daemon=True).start()
                     app.invite_tick()
-                if time.monotonic() - last_dots > 0.33:  # the "esperando..." dots
-                    last_dots, app.dirty = time.monotonic(), True
                 if app.lobby_go and app.close_lobby(True):  # the owner's page pressed "start"
                     running = False
                     break

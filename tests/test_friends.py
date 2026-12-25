@@ -171,7 +171,7 @@ class TestFriends(unittest.TestCase):
         self.assertEqual(fr.same_rom(info, here)[0], "same")
         self.assertEqual(fr.same_rom(info, [{"name": "Pokemon", "system": "gba", "path": other}])[0], "different")
         self.assertEqual(fr.same_rom(info, [{"name": "Zelda", "system": "gba", "path": other}])[0], "missing")
-        self.assertEqual(fr.LINK_TEXT["different"], "versão diferente")
+        self.assertEqual(fr.LINK_TEXT["different"], "outra versão: vê a tela")
 
     def test_cable_link_names_the_file_and_its_region_never_the_folder(self):
         d = tempfile.mkdtemp()
