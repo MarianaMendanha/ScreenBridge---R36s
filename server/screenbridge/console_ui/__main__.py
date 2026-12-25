@@ -3387,7 +3387,7 @@ class MenuApp:
                 fr = self.friends_store()
                 nick = ((fr.me if fr else {}) or {}).get("nick") or "ScreenBridge"
                 self.launch_extra = (netplay.cable_host_args(nick) if netplay.cable_ok(lb.game.get("system"))
-                                     else netplay.host_args(nick))
+                                     else netplay.host_args(nick, system=lb.game.get("system", "")))
             return True
         self.dirty = True
         return False
@@ -3937,7 +3937,7 @@ class MenuApp:
                 self.launch = game
                 nick = me.get("nick") or "ScreenBridge"
                 self.launch_extra = (netplay.cable_client_args(host, nick) if cable
-                                     else netplay.client_args(host, nick))
+                                     else netplay.client_args(host, nick, system=game.get("system", "")))
                 self.np_go = True
             elif self.np_wait is wait:
                 self.np_wait, self.screen = None, "main"

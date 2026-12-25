@@ -53,16 +53,27 @@ class CableTest(unittest.TestCase):
         self.assertEqual([c["key"] for c in gb], ["solo", "cable", "friends", "link", "code"])
         self.assertEqual(gb[1]["chip"], "amigo com o próprio save")
         self.assertIn("próprio jogo", gb[1]["text"])
-        self.assertEqual([c["key"] for c in gba], ["solo", "friends", "link", "code"])
-        self.assertEqual(gba[1]["chip"], "vendo a sua tela")   # netplay waits until it holds
+        # GBA, SNES...: each one on their own console (netplay, tested 25/12), second
+        self.assertEqual([c["key"] for c in gba], ["solo", "cable", "friends", "link", "code"])
+        self.assertEqual(gba[1]["title"], "Cada um no seu console")
         self.assertEqual([c["key"] for c in gamemenu.play_cards({"system": "snes"})],
+                         ["solo", "cable", "friends", "link", "code"])
+        # heavy systems: no netplay card
+        self.assertEqual([c["key"] for c in gamemenu.play_cards({"system": "n64"})],
                          ["solo", "friends", "link", "code"])
 
     def test_cards_say_what_the_friend_gets(self):
         port = gamemenu.play_cards({"system": "ports", "players": 2})
         emu = gamemenu.play_cards({"system": "snes", "players": 2})
         self.assertEqual(port[1]["chip"], "vendo a sua tela")
-        self.assertIn("vendo a sua tela", emu[1]["text"])
+        self.assertEqual(emu[1]["chip"], "amigo com o mesmo jogo")
+        self.assertIn("vendo a sua tela", emu[2]["text"])
+
+    def test_gba_netplay_uses_mgba_on_both(self):
+        self.assertIn("--core=mgba", netplay.host_args("Mari", system="gba"))
+        self.assertIn("--core=mgba", netplay.client_args("192.168.137.50", "Luan", system="gba"))
+        self.assertFalse(any(a.startswith("--core") for a in netplay.host_args("Mari", system="snes")))
+        self.assertEqual(netplay.SAME_OPTS["gba"][1], {"mgba_use_bios": "OFF"})
         self.assertEqual([c["key"] for c in gamemenu.play_cards({"system": "snes", "players": 1})], ["solo"])
 
 
