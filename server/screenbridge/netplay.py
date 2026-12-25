@@ -206,6 +206,33 @@ def set_same_opts(system: str) -> bool:
     return True
 
 
+# PS1 with 3 or 4 players (Crash Bash, Crash Team Racing...): the games want a multitap in
+# port 1, and PCSX-ReARMed has it off. Turned on for that run only, put back like the rest.
+PCSX_OPT = "/storage/.config/retroarch/config/PCSX-ReARMed/PCSX-ReARMed.opt"
+MULTITAP_SYSTEMS = {"psx", "ps1", "playstation"}
+MULTITAP_KEEP = {PCSX_OPT: ("pcsx_rearmed_multitap",)}
+
+
+def multitap_needed(system: str, pads: int) -> bool:
+    return (system or "").lower() in MULTITAP_SYSTEMS and pads > 2
+
+
+def set_multitap(path: str = PCSX_OPT) -> None:
+    import os
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        lines = []
+    out = [ln for ln in lines if not ("=" in ln and _key(ln) == "pcsx_rearmed_multitap")]
+    out.append('pcsx_rearmed_multitap = "port 1"')
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".sb-tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("\n".join(out) + "\n")
+    os.replace(tmp, path)
+
+
 def restore_settings(note: str = NOTE) -> bool:
     """After a netplay game: each noted key gets its line back (or goes, when it had none)."""
     import json
