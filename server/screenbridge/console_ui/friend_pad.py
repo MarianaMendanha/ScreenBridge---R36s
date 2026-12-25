@@ -181,6 +181,10 @@ class FriendPad:
         self.keys: list = []          # buttons pressed while waiting in the host's lobby (for the menu)
         self.room_sig = None
         self.want_leave = False
+        self.own_game = None          # this console's copy of the host's game (same sha256)
+        self.own_checked = None       # the sha the check ran for
+        self.own_asked = False        # "jogar no meu console" sent, waiting for the host
+        self.own_answer = None        # the host's answer: True / False
 
     # -- link ------------------------------------------------------------------------
     def start(self) -> None:
@@ -221,6 +225,13 @@ class FriendPad:
             self.state, self.done = "ended", True
 
     def _hub_text(self, text: str) -> None:
+        if '"room_own_ok"' in text[:40]:
+            try:
+                self.own_answer = bool(json.loads(text).get("ok"))
+            except ValueError:
+                pass
+            self.own_asked = False
+            return
         if '"room"' in text[:40]:
             self._room(text)
             return
@@ -261,6 +272,16 @@ class FriendPad:
     def me(self) -> dict:
         mid = (self.room or {}).get("me")
         return next((p for p in self.people() if p.get("id") == mid), {})
+
+    def own_sha(self) -> str:
+        """The host's game sha256 when this console could play it on its own: only over the
+        direct link (the netplay needs the host's address) and before the game starts."""
+        lb = (self.room or {}).get("lobby") or {}
+        return str(lb.get("sha") or "") if (self.direct and self.direct_addr and self.in_lobby) else ""
+
+    def ask_own(self) -> None:
+        self.own_asked, self.own_answer = True, None
+        self.send({"t": "room_own"})
 
     def seat(self, play: bool) -> None:
         """Play (the next free P2-P4) or watch, like the arrows on the guest's web page."""

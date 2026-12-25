@@ -61,6 +61,31 @@ class GuestLobbyTest(unittest.TestCase):
         self.assertFalse(p.want_leave)
         self.assertFalse(p.done)
 
+    def test_play_on_my_console_needs_the_direct_link_and_the_sha(self):
+        sha = "a" * 64
+        room = dict(ROOM, lobby=dict(ROOM["lobby"], sha=sha))
+        p = pad_in(room)
+        self.assertEqual(p.own_sha(), "")            # through the hub: no address for the netplay
+        p.direct, p.direct_addr = True, "192.168.137.50"
+        self.assertEqual(p.own_sha(), sha)
+        p.ask_own()
+        self.assertEqual(p.ws.sent[-1], {"t": "room_own"})
+        self.assertTrue(p.own_asked)
+        p._hub_text(json.dumps({"t": "room_own_ok", "ok": True}))
+        self.assertTrue(p.own_answer)
+        self.assertFalse(p.own_asked)
+
+    def test_guest_x_asks_only_with_the_same_file(self):
+        app = menu.MenuApp(__import__("test_console").FakeCtl(), demo=True)
+        room = dict(ROOM, lobby=dict(ROOM["lobby"], sha="b" * 64))
+        p = pad_in(room)
+        p.direct, p.direct_addr = True, "192.168.137.50"
+        app.guest_lobby_key(p, "x")                  # no copy here: X keeps its old meaning
+        self.assertNotIn({"t": "room_own"}, p.ws.sent)
+        p.own_game = {"name": "Contra", "system": "nes", "path": "/x/Contra.nes"}
+        app.guest_lobby_key(p, "x")
+        self.assertEqual(p.ws.sent[-1], {"t": "room_own"})
+
     def test_no_room_message_keeps_the_old_behaviour(self):
         p = friend_pad.FriendPad("Mari", "", 0, "", connect=lambda h, pt, path: None)
         p.state = "playing"

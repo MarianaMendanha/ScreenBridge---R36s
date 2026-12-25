@@ -1755,8 +1755,19 @@ class MenuApp:
         if sig != p.room_sig:
             p.room_sig = sig
             self.dirty = True
+        sha = p.own_sha()
+        if sha and p.own_checked != sha:
+            p.own_checked = sha
+            threading.Thread(target=self._own_match, args=(p, sha), daemon=True).start()
         while p.keys:
             self.guest_lobby_key(p, p.keys.pop(0))
+        if p.own_answer is not None:
+            ok, p.own_answer = p.own_answer, None
+            if ok and p.own_game and p.direct_addr:
+                self._go_own(p)
+                return
+            self.notify(f"{p.nick} preferiu continuar com você vendo a tela", MUTED)
+            self.dirty = True
         if p.done:
             msg = (f"Não deu para entrar: {p.error}" if p.error and p.state == "ended" and not p.ws
                    else p.error or f"Você saiu do jogo de {p.nick}")
@@ -2471,10 +2482,43 @@ class MenuApp:
                      max_w=W - 64, align="center")
         self._draw_letters(c, 262, self.f_edit)
 
+    def _own_match(self, p, sha: str) -> None:
+        """Does this console have the host's game (same sha256)? Then X offers to play it here."""
+        from ..friends import same_rom
+        lb = (p.room or {}).get("lobby") or {}
+        if not netplay.netplay_ok(lb.get("system")):
+            return
+        try:
+            games = self.games if self.games is not None else library.refresh()[0]
+            m, mine = same_rom({"sha256": sha, "name": lb.get("game"), "system": lb.get("system")}, games)
+        except Exception:  # noqa: BLE001
+            return
+        if m == "same" and mine and p.own_checked == sha:
+            p.own_game = mine
+            self.notify("Você tem o mesmo jogo: X joga no seu console, sem atraso", OK)
+            self.dirty = True
+
+    def _go_own(self, p) -> None:
+        """The host said yes: leave the picture, wait for the host's netplay, open our copy."""
+        fr = self.friends_store()
+        friends = (fr.data.get("friends") or {}) if fr else {}
+        fid = next((k for k, f in friends.items() if f.get("nick") == p.nick), "")
+        game, host, nick = p.own_game, p.direct_addr, p.nick
+        p.leave()
+        self.padmode = None
+        self._netplay_accept(fid, nick, host, game, reply=False)
+        self.dirty = True
+
     def guest_lobby_key(self, p, key: str) -> None:
         """A button on this console while it waits in a friend's lobby. The friend's console
         owns the room: only they start. Here: play or watch, and leave (SELECT held)."""
         me = p.me()
+        if key == "x" and p.own_game and p.own_sha():
+            if not p.own_asked:
+                p.ask_own()
+                self.notify(f"Pedi para {p.nick}", MUTED)
+            self.dirty = True
+            return
         if key in ("up", "a") and not me.get("player"):
             p.seat(True)
         elif key in ("down", "x") and me.get("player"):
@@ -2505,8 +2549,9 @@ class MenuApp:
         people = [dict(x) for x in p.people()]
         if not any(x.get("role") == "host" for x in people):   # the owner always has seat 1
             people.insert(0, {"id": "host", "role": "host", "nick": p.nick, "player": 1})
+        own = ("asked" if p.own_asked else "can") if (p.own_game and p.own_sha()) else ""
         lobby_mod.paint_guest(c, p.room or {}, people, (p.room or {}).get("me"), p.nick, self.faces, face_of,
-                              pal, draw_hint, draw_button, text_mid, video=p.view is not None)
+                              pal, draw_hint, draw_button, text_mid, video=p.view is not None, own=own)
 
     def _draw_padmode(self, c: Canvas) -> None:
         p = self.padmode
@@ -3338,8 +3383,39 @@ class MenuApp:
 
         def work():
             self.ctl.prepare_players(top)
-            self.ctl.lobby_open(g, need, top)
+            sha = ""
+            if netplay.netplay_ok(g.get("system")) and not self.demo:
+                # a friend's console with the same file may ask to play on its own
+                try:
+                    from ..friends import rom_sha256
+                    sha = rom_sha256(g.get("path") or "")
+                except Exception:  # noqa: BLE001
+                    sha = ""
+            self.ctl.lobby_open(g, need, top, sha=sha)
             self.poll_lobby()
+        threading.Thread(target=work, daemon=True).start()
+
+    def answer_own(self, lb, ask: dict, ok: bool) -> None:
+        """A friend's console in the lobby asked to play on its own (same file). Yes: its seat
+        becomes "pronto pela rede", so this console hosts the netplay when it starts."""
+        lb.asks = [a for a in lb.asks if a is not ask]
+        self.dirty = True
+
+        def work():
+            r = self.ctl.lobby_own(ask.get("id"), ok) or {}
+            if not ok:
+                return
+            if not r.get("ok"):
+                self.notify(f"Não deu: {r.get('error') or 'o amigo saiu'}", BAD)
+                return
+            fid, nick = r.get("friend") or ask.get("friend"), r.get("nick") or ask.get("nick") or "Amigo"
+            if self.g_wait is lb:
+                lb.invited = [i for i in lb.invited if i.get("fid") != fid] + [
+                    {"fid": fid, "nick": nick, "t": time.time(), "state": "pronto pela rede",
+                     "netplay": True, "ready": True}]
+                lb.snap_key = None
+            self.notify(f"{nick} vai jogar no próprio console", OK)
+            self.dirty = True
         threading.Thread(target=work, daemon=True).start()
 
     def _lobby_dirty(self) -> None:
@@ -3410,6 +3486,9 @@ class MenuApp:
                 pass
 
     def act_games(self, action: str) -> bool:
+        if self.g_wait is not None and self.g_wait.asks and action in ("ok", "back"):
+            self.answer_own(self.g_wait, self.g_wait.asks[0], action == "ok")
+            return True
         if self.g_wait is not None:
             if action == "y":
                 self.screen, self.lm_sel = "lmore", (0 if self.online_friends_n() else 1)
@@ -3917,13 +3996,14 @@ class MenuApp:
             return st.get("session") or ("no" if ans and ans != "yes" else None)
         self._host_session(check, key, f.get("nick", "Amigo"), 600.0)
 
-    def _netplay_accept(self, fid: str, nick: str, host: str, game: dict) -> None:
+    def _netplay_accept(self, fid: str, nick: str, host: str, game: dict, reply: bool = True) -> None:
         """Guest of a netplay: say yes, wait in a small screen until the host starts from the
         lobby (its RetroArch listens), then open our own copy connected to it."""
         fr = self.friends_store()
         me = fr.me
-        threading.Thread(target=lambda: friends_post(host, "/friends/reply", {"id": me["id"], "ok": True}),
-                         daemon=True).start()
+        if reply:
+            threading.Thread(target=lambda: friends_post(host, "/friends/reply", {"id": me["id"], "ok": True}),
+                             daemon=True).start()
         wait = self.np_wait = {"fid": fid, "nick": nick, "host": host, "game": game, "t": time.monotonic()}
         self.screen = "npwait"
         fr.add_history([fid], game)
@@ -4483,6 +4563,8 @@ class MenuApp:
                 self._draw_guest_lobby(c, self.padmode)
             else:
                 self.g_wait.draw(c, draw_hint, draw_button, text_mid)
+                if self.g_wait.asks:
+                    lobby_mod.draw_ask(c, self.g_wait.asks[0], self.g_wait.pal, text_mid, draw_hint, wrap)
             msg, until, col = self.toast
             if msg and time.monotonic() < until:
                 f = font(16)

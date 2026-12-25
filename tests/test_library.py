@@ -487,12 +487,17 @@ class TestJogarJunto(unittest.TestCase):
         a.act("ok")
         self.assertEqual((a.screen, a.gp_game), ("gplay", g))
         a.draw(c)
-        a.gp_sel = 1                                  # Chamar amigos: the friends list
+        a.gp_sel = 1                                  # NES: each one on their own console
+        a.act("ok")
+        self.assertEqual((a.screen, a.f_link[0]), ("flink", g))
+        a.act("back")
+        a.act("ok")
+        a.gp_sel = 2                                  # Chamar amigos: the friends list
         a.act("ok")
         self.assertEqual((a.screen, a.j_game), ("jpick", g))
         a.act("back")
         a.act("ok")
-        a.gp_sel = 3                                  # Alguém do seu lado: lobby + a code
+        a.gp_sel = 4                                  # Alguém do seu lado: lobby + a code
 
         def host():
             a.q_code = "ABCDEF"

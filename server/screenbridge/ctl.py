@@ -165,10 +165,14 @@ class Controller:
         """Virtual pads P2..Pcount exist before the game opens (RetroArch sees only those)."""
         return self._post("/api/players/prepare", {"count": int(count)})
 
-    def lobby_open(self, game: dict | None, need: int = 2, top: int = 2, start: bool = False):
+    def lobby_open(self, game: dict | None, need: int = 2, top: int = 2, start: bool = False, sha: str = ""):
         body = {"game": None, "start": bool(start)} if not game else {
-            "game": game.get("name"), "system": game.get("system"), "min": need, "max": top}
+            "game": game.get("name"), "system": game.get("system"), "min": need, "max": top, "sha": sha}
         return self._post("/api/lobby", body)
+
+    def lobby_own(self, cid, ok: bool):
+        """Answer a friend's console that asked to play on its own (same file)."""
+        return self._post("/api/lobby/own", {"id": cid, "ok": bool(ok)}) or {"ok": False}
 
     def room_invite(self):
         """{"ok", "url", "pin"} for a guest of the online room, or {"ok": False, "error"}."""

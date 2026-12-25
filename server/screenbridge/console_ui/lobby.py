@@ -338,7 +338,8 @@ def video_note(host_nick: str, system: str) -> str:
 
 
 def paint_guest(c: Canvas, room: dict, people: list, me_id, host_nick: str, faces, face_of, P: dict,
-                draw_hint, draw_button, text_mid, video: bool) -> None:
+                draw_hint, draw_button, text_mid, video: bool, own: str = "") -> None:
+    """own: "" / "can" (same file: X asks to play on this console) / "asked" (waiting for the host)."""
     """A guest's console in a friend's lobby: same cards as the owner's, no "Começar"."""
     lb = (room or {}).get("lobby") or {}
     c.wallpaper(P["BG"], P["ACCENT"]) if hasattr(c, "wallpaper") else c.fill(P["BG"])
@@ -372,7 +373,12 @@ def paint_guest(c: Canvas, room: dict, people: list, me_id, host_nick: str, face
     step = SMALL + 12
     for i, who in enumerate(watch[:10]):
         _face(c, faces, who, 320 - (min(len(watch), 10) - 1) * step / 2 + i * step, STRIP_Y, SMALL, P["BG"], text_mid)
-    draw_footer(c, "Y Chamar mais gente   B Sair do lobby", P, draw_hint)
+    if own == "can":
+        draw_footer(c, "X Jogar no meu console   B Sair do lobby", P, draw_hint)
+    elif own == "asked":
+        draw_footer(c, f"Esperando {host_nick} responder   B Sair do lobby", P, draw_hint)
+    else:
+        draw_footer(c, "Y Chamar mais gente   B Sair do lobby", P, draw_hint)
 
 
 def _face(c: Canvas, faces, who: dict, cx: float, cy: float, size: int, bg, text_mid) -> None:
@@ -545,6 +551,7 @@ class Lobby:
         self.people: list = []        # guests from the server (role guest)
         self.seated = 1
         self.chat_seen = None         # last chat number shown (None until the first state)
+        self.asks: list = []          # friends' consoles asking to play on their own (same file)
         self.bubbles: dict = {}       # person id -> (text, until)
         self.pos: dict = {}           # person id -> (x, y, size) where it is drawn now
         self.fly: dict = {}           # person id -> (from x, y, s, to x, y, s, t0)
@@ -562,6 +569,10 @@ class Lobby:
             return False
         changed = st.get("room_on") != self.room_on
         self.room_on = st.get("room_on")
+        asks = [a for a in st.get("asks") or [] if isinstance(a, dict)]
+        if [a.get("id") for a in asks] != [a.get("id") for a in self.asks]:
+            changed = True
+        self.asks = asks
         guests = [p for p in st.get("people") or [] if p.get("role") == "guest"]
         for p in guests:
             if p.get("friend") and self.face_of:
@@ -812,3 +823,19 @@ class Lobby:
         for i in range(7):  # the tail, pointing down at the avatar
             c.rect(tx - 6 + i, y + h + i - 1, max(1, 12 - 2 * i), 1, bg)
         c.text(x + 10, y + 2, t, 14, (30, 30, 40), bg)
+
+
+def ask_text(nick: str) -> str:
+    return (f"{nick} tem o mesmo arquivo do jogo e quer jogar no próprio console, sem atraso de imagem. "
+            "O jogo e o save continuam os seus.")
+
+
+def draw_ask(c: Canvas, ask: dict, P: dict, text_mid, draw_hint, wrap) -> None:
+    """The host's question when a friend asks "jogar no meu console" (over the lobby)."""
+    x, y, w, h = 60, 150, 520, 180
+    c.round_rect(x - 2, y - 2, w + 4, h + 4, KIND_RGB["own"], 18)
+    c.round_rect(x, y, w, h, P["PANEL"], 16)
+    text_mid(c, x + 24, y + 30, "Jogar no próprio console?", 20, P["TEXT"], P["PANEL"])
+    for i, t in enumerate(wrap(ask_text(ask.get("nick") or "Amigo"), 16, w - 48, 3)):
+        text_mid(c, x + 24, y + 66 + i * 22, t, 16, P["MUTED"], P["PANEL"])
+    draw_hint(c, "A Aceitar   B Agora não", y + h - 28, P["PANEL"], P["TEXT"])
