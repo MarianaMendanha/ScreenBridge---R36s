@@ -51,6 +51,18 @@ class LobbyDesignTest(unittest.TestCase):
         self.assertIn("port", lobby.video_note("Mari", "ports"))
         self.assertNotIn("port", lobby.video_note("Mari", "snes"))
 
+    def test_video_note_takes_a_games_tip(self):
+        from screenbridge import library
+        tip = library.tip_for("Enter the Gungeon")
+        self.assertIn("Cultista", tip)
+        self.assertEqual(library.tip_for("Contra"), "")
+        note = lobby.video_note("Mari", "ports", tip)
+        self.assertIn("Cultista", note)
+        self.assertNotIn("atraso", note)
+        self.assertLessEqual(len(lobby.wrap_lines(note, 14, 640 - 24 - 50, 9)), 3)
+        self.assertLessEqual(len(lobby.wrap_lines(lobby.video_note("Mari", "ports",
+                             library.tip_for("New Super Mario Bros. Wii")), 14, 640 - 24 - 50, 9)), 3)
+
     def test_cable_lobby_only_for_game_boy_link(self):
         pal = dict.fromkeys(("BG", "PANEL", "LINE", "TEXT", "MUTED", "ACCENT", "OK", "BAD"), (0, 0, 0))
         av = lobby.Avatars(lambda cid: None)

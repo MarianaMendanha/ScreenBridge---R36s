@@ -22,7 +22,9 @@
     "Duck Game": 4,
     "Mother Russia Bleeds": 4,
     "Overcooked": 4,
-    "Gang Beasts": 4
+    "Gang Beasts": 4,
+    "Enter the Gungeon": 2,
+    "New Super Mario Bros. Wii": 4
   },
   "psx": {
     "Crash Bash": 4,
@@ -74,5 +76,9 @@
     "knights": 3,
     "sf2ce": 2,
     "kof98": 2
+  },
+  "_tips": {
+    "Enter the Gungeon": "Para entrar em 2: no Breach, quem é o jogador 1 fala com a Cultista (a figura roxa) e escolhe Yes.",
+    "New Super Mario Bros. Wii": "Para entrar em 2 a 4: no menu de arquivos, escolha o número de jogadores."
   }
 }
