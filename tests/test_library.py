@@ -383,7 +383,7 @@ class TestMenuScreen(unittest.TestCase):
         self.assertIsNone(a.g_menu)
 
     def test_link_games_without_a_cable_offer_each_on_their_own_console(self):
-        # GBA link games: netplay with mGBA (gpSP drops it), tested 25/12
+        # GBA Pokémon FireRed: the wireless adapter (gpSP), each with its own save, tested 25/12
         a = self.app()
         a.act("left")  # Outro console
         g = a.game_view()[0]
@@ -391,8 +391,8 @@ class TestMenuScreen(unittest.TestCase):
         a.act("ok")
         self.assertEqual(a.screen, "gplay")
         cards = menu.gamemenu.play_cards(g)
-        self.assertEqual([c["key"] for c in cards], ["solo", "cable", "friends", "link", "code"])
-        self.assertEqual(cards[1]["title"], "Cada um no seu console")
+        self.assertEqual([c["key"] for c in cards], ["solo", "cable"])
+        self.assertEqual(cards[1]["title"], "Adaptador sem fio")
         a.draw(Canvas(menu.W, menu.H))
         a.gp_sel = 1
         with mock.patch.object(a, "friends_store", return_value=None):
