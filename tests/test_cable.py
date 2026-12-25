@@ -103,3 +103,21 @@ class CableTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MultitapTest(unittest.TestCase):
+    def test_ps1_with_three_pads_gets_the_multitap_and_it_goes_back(self):
+        self.assertTrue(netplay.multitap_needed("psx", 3))
+        self.assertFalse(netplay.multitap_needed("psx", 2))
+        self.assertFalse(netplay.multitap_needed("snes", 4))
+        with tempfile.TemporaryDirectory() as d:
+            opt = os.path.join(d, "PCSX-ReARMed", "PCSX-ReARMed.opt")
+            note = os.path.join(d, "note.json")
+            os.makedirs(os.path.dirname(opt))
+            with open(opt, "w") as f:
+                f.write('pcsx_rearmed_frameskip = "0"\npcsx_rearmed_multitap = "disabled"\n')
+            netplay.note_settings({opt: ("pcsx_rearmed_multitap",)}, note=note)
+            netplay.set_multitap(opt)
+            self.assertIn('pcsx_rearmed_multitap = "port 1"', open(opt).read())
+            netplay.restore_settings(note)
+            self.assertEqual(open(opt).read(), 'pcsx_rearmed_frameskip = "0"\npcsx_rearmed_multitap = "disabled"\n')
