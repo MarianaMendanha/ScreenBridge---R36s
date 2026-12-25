@@ -3371,7 +3371,7 @@ class MenuApp:
         if lb is None:
             return False
         try:
-            self.ctl.lobby_open(None)  # the pages stop showing the lobby
+            self.ctl.lobby_open(None, start=start)  # the pages stop showing the lobby
         except Exception:  # noqa: BLE001
             pass
         if not start:

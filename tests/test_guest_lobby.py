@@ -46,6 +46,21 @@ class GuestLobbyTest(unittest.TestCase):
         p._hub_text(json.dumps(dict(ROOM, in_game=True)))
         self.assertFalse(p.in_lobby)
 
+    def test_host_closing_the_lobby_sends_the_guest_home(self):
+        # 25/12: the guest kept showing the host's menu (with its PIN) after the lobby closed
+        p = pad_in(ROOM)
+        p._hub_text(json.dumps(dict(ROOM, lobby=None, lobby_end="close")))
+        self.assertTrue(p.want_leave)
+        self.assertIn("fechou o lobby", p.error)
+        p.pump(0)
+        self.assertTrue(p.done)
+
+    def test_host_starting_keeps_the_guest(self):
+        p = pad_in(ROOM)
+        p._hub_text(json.dumps(dict(ROOM, lobby=None, lobby_end="start")))
+        self.assertFalse(p.want_leave)
+        self.assertFalse(p.done)
+
     def test_no_room_message_keeps_the_old_behaviour(self):
         p = friend_pad.FriendPad("Mari", "", 0, "", connect=lambda h, pt, path: None)
         p.state = "playing"

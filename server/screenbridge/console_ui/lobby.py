@@ -28,8 +28,10 @@ FOOT_H = 40
 KIND_RGB = {"host": (236, 72, 153), "own": (34, 197, 94), "video": (234, 179, 8),
             "web": (59, 130, 246), "wait": (150, 150, 162)}
 BADGE_BG, BADGE_FG = (226, 226, 234), (40, 40, 52)
-LEGEND = ("A cor do círculo e da etiqueta: verde = joga no próprio console, com o próprio jogo · "
-          "amarelo = vê a sua tela, com mais atraso · azul = joga pelo navegador")
+LEGEND = ("A cor do círculo e da etiqueta: verde = joga com o próprio jogo · "
+          "amarelo e azul = joga vendo a sua tela (console ou celular)")
+LEGEND_GUEST = ("A cor do círculo e da etiqueta: verde = joga com o próprio jogo · "
+                "amarelo e azul = joga vendo a tela do dono da sala (console ou celular)")
 WATCH_HINT = "para cima: jogar · para baixo: só assistir"
 CABLE_INFO = ("Cada um joga o próprio jogo, com o próprio save. Serve para trocar e batalhar, "
               "como o cabo de verdade. Os jogos podem ser diferentes (Red com Blue).")
@@ -165,23 +167,31 @@ def initial_of(nick: str) -> str:
 
 # -- pieces shared by the host's lobby and a guest's view of it -----------------------------
 def tag_text(kind: str, host_view: bool, host_nick: str, state: str = "") -> str:
-    """What the tag under a name says (her design, v4)."""
+    """What the tag under a name says: where the person plays · what they see (her wording, 25/12)."""
     if kind == "host":
-        return "no seu console" if host_view else f"no console de {host_nick}"
+        return "dono da sala"
     if kind == "own":
-        return "cada um no seu console"
+        return "console dele · jogo próprio"
     if kind == "video":
-        return "vendo a sua tela" if host_view else f"vendo a tela de {host_nick}"
+        return "console dele · vê a sua tela" if host_view else f"console · vê a tela de {host_nick}"
     if kind == "web":
-        return "no celular"
+        return "celular · vê a sua tela" if host_view else f"celular · vê a tela de {host_nick}"
     return state or "esperando alguém"
 
 
+LONGEST_TAG = "console dele · vê a sua tela"
+
+
 def short_tag(text: str) -> str:
-    if text == "cada um no seu console":
-        return "no próprio console"
-    if text.startswith("vendo a tela de "):
-        return "vendo a tela"
+    """The narrow cards (4 seats) keep only what tells the people apart."""
+    if text.endswith("jogo próprio"):
+        return "jogo próprio"
+    if text.startswith("celular"):
+        return "celular"
+    if text == "console dele · vê a sua tela":
+        return "vê a sua tela"
+    if " · vê a tela de " in text:
+        return "vê a tela"
     if text.startswith("no console de "):
         return "dono da sala"
     return text
@@ -199,7 +209,7 @@ def draw_badge(c: Canvas, x: int, y: int, pl: int, text_mid) -> None:
 def draw_tag(c: Canvas, cx: float, cy: float, text: str, kind: str, bg, P: dict, text_mid, max_w: int) -> None:
     """A pill in the person's colour; an empty seat gets a dashed grey one."""
     f = font(14)
-    if f.width(text) + 14 > max_w:   # a narrow card (4 seats): the short way of saying it
+    if f.width(LONGEST_TAG) + 14 > max_w:   # narrow cards (3-4 seats): all say it the short way
         text = short_tag(text)
     t = f.fit(text, max_w - 12)
     w, h = min(max_w, f.width(t) + 14), 22
@@ -336,7 +346,7 @@ def paint_guest(c: Canvas, room: dict, people: list, me_id, host_nick: str, face
     if video:
         draw_note(c, video_note(host_nick, lb.get("system") or ""), P, text_mid, eye=True)
     else:
-        draw_note(c, LEGEND, P, text_mid)
+        draw_note(c, LEGEND_GUEST, P, text_mid)
     top = max(2, min(4, int(lb.get("max") or lb.get("top") or 2)))
     seats, watch = {}, []
     for x in people:
@@ -452,8 +462,8 @@ def paint_npwait(c: Canvas, P: dict, game: dict, host: dict, me: dict, cable: bo
     draw_header(c, game.get("name") or "Jogo", pill, P["TEXT"], P, text_mid)
     draw_note(c, "Vocês têm o mesmo arquivo do jogo: cada um joga no próprio console, sem atraso de imagem. "
                  f"O jogo abre sozinho quando {host['nick']} começar.", P, text_mid)
-    for pl, who in ((1, dict(host, kind="host", tag=f"no console de {host['nick']}")),
-                    (2, dict(me, nick=me["nick"] + " (você)", kind="own", tag="cada um no seu console"))):
+    for pl, who in ((1, dict(host, kind="host", tag=tag_text("host", False, host["nick"]))),
+                    (2, dict(me, nick=me["nick"] + " (você)", kind="own", tag=tag_text("own", False, host["nick"])))):
         box = seat_box(2, pl)
         draw_seat(c, box, pl, who, P, text_mid)
         x, y, w, _h = box

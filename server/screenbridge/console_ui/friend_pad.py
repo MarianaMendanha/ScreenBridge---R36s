@@ -180,6 +180,7 @@ class FriendPad:
         self.room = None              # the host's last {"t": "room"}: lobby open or game running
         self.keys: list = []          # buttons pressed while waiting in the host's lobby (for the menu)
         self.room_sig = None
+        self.want_leave = False
 
     # -- link ------------------------------------------------------------------------
     def start(self) -> None:
@@ -241,6 +242,11 @@ class FriendPad:
             self.room = msg
             if was and not self.in_lobby:
                 self.keys.clear()
+                if not msg.get("lobby") and msg.get("lobby_end") == "close" and not msg.get("in_game"):
+                    # the host closed the lobby without starting: nothing to play, and the
+                    # host's menu is not for this screen
+                    self.error = "o dono da sala fechou o lobby"
+                    self.want_leave = True   # the menu's thread leaves (it owns the devices)
 
     @property
     def in_lobby(self) -> bool:
@@ -332,7 +338,7 @@ class FriendPad:
         if self.state == "playing" and now - self.last_ping > PING_EVERY:
             self.last_ping = now
             self.send({"t": "ping", "id": int(now * 1000)})
-        if self.select_down and now - self.select_down >= HOLD_TO_LEAVE:
+        if self.want_leave or (self.select_down and now - self.select_down >= HOLD_TO_LEAVE):
             self.leave()
             return
         if not self.fds:

@@ -165,9 +165,9 @@ class Controller:
         """Virtual pads P2..Pcount exist before the game opens (RetroArch sees only those)."""
         return self._post("/api/players/prepare", {"count": int(count)})
 
-    def lobby_open(self, game: dict | None, need: int = 2, top: int = 2):
-        body = {"game": None} if not game else {"game": game.get("name"), "system": game.get("system"),
-                                                 "min": need, "max": top}
+    def lobby_open(self, game: dict | None, need: int = 2, top: int = 2, start: bool = False):
+        body = {"game": None, "start": bool(start)} if not game else {
+            "game": game.get("name"), "system": game.get("system"), "min": need, "max": top}
         return self._post("/api/lobby", body)
 
     def room_invite(self):
