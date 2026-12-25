@@ -44,6 +44,8 @@ CREATE TABLE IF NOT EXISTS tg_answers (invite TEXT PRIMARY KEY, answer TEXT NOT 
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS old_codes (code TEXT PRIMARY KEY, dev TEXT NOT NULL, until INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS avatars (dev TEXT PRIMARY KEY, hash TEXT NOT NULL, data TEXT NOT NULL, t INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS vouches (guest TEXT NOT NULL, to_id TEXT NOT NULL, host TEXT NOT NULL, expires INTEGER NOT NULL,
+  PRIMARY KEY (guest, to_id, host));
 `;
 
 function randomBytes(n) {
@@ -136,6 +138,9 @@ export class Hub {
       this.sql("ALTER TABLE devices ADD COLUMN avatar TEXT NOT NULL DEFAULT ''");
       this.sql("ALTER TABLE devices ADD COLUMN avatar_t INTEGER NOT NULL DEFAULT 0");
     }
+    // 0.2.47: an invite the host sends for a guest of its lobby, to the guest's friend ("via")
+    if (!this.sql("PRAGMA table_info(invites)").some((c) => c.name === "via"))
+      this.sql("ALTER TABLE invites ADD COLUMN via TEXT NOT NULL DEFAULT ''");
     this.live = new Live(this, sfu);   // spectators through Cloudflare Realtime (src/live.js)
   }
 
@@ -215,6 +220,7 @@ export class Hub {
   expire() {
     const now = this.now();
     this.sql("DELETE FROM invites WHERE expires < ?", now - 600);
+    this.sql("DELETE FROM vouches WHERE expires < ?", now);
     this.sql("DELETE FROM matches WHERE expires < ?", now - 600);
     this.sql("DELETE FROM sessions WHERE expires < ?", now);
     this.sql("DELETE FROM limits WHERE start < ?", now - 86400);
@@ -248,6 +254,7 @@ export class Hub {
         "POST /v1/invite/answer": () => this.answerInvite(dev, body),
         "POST /v1/invite/status": () => this.inviteStatus(dev, body),
         "POST /v1/invite/cancel": () => this.cancelInvite(dev, body),
+        "POST /v1/invite/vouch": () => this.vouch(dev, body),
         "POST /v1/avatar": () => this.setAvatar(dev, body),
         "POST /v1/avatar/get": () => this.getAvatar(dev, body),
         "POST /v1/match/new": () => this.matchNew(dev),
@@ -384,10 +391,11 @@ export class Hub {
     const outgoing = this.sql(
       "SELECT d.id, d.nick FROM requests r JOIN devices d ON d.id = r.to_id WHERE r.from_id = ?", dev.id);
     const calls = this.sql(
-      `SELECT i.id, i.from_id, d.nick, i.game, i.link, i.created FROM invites i JOIN devices d ON d.id = i.from_id
+      `SELECT i.id, i.from_id, d.nick, i.game, i.link, i.created, v.nick AS via FROM invites i
+       JOIN devices d ON d.id = i.from_id LEFT JOIN devices v ON v.id = i.via AND i.via != ''
        WHERE i.to_id = ? AND i.answer = '' AND i.expires >= ?`, dev.id, now)
       .map((r) => ({ invite: r.id, from: r.from_id, nick: r.nick, link: !!r.link,
-        game: r.game ? JSON.parse(r.game) : null, t: r.created }));
+        game: r.game ? JSON.parse(r.game) : null, t: r.created, ...(r.via ? { via: r.via } : {}) }));
     const tg = !!this.one("SELECT 1 AS x FROM tg_chats WHERE dev = ?", dev.id);
     return { me, friends, incoming, outgoing, calls, tg, tg_bot: !!this.tg };
   }
@@ -509,17 +517,47 @@ export class Hub {
     return { ok: true };
   }
 
+  /** A guest of my lobby (an open session between us) may bring its own friends into it. */
+  inSession(a, b) {
+    return !!this.one("SELECT 1 AS x FROM sessions WHERE ((a = ? AND b = ?) OR (a = ? AND b = ?)) AND expires >= ?",
+      a, b, b, a, this.now());
+  }
+
+  /** A guest in a friend's lobby (also over the local link, no session here) asks its friend
+   *  `to` to be invited by the lobby's owner `host`: valid 10 min, used by invite(via). */
+  vouch(dev, body) {
+    this.limit("invite_dev", dev.id);
+    const to = String(body.to ?? ""), host = String(body.host ?? "");
+    if (!to || to === host || !this.isFriend(dev.id, to) || !this.isFriend(dev.id, host))
+      throw new HttpError(403, "só dá para chamar amigos");
+    this.sql("INSERT OR REPLACE INTO vouches (guest, to_id, host, expires) VALUES (?, ?, ?, ?)",
+      dev.id, to, host, this.now() + INVITE_MAX_S);
+    return { ok: true };
+  }
+
+  vouched(guest, to, host) {
+    return !!this.one("SELECT 1 AS x FROM vouches WHERE guest = ? AND to_id = ? AND host = ? AND expires >= ?",
+      guest, to, host, this.now());
+  }
+
   async invite(dev, body) {
     this.limit("invite_dev", dev.id);
     const to = String(body.to ?? "");
-    if (!this.isFriend(dev.id, to)) throw new HttpError(403, "só dá para chamar amigos");
+    let via = "";
+    if (!this.isFriend(dev.id, to)) {
+      // "Chamar mais gente" from a guest: the host invites the guest's friend in its name
+      const v = String(body.via ?? "");
+      if (!v || v === to || !this.isFriend(v, to) || !(this.vouched(v, to, dev.id) || this.inSession(dev.id, v)))
+        throw new HttpError(403, "só dá para chamar amigos");
+      via = v;
+    }
     const game = cleanGame(body.game);
     const id = hex(randomBytes(12));
     const now = this.now();
     this.sql("DELETE FROM invites WHERE from_id = ? AND to_id = ? AND answer = ''", dev.id, to);
     const ttl = Math.max(INVITE_S, Math.min(INVITE_MAX_S, Number(body.ttl) || INVITE_S));
-    this.sql("INSERT INTO invites (id, from_id, to_id, game, link, created, expires) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      id, dev.id, to, game ? JSON.stringify(game) : "", body.link ? 1 : 0, now, now + ttl);
+    this.sql("INSERT INTO invites (id, from_id, to_id, game, link, created, expires, via) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      id, dev.id, to, game ? JSON.stringify(game) : "", body.link ? 1 : 0, now, now + ttl, via);
     const told = body.link ? false : await this.tgInvite(dev, to, id, game);
     return { ok: true, invite: id, expires: now + ttl, telegram: told };
   }

@@ -10,19 +10,32 @@ from screenbridge.console_ui import lobby  # noqa: E402
 
 class LobbyDesignTest(unittest.TestCase):
     def test_tags(self):
-        self.assertEqual(lobby.tag_text("host", True, "Mari"), "no seu console")
-        self.assertEqual(lobby.tag_text("host", False, "Mari"), "no console de Mari")
-        self.assertEqual(lobby.tag_text("own", True, "Mari"), "cada um no seu console")
-        self.assertEqual(lobby.tag_text("video", True, "Mari"), "vendo a sua tela")
-        self.assertEqual(lobby.tag_text("video", False, "Mari"), "vendo a tela de Mari")
-        self.assertEqual(lobby.tag_text("web", True, "Mari"), "no celular")
+        self.assertEqual(lobby.tag_text("host", True, "Mari"), "dono da sala")
+        self.assertEqual(lobby.tag_text("host", False, "Mari"), "dono da sala")
+        self.assertEqual(lobby.tag_text("own", True, "Mari"), "console dele · jogo próprio")
+        self.assertEqual(lobby.tag_text("video", True, "Mari"), "console dele · vê a sua tela")
+        self.assertEqual(lobby.tag_text("video", False, "Mari"), "console · vê a tela de Mari")
+        self.assertEqual(lobby.tag_text("web", True, "Mari"), "celular · vê a sua tela")
         self.assertEqual(lobby.tag_text("wait", True, "Mari"), "esperando alguém")
 
     def test_short_tags_fit_four_seats(self):
         from screenbridge.console_ui.render import font
         w = lobby.seat_box(4, 1)[2] - 6
-        for t in ("cada um no seu console", "vendo a tela de Mariana", "no console de Mariana"):
-            self.assertLessEqual(font(14).width(lobby.short_tag(t)) + 14, w, t)
+        for k in ("host", "own", "video", "web"):
+            for hv in (True, False):
+                t = lobby.tag_text(k, hv, "Mariana")
+                self.assertLessEqual(font(14).width(lobby.short_tag(t)) + 14, w, t)
+        self.assertEqual(lobby.short_tag("console dele · vê a sua tela"), "vê a sua tela")
+        self.assertEqual(lobby.short_tag("celular · vê a sua tela"), "celular")
+        self.assertEqual(lobby.short_tag("console dele · jogo próprio"), "jogo próprio")
+
+    def test_full_tags_fit_two_seats(self):
+        from screenbridge.console_ui.render import font
+        w = lobby.seat_box(2, 1)[2] - 6
+        for k in ("host", "own", "video", "web"):
+            t = lobby.tag_text(k, True, "Mari")
+            self.assertLessEqual(font(14).width(t) + 14, w, t)
+        self.assertLessEqual(font(14).width(lobby.LONGEST_TAG) + 14, w)
 
     def test_colours(self):
         self.assertEqual(lobby.ring_of("host"), (236, 72, 153))   # pink

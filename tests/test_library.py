@@ -382,8 +382,8 @@ class TestMenuScreen(unittest.TestCase):
         a.act("x")      # X again closes it
         self.assertIsNone(a.g_menu)
 
-    def test_link_games_without_a_cable_offer_the_ways_that_work(self):
-        # GBA link games: the netplay drops today (25/12), so "Chamar amigos" = sees your screen
+    def test_link_games_without_a_cable_offer_each_on_their_own_console(self):
+        # GBA Pokémon FireRed: the wireless adapter (gpSP), each with its own save, tested 25/12
         a = self.app()
         a.act("left")  # Outro console
         g = a.game_view()[0]
@@ -391,9 +391,17 @@ class TestMenuScreen(unittest.TestCase):
         a.act("ok")
         self.assertEqual(a.screen, "gplay")
         cards = menu.gamemenu.play_cards(g)
-        self.assertEqual([c["key"] for c in cards], ["solo", "friends", "link", "code"])
-        self.assertEqual(cards[1]["chip"], "vendo a sua tela")
+        self.assertEqual([c["key"] for c in cards], ["solo", "cable"])
+        self.assertEqual(cards[1]["title"], "Adaptador sem fio")
         a.draw(Canvas(menu.W, menu.H))
+        a.gp_sel = 1
+        with mock.patch.object(a, "friends_store", return_value=None):
+            a.act("ok")       # no friends: a hint, stays on the list
+        self.assertEqual(a.screen, "games")
+        a.act("ok")
+        a.gp_sel = 1
+        a.act("ok")           # the demo has friends: choose who to call
+        self.assertEqual((a.screen, a.f_link[0]), ("flink", g))
 
     def test_play_in_demo_only_warns(self):
         a = self.app()
@@ -479,12 +487,17 @@ class TestJogarJunto(unittest.TestCase):
         a.act("ok")
         self.assertEqual((a.screen, a.gp_game), ("gplay", g))
         a.draw(c)
-        a.gp_sel = 1                                  # Chamar amigos: the friends list
+        a.gp_sel = 1                                  # NES: each one on their own console
+        a.act("ok")
+        self.assertEqual((a.screen, a.f_link[0]), ("flink", g))
+        a.act("back")
+        a.act("ok")
+        a.gp_sel = 2                                  # Chamar amigos: the friends list
         a.act("ok")
         self.assertEqual((a.screen, a.j_game), ("jpick", g))
         a.act("back")
         a.act("ok")
-        a.gp_sel = 3                                  # Alguém do seu lado: lobby + a code
+        a.gp_sel = 4                                  # Alguém do seu lado: lobby + a code
 
         def host():
             a.q_code = "ABCDEF"

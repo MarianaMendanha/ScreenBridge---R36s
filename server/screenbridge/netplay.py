@@ -34,26 +34,60 @@ CABLE_PORT = 56400      # where the host's Gambatte listens
 CABLE_RUN_PORT = CABLE_PORT - 1
 
 
-def cable_ok(system: str) -> bool:
-    return (system or "") in CABLE_SYSTEMS
+# GBA: the Wireless Adapter. ArchR's gpSP hands RetroArch's netplay to its own link code
+# (SET_NETPACKET_INTERFACE): each console runs its own game and save and only the adapter's
+# packets travel. Its "Automatic" link mode picks the adapter for the games in its list (the
+# Pokémon FireRed / LeafGreen / Emerald codes BPR*, BPG*, BPE* are in the core), which use it
+# to trade and battle (the Union Room, the Pokémon Center's 2nd floor).
+WIRELESS_SYSTEMS = {"gba", "gbah"}
+WIRELESS_CORE = "gpsp"
+WIRELESS_RE = re.compile(r"pok[eé]mon\b.*\b(fire ?red|leaf ?green|emerald)", re.I)
 
 
-def cable_host_args(nick: str, port: int = CABLE_RUN_PORT) -> list:
+def wireless_ok(system: str, name: str = "") -> bool:
+    return (system or "") in WIRELESS_SYSTEMS and bool(WIRELESS_RE.search(name or ""))
+
+
+def cable_ok(system: str, name: str = "") -> bool:
+    """Each one with their own game and save: the Game Boy cable, or the GBA wireless adapter."""
+    return (system or "") in CABLE_SYSTEMS or wireless_ok(system, name)
+
+
+def cable_port(system: str = "", name: str = "") -> int:
+    """Where the guest waits for the host: Gambatte's link port, or RetroArch's own (gpSP)."""
+    return PORT if wireless_ok(system, name) else CABLE_PORT
+
+
+def cable_host_args(nick: str, port: int = CABLE_RUN_PORT, system: str = "", name: str = "") -> list:
+    if wireless_ok(system, name):
+        return [f"--core={WIRELESS_CORE}"] + host_args(nick, PORT)
     return [f"--core={CABLE_CORE}"] + host_args(nick, port)
 
 
-def cable_client_args(host: str, nick: str, port: int = CABLE_RUN_PORT) -> list:
+def cable_client_args(host: str, nick: str, port: int = CABLE_RUN_PORT, system: str = "", name: str = "") -> list:
+    if wireless_ok(system, name):
+        return [f"--core={WIRELESS_CORE}"] + client_args(host, nick, PORT)
     return [f"--core={CABLE_CORE}"] + client_args(host, nick, port)
 
 
-def host_args(nick: str, port: int = PORT) -> list:
-    return ["--host", f"--port={int(port)}", f"--nick={safe_nick(nick)}"]
+def netplay_ok(system: str) -> bool:
+    """Each one on their own console (same file) works for this system."""
+    return (system or "").lower() in NETPLAY_SYSTEMS
 
 
-def client_args(host: str, nick: str, port: int = PORT) -> list:
+def core_args(system: str) -> list:
+    core = NETPLAY_CORE.get((system or "").lower())
+    return [f"--core={core}"] if core else []
+
+
+def host_args(nick: str, port: int = PORT, system: str = "") -> list:
+    return core_args(system) + ["--host", f"--port={int(port)}", f"--nick={safe_nick(nick)}"]
+
+
+def client_args(host: str, nick: str, port: int = PORT, system: str = "") -> list:
     if not re.fullmatch(r"[A-Za-z0-9.:-]+", host or ""):
         raise ValueError("endereço inválido")
-    return [f"--connect={host}", f"--port={int(port)}", f"--nick={safe_nick(nick)}"]
+    return core_args(system) + [f"--connect={host}", f"--port={int(port)}", f"--nick={safe_nick(nick)}"]
 
 
 def port_open(host: str, port: int = PORT, timeout: float = 1.5) -> bool:
@@ -87,14 +121,21 @@ RA_CFG = "/storage/.config/retroarch/retroarch.cfg"
 # setsettings.sh writes the link keys into Gambatte's options and never takes them out: a
 # later game alone would still try to be the cable's server. Noted and put back like the rest.
 GAMBATTE_OPT = "/storage/.config/retroarch/config/Gambatte/Gambatte.opt"
-# GBA (gpSP): with "auto" each console boots its own BIOS file, or the built-in one when it has
-# none. Two consoles with different BIOSes run the game differently and the netplay drops at
-# once (seen 25/12: C1 without gba_bios.bin, C2 with it). A netplay game uses the built-in
-# one on both; noted and put back like the rest.
-GPSP_OPT = "/storage/.config/retroarch/config/gpSP/gpSP.opt"
-SAME_OPTS = {"gba": (GPSP_OPT, {"gpsp_bios": "builtin"})}
+# GBA: ArchR's gpSP hands RetroArch's netplay to its own link code (SET_NETPACKET_INTERFACE,
+# only the wireless adapter), so a normal netplay game drops the friend right after connecting
+# (seen 25/12 with Advance Wars 2). mGBA does RetroArch's rollback netplay: tested on two
+# consoles, connected and in step. Each console boots its own BIOS file when it has one, so
+# both use mGBA's built-in one (C1 has no gba_bios.bin, C2 has); noted and put back.
+MGBA_OPT = "/storage/.config/retroarch/config/mGBA/mGBA.opt"
+NETPLAY_CORE = {"gba": "mgba"}
+SAME_OPTS = {"gba": (MGBA_OPT, {"mgba_use_bios": "OFF"})}
+# Systems whose netplay was tested between two R36S (25/12: NES, SNES, Mega Drive, GBA with
+# mGBA) and their other names in ArchR. Heavy ones (N64, PS1...) stay with "vendo a sua tela":
+# a rollback re-runs frames the RK3326 has no time for.
+NETPLAY_SYSTEMS = {"nes", "famicom", "fds", "snes", "sfc", "snesh", "sfch", "megadrive", "genesis",
+                   "megadrive-japan", "gba"}
 KEEP = {SYSTEM_CFG: ("netplay.mode",),
-        GPSP_OPT: ("gpsp_bios",),
+        MGBA_OPT: ("mgba_use_bios",),
         GAMBATTE_OPT: ("gambatte_gb_link_mode", "gambatte_gb_link_network_port")
         + tuple(f"gambatte_gb_link_network_server_ip_{i}" for i in range(1, 13)),
         RA_CFG: ("savestate_auto_save", "savestate_auto_load", "cheevos_hardcore_mode_enable",

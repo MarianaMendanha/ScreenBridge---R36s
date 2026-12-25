@@ -227,6 +227,35 @@ class TestRoomSeats(unittest.TestCase):
         row = [p for p in a.ws.out[-1]["people"] if p["nick"] == "Ana"][0]
         self.assertEqual((row["player"], row["watch"]), (2, False))
 
+    def test_friend_console_asks_to_play_on_its_own(self):
+        app = self.app
+        a = self.add("Luan", 2, "ka")
+        a.friend = "f2"
+        app.set_lobby({"game": "Jogo", "system": "snes", "min": 2, "max": 2})
+        app.guest_message(a, {"t": "room_own"})          # no sha: nothing to compare
+        self.assertEqual(app.lobby_state()["asks"], [])
+        app.set_lobby({"game": "Jogo", "system": "snes", "min": 2, "max": 2, "sha": "c" * 64})
+        app.guest_message(a, {"t": "room_own"})
+        asks = app.lobby_state()["asks"]
+        self.assertEqual([(x["friend"], x["nick"]) for x in asks], [("f2", "Luan")])
+        r = app.answer_own({"id": a.id, "ok": True})
+        self.assertEqual((r["ok"], r["friend"]), (True, "f2"))
+        self.assertIn({"t": "room_own_ok", "ok": True}, a.ws.out)
+        self.assertEqual(app.lobby_state()["asks"], [])
+        app.set_lobby({})
+        self.assertEqual(app.lobby_end, "close")
+
+    def test_guest_asks_the_host_to_invite_its_friend(self):
+        app = self.app
+        a = self.add("Luan", 2, "ka")
+        app.guest_message(a, {"t": "room_call", "friend": "bia", "nick": "Bia"})   # no lobby: ignored
+        a.friend = "f2"
+        app.set_lobby({"game": "Jogo", "system": "snes", "min": 2, "max": 2})
+        app.guest_message(a, {"t": "room_call", "friend": "bia", "nick": "Bia"})
+        self.assertEqual(app.lobby_state()["calls"],
+                         [{"via": "f2", "by": "Luan", "friend": "bia", "nick": "Bia"}])
+        self.assertEqual(app.lobby_state()["calls"], [])      # taken once, by the host's console
+
     def test_lobby_or_guests_keep_the_room_open(self):
         app = self.app
         app.in_game = False

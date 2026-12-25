@@ -504,6 +504,9 @@ class App:
         self.chat_seq = 0
         self.lobby: dict | None = None  # the console's lobby: {"game", "system", "min", "max"}
         self.lobby_go = False           # the owner's page pressed "start" (the console takes it)
+        self.lobby_end = ""             # how the last lobby ended: "start" or "close"
+        self.own_asks: dict = {}        # client id -> a friend's console asking to play on its own
+        self.guest_calls: list = []     # a guest's friends it wants the host to invite ("via")
         self.lobby_slot: dict[str, int] = {}  # guest key -> player the owner left them on (kept across a reconnect)
         self.priority = {}
         self.stop_event: asyncio.Event | None = None
@@ -866,6 +869,17 @@ class App:
         if t == "room_seat":  # the guest's arrows: up = play (a free P2-P4), down = watch
             self.seat_guest(c, bool(msg.get("play")))
             return False
+        if t == "room_call":  # a guest asks the host to invite the guest's own friend
+            fid = str(msg.get("friend") or "")[:64]
+            if c.friend and fid and self.lobby and len(self.guest_calls) < 8:
+                self.guest_calls.append({"via": c.friend, "by": c.nick or "Amigo", "friend": fid,
+                                         "nick": str(msg.get("nick") or "Amigo")[:24]})
+            return False
+        if t == "room_own":   # a friend's console with the same file: "jogar no meu console"
+            if c.friend and self.lobby and self.lobby.get("sha"):
+                self.own_asks[c.id] = {"id": c.id, "friend": c.friend, "nick": c.nick or "Amigo",
+                                       "t": time.time()}
+            return False
         if t in ("live_on", "live_off"):   # the page watches through Cloudflare, or stopped
             if t == "live_on" and self.watches_live(c) and self.live is not None and self.live.state == "live":
                 c.live = True
@@ -1141,7 +1155,11 @@ class App:
         if consume_go:
             self.lobby_go = False
         tail = [{k: it[k] for k in ("n", "from", "nick", "text")} for it in list(self.chat_log)[-6:]]
+        here = {o.id for o in self.clients.values()}
+        for cid in [k for k in self.own_asks if k not in here]:
+            self.own_asks.pop(cid, None)   # left meanwhile
         return {"ok": True, "lobby": self.lobby, "people": people, "chat": tail, "go": go,
+                "asks": list(self.own_asks.values()), "calls": self._take_guest_calls(),
                 "seated": self.lobby_seated(), "max_players": self.input.max_players,
                 "room_on": self.funnel_state.get("on") if "on" in self.funnel_state else None,
                 "pads": [1] + list(getattr(self.input.backend, "players", lambda: [])() or [])}
@@ -1192,14 +1210,39 @@ class App:
         """The console opened (or closed) the lobby of a game: the pages show it too."""
         game = body.get("game")
         if not game:
+            self.own_asks.clear()
+            self.guest_calls = []
+            if self.lobby is not None:   # guests tell a game starting from the host giving up
+                self.lobby_end = "start" if body.get("start") else "close"
             self.lobby, self.lobby_go = None, False
         else:
+            self.lobby_end = ""
             top = max(1, min(int(body.get("max") or 2), 4))
             self.lobby = {"game": str(game)[:80], "system": str(body.get("system") or "")[:20],
                           "max": top, "min": max(1, min(int(body.get("min") or 2), top))}
+            sha = str(body.get("sha") or "").lower()
+            if len(sha) == 64 and all(ch in "0123456789abcdef" for ch in sha):
+                self.lobby["sha"] = sha   # a friend's console with the same file may play on its own
             self.lobby_go = False
         self.broadcast_room()
         return self.lobby_state()
+
+    def _take_guest_calls(self) -> list:
+        calls, self.guest_calls = self.guest_calls, []   # only the host's console reads them
+        return calls
+
+    def answer_own(self, body: dict) -> dict:
+        """Yes: the friend's console leaves the picture and opens its own copy, connected to this
+        console's netplay when the host starts. No: it stays as it was."""
+        ask = self.own_asks.pop(body.get("id"), None)
+        c = self.clients.get(ask["id"]) if ask else None
+        if c is None:
+            return {"ok": False, "error": "o amigo saiu"}
+        try:
+            c.ws.send_text(json.dumps({"t": "room_own_ok", "ok": bool(body.get("ok"))}))
+        except Exception:  # noqa: BLE001
+            return {"ok": False, "error": "o amigo saiu"}
+        return {"ok": True, "friend": ask["friend"], "nick": ask["nick"]}
 
     def prepare_players(self, count: int) -> list:
         """Pads P2..Pcount exist before the game opens: RetroArch only sees a pad that is
@@ -1327,6 +1370,7 @@ class App:
                 "auto_off": self.room.auto_off, "closing_in": self.auto_off.left(),
                 "max_players": self.input.max_players, "lobby": self.lobby, "seated": self.lobby_seated(),
                 "in_game": self.in_game, "guest_input": self.cfg.get("room", "guest_input"),
+                "lobby_end": self.lobby_end,
                 "guests_here": sum(1 for p in people if p["role"] == "guest")}
         live = self.live_tick(base["guests_here"])
         for c in list(self.clients.values()):
@@ -1997,6 +2041,8 @@ class App:
                 from . import chatnote
                 chatnote.mark_read(body.get("n"))
                 return reply({"ok": True})
+            if path == "/api/lobby/own" and method == "POST":   # the host's answer to "room_own"
+                return reply(self.answer_own(body))
             if path == "/api/lobby":
                 if method == "POST":
                     return reply(self.set_lobby(body))

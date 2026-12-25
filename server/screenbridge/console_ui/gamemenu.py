@@ -46,15 +46,21 @@ CABLE = {"key": "cable", "title": "Jogar com amigo pela rede", "chip": "no conso
 LINK_CABLE = {"key": "cable", "title": "Cabo link", "chip": "amigo com o próprio save", "icon": "link",
               "rgb": (183, 148, 255),
               "text": "Trocar e batalhar, como o cabo de verdade. Cada um abre o próprio jogo."}
+# GBA Pokémon FireRed / LeafGreen / Emerald: the Wireless Adapter (gpSP, netplay.wireless_ok)
+WIRELESS = {"key": "cable", "title": "Adaptador sem fio", "chip": "amigo com o próprio save", "icon": "link",
+            "rgb": (183, 148, 255),
+            "text": "Trocar e batalhar no 2º andar do Centro Pokémon. Cada um abre o próprio jogo."}
 
 
 # "Chamar amigos" says what the friend will really get, by the kind of game
 FRIENDS_PORT = dict(PLAY[1], chip="vendo a sua tela",
                     text="Port: só roda no seu console. O amigo joga vendo a sua tela, com mais atraso.")
-# "Cada um no seu console" for any emulator game waits for the netplay to hold (25/12 it drops
-# right after connecting): until then the card says what really happens.
 FRIENDS_EMU = dict(PLAY[1], chip="vendo a sua tela",
                    text="O amigo joga vendo a sua tela, de qualquer lugar, com um pouco de atraso.")
+# Each one on their own console (RetroArch netplay, netplay.NETPLAY_SYSTEMS): tested 25/12
+NETPLAY = {"key": "cable", "title": "Cada um no seu console", "chip": "amigo com o mesmo jogo", "icon": "people",
+           "rgb": (183, 148, 255),
+           "text": "Sem atraso de imagem. O amigo precisa ter o mesmo arquivo; o jogo e o save são os seus."}
 
 
 def play_cards(g: dict) -> tuple:
@@ -62,18 +68,19 @@ def play_cards(g: dict) -> tuple:
     Jogar sozinho, and the other ways stay (her order). Other link games: two consoles only.
     Ports run only here: a friend plays watching this screen. One player: nothing to share."""
     g = g or {}
+    from ..netplay import cable_ok, netplay_ok, wireless_ok
+    system = g.get("system")
+    if wireless_ok(system, g.get("name", "")):   # one player on screen; trades over the adapter
+        return (PLAY[0], WIRELESS)
     if int(g.get("players") or 2) < 2:
         return (PLAY[0],)
-    from ..netplay import cable_ok
-    if g.get("link") and not cable_ok(g.get("system")):
-        # other link games (GBA): their two-console way is the netplay, which drops today
-        # (25/12). Until it holds they get the ways that work: the friend sees this screen.
-        return (PLAY[0], FRIENDS_EMU) + PLAY[2:]
-    port = (g.get("system") or "").lower() == "ports"
+    port = (system or "").lower() == "ports"
     friends = FRIENDS_PORT if port else FRIENDS_EMU
     rest = (friends,) + PLAY[2:]
-    if g.get("link"):
+    if g.get("link") and cable_ok(system):
         return (PLAY[0], LINK_CABLE) + rest
+    if not port and netplay_ok(system):
+        return (PLAY[0], NETPLAY) + rest
     return (PLAY[0],) + rest
 
 

@@ -46,6 +46,83 @@ class GuestLobbyTest(unittest.TestCase):
         p._hub_text(json.dumps(dict(ROOM, in_game=True)))
         self.assertFalse(p.in_lobby)
 
+    def test_host_closing_the_lobby_sends_the_guest_home(self):
+        # 25/12: the guest kept showing the host's menu (with its PIN) after the lobby closed
+        p = pad_in(ROOM)
+        p._hub_text(json.dumps(dict(ROOM, lobby=None, lobby_end="close")))
+        self.assertTrue(p.want_leave)
+        self.assertIn("fechou o lobby", p.error)
+        p.pump(0)
+        self.assertTrue(p.done)
+
+    def test_host_starting_keeps_the_guest(self):
+        p = pad_in(ROOM)
+        p._hub_text(json.dumps(dict(ROOM, lobby=None, lobby_end="start")))
+        self.assertFalse(p.want_leave)
+        self.assertFalse(p.done)
+
+    def test_play_on_my_console_needs_the_direct_link_and_the_sha(self):
+        sha = "a" * 64
+        room = dict(ROOM, lobby=dict(ROOM["lobby"], sha=sha))
+        p = pad_in(room)
+        self.assertEqual(p.own_sha(), "")            # through the hub: no address for the netplay
+        p.direct, p.direct_addr = True, "192.168.137.50"
+        self.assertEqual(p.own_sha(), sha)
+        p.ask_own()
+        self.assertEqual(p.ws.sent[-1], {"t": "room_own"})
+        self.assertTrue(p.own_asked)
+        p._hub_text(json.dumps({"t": "room_own_ok", "ok": True}))
+        self.assertTrue(p.own_answer)
+        self.assertFalse(p.own_asked)
+
+    def test_guest_x_asks_only_with_the_same_file(self):
+        app = menu.MenuApp(__import__("test_console").FakeCtl(), demo=True)
+        room = dict(ROOM, lobby=dict(ROOM["lobby"], sha="b" * 64))
+        p = pad_in(room)
+        p.direct, p.direct_addr = True, "192.168.137.50"
+        app.guest_lobby_key(p, "x")                  # no copy here: X keeps its old meaning
+        self.assertNotIn({"t": "room_own"}, p.ws.sent)
+        p.own_game = {"name": "Contra", "system": "nes", "path": "/x/Contra.nes"}
+        app.guest_lobby_key(p, "x")
+        self.assertEqual(p.ws.sent[-1], {"t": "room_own"})
+
+    def test_guest_y_calls_its_own_friend_through_the_host(self):
+        from unittest import mock
+        app = menu.MenuApp(__import__("test_console").FakeCtl(), demo=True)
+        p = pad_in(ROOM)
+        cl = mock.Mock()
+        friends = {"hm": {"nick": "Mari", "cloud": True}, "bia": {"nick": "Bia", "cloud": True}}
+        fr = mock.Mock(data={"friends": friends})
+        with mock.patch.object(app, "cloud", return_value=cl), \
+                mock.patch.object(app, "friends_store", return_value=fr), \
+                mock.patch.object(app, "online_friends",
+                                  return_value=[("hm", "Mari", "online"), ("bia", "Bia", "online")]):
+            app.guest_lobby_key(p, "y")
+            self.assertEqual(p.call_rows, [("bia", "Bia")])   # never the lobby's owner
+            app.guest_lobby_key(p, "a")
+            for _ in range(50):
+                if {"t": "room_call", "friend": "bia", "nick": "Bia"} in p.ws.sent:
+                    break
+                __import__("time").sleep(0.02)
+        cl.vouch.assert_called_once_with("bia", "hm")
+        self.assertIn({"t": "room_call", "friend": "bia", "nick": "Bia"}, p.ws.sent)
+        self.assertIsNone(p.call_pick)
+
+    def test_host_invites_the_guests_friend_in_its_name(self):
+        from unittest import mock
+        app = menu.MenuApp(__import__("test_console").FakeCtl(), demo=True)
+        lb = mock.Mock(invited=[], top=2, game={"name": "Contra", "system": "nes"})
+        with mock.patch.object(app, "cloud", return_value=object()), \
+                mock.patch.object(app, "_invite_cloud_friend") as inv:
+            app._guest_wants(lb, {"via": "f2", "by": "Luan", "friend": "bia", "nick": "Bia"})
+            app._guest_wants(lb, {"via": "f2", "by": "Luan", "friend": "bia", "nick": "Bia"})   # once
+            for _ in range(50):
+                if inv.called:
+                    break
+                __import__("time").sleep(0.02)
+        inv.assert_called_once_with("bia", {"nick": "Bia"}, {"name": "Contra", "system": "nes"}, "f2")
+        self.assertEqual([i["state"] for i in lb.invited], ["chamado por Luan…"])
+
     def test_no_room_message_keeps_the_old_behaviour(self):
         p = friend_pad.FriendPad("Mari", "", 0, "", connect=lambda h, pt, path: None)
         p.state = "playing"
