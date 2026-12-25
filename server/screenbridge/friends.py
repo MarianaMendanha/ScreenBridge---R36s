@@ -47,6 +47,7 @@ CODE_LEN = 6
 PORT = 8092
 REQUEST_TTL = 600.0    # an unanswered friend request is forgotten after 10 min
 CALL_TTL = 120.0       # "quer jogar" stays 2 min
+HUB_CALL_TTL = 660.0   # an invite through the hub lives up to 10 min there (the hub's list decides)
 KEY_TTL = 4 * 3600.0   # a play key lasts one evening
 KEY_USES = 6           # reconnects allowed with one key
 PROBES_PER_MIN = 12    # wrong codes from anyone, per minute, before a pause
@@ -173,7 +174,8 @@ class Friends:
     def _expire(self, d: dict) -> None:
         now = self.clock()
         for k, ttl in (("incoming", REQUEST_TTL), ("outgoing", REQUEST_TTL), ("calls", CALL_TTL)):
-            d[k] = {i: v for i, v in d[k].items() if now - float(v.get("t", 0)) < ttl}
+            d[k] = {i: v for i, v in d[k].items()
+                    if now - float(v.get("t", 0)) < (HUB_CALL_TTL if k == "calls" and v.get("cloud") else ttl)}
         d["keys"] = {k: v for k, v in d["keys"].items()
                      if float(v.get("exp", 0)) > now and int(v.get("uses", 0)) > 0}
 
@@ -541,7 +543,33 @@ def same_rom(wanted: dict, games: list, sha=rom_sha256) -> tuple:
     return "missing", None
 
 
-LINK_TEXT = {"same": "mesmo jogo", "different": "versão diferente", "missing": "você não tem"}
+def _series(name: str) -> str:
+    """"Pokemon - Blue Version (USA, Europe)" -> "pokemon": what pairs of versions share."""
+    base = str(name or "").split("(")[0].split(" - ")[0]
+    return " ".join(base.lower().split())
+
+
+def cable_partner(wanted: dict, games: list, sha=rom_sha256) -> tuple:
+    """The link cable needs no same copy: each one plays their own game. -> ("same", g) for the
+    friend's very file, ("different", g) for the same title, ("partner", g) for another version
+    of the series (Red for Blue, Gold for Red: the cable joins Game Boy and Color), else
+    ("missing", None)."""
+    from .netplay import CABLE_SYSTEMS
+    cable = [g for g in games if g.get("system") in CABLE_SYSTEMS]
+    m, g = same_rom(wanted, cable, sha) if cable else ("missing", None)
+    if g is not None:
+        return m, g
+    series = _series((wanted or {}).get("name", ""))
+    if series:
+        for g in cable:
+            if _series(g.get("name", "")) == series:
+                return "partner", g
+    return "missing", None
+
+
+# what the friend will get on A, so the invite says it before anyone picks
+LINK_TEXT = {"same": "cada um no seu console", "different": "outra versão: vê a tela",
+             "missing": "sem o jogo: vê a tela", "partner": "cabo, com o seu jogo"}
 
 
 # -- consoles nearby: who has ScreenBridge open on the same Wi-Fi ------------------------------

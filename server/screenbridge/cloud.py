@@ -355,6 +355,12 @@ class WSConn:
             t = self.recv_text()
             if t is None:
                 return
+            hook = getattr(self, "on_text", None)
+            if hook is not None:
+                try:
+                    hook(t)
+                except Exception:  # noqa: BLE001 - a bad message never ends the session
+                    pass
             if '"room_full"' in t[:200]:
                 try:
                     self.error = json.loads(t).get("error") or "Sala cheia"
@@ -411,3 +417,22 @@ def relay_to_local(hub_ws, local_ws, on_peer=lambda here, nick: None) -> None:
                 break
     local_ws.close()
     hub_ws.close()
+
+
+def local_addresses() -> list:
+    """This console's IPv4 addresses another console may reach directly: the cable or
+    Wi-Fi first, Tailscale (100.x) last. Never loopback or link-local."""
+    import subprocess
+    found = []
+    try:
+        out = subprocess.run(["ip", "-o", "-4", "addr", "show"], capture_output=True, text=True,
+                             timeout=3).stdout
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) >= 4 and parts[2] == "inet":
+                found.append(parts[3].split("/")[0])
+    except (OSError, subprocess.SubprocessError):
+        pass
+    ok = [a for a in found if not a.startswith(("127.", "169.254."))]
+    return sorted(dict.fromkeys(ok), key=lambda a: a.startswith("100."))
+

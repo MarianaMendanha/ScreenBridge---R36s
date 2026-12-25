@@ -1,0 +1,85 @@
+"""A friend's console waiting in the host's lobby: its own screen (no "Começar"), its
+buttons stay on it (they never move the host's menu), up/down = play/watch."""
+import json
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
+sys.path.insert(0, os.path.dirname(__file__))
+
+from screenbridge.console_ui import friend_pad  # noqa: E402
+from screenbridge.console_ui import __main__ as menu  # noqa: E402
+from screenbridge.console_ui import gamemenu  # noqa: E402
+
+ROOM = {"t": "room", "me": "g1", "lobby": {"game": "Contra", "system": "nes", "max": 2, "min": 2},
+        "in_game": False, "people": [
+            {"id": "h1", "nick": "Mari", "role": "host", "player": 0},
+            {"id": "g1", "nick": "Luan", "role": "guest", "player": 0, "watch": True, "friend": "f2"}]}
+
+
+class FakeWS:
+    def __init__(self):
+        self.closed, self.sent = False, []
+
+    def send_text(self, t):
+        self.sent.append(json.loads(t))
+
+    def close(self):
+        self.closed = True
+
+
+def pad_in(room):
+    p = friend_pad.FriendPad("Mari", "", 0, "", connect=lambda h, pt, path: None)
+    p.ws, p.state = FakeWS(), "playing"
+    p._hub_text(json.dumps(room))
+    return p
+
+
+class GuestLobbyTest(unittest.TestCase):
+    def test_room_message_marks_the_lobby(self):
+        p = pad_in(ROOM)
+        self.assertTrue(p.in_lobby)
+        self.assertEqual(p.me()["nick"], "Luan")
+        p._hub_text(json.dumps(dict(ROOM, lobby=None)))      # the host started: the lobby closed
+        self.assertFalse(p.in_lobby)
+        p._hub_text(json.dumps(dict(ROOM, in_game=True)))
+        self.assertFalse(p.in_lobby)
+
+    def test_no_room_message_keeps_the_old_behaviour(self):
+        p = friend_pad.FriendPad("Mari", "", 0, "", connect=lambda h, pt, path: None)
+        p.state = "playing"
+        self.assertFalse(p.in_lobby)
+
+    def test_seat_sends_room_seat(self):
+        p = pad_in(ROOM)
+        p.seat(True)
+        self.assertEqual(p.ws.sent[-1], {"t": "room_seat", "play": True})
+
+    def test_menu_keys_play_watch_and_no_start(self):
+        app = menu.MenuApp(FakeCtl(), demo=True)
+        p = pad_in(ROOM)
+        app.padmode, app.screen = p, "padmode"
+        app.guest_lobby_key(p, "up")
+        self.assertEqual(p.ws.sent[-1], {"t": "room_seat", "play": True})
+        p._hub_text(json.dumps(dict(ROOM, people=[ROOM["people"][0], dict(ROOM["people"][1], player=2)])))
+        app.guest_lobby_key(p, "down")
+        self.assertEqual(p.ws.sent[-1], {"t": "room_seat", "play": False})
+        n = len(p.ws.sent)
+        app.guest_lobby_key(p, "start")                      # only the host starts
+        self.assertEqual(len(p.ws.sent), n)
+        app.draw(menu.Canvas(menu.W, menu.H))                # the guest lobby paints
+
+    def test_cable_card_does_not_promise_trades(self):
+        t = (gamemenu.CABLE["title"] + gamemenu.CABLE["text"]).lower()
+        self.assertNotIn("troca", t)
+        self.assertNotIn("cabo", t)
+
+
+def FakeCtl():
+    from test_console import FakeCtl as F
+    return F()
+
+
+if __name__ == "__main__":
+    unittest.main()

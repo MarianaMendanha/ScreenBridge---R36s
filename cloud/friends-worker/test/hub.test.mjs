@@ -405,3 +405,10 @@ test("merge keeps the newer profile picture", async () => {
   assert.ok(hub.one("SELECT 1 AS x FROM avatars WHERE dev = ?", b.id));
   assert.ok(!hub.one("SELECT 1 AS x FROM avatars WHERE dev = ?", a.id));
 });
+
+test("a cable-link invite carries the host's addresses, only plain IPv4, at most 4", () => {
+  const g = cleanGame({ name: "Contra", addrs: ["192.168.137.50", "100.105.252.36", "evil.com", "999.1.1.1",
+    "10.0.0.1", "10.0.0.2", "10.0.0.3"] });
+  assert.deepEqual(g.addrs, ["192.168.137.50", "100.105.252.36", "10.0.0.1", "10.0.0.2"]);
+  assert.equal(cleanGame({ name: "x" }).addrs, undefined);
+});

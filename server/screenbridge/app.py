@@ -1255,6 +1255,8 @@ class App:
             if o.guest:
                 row["queue"] = qpos.get(o.id, 0)
                 row["watch"] = bool(o.watch)
+                if o.friend:   # a friend's console: the lobby shows that friend's own picture
+                    row["friend"] = o.friend
             out.append(row)
         return out
 
@@ -2234,6 +2236,11 @@ class App:
                 c.friend = play["id"]
                 c.device = play["nick"] or "Amigo"
                 c.link = {"kind": "friend", "label": "Amigo"}
+                for o in [o for o in list(self.clients.values()) if o is not c and o.friend == play["id"]]:
+                    # the same friend again: the hub relay handing over to a direct link, or a
+                    # reconnect. The new link takes the seat; the old one goes.
+                    self.drop(o, "aberta de novo")
+                    self.input.release_client(o.id)
                 if not self.free_players(c):
                     log.info("friend %s: no free player", play["nick"])
                     ws.send_text(json.dumps({"t": "room_full", "error": "Sala cheia: P2, P3 e P4 já têm dono."}))

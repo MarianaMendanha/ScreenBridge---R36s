@@ -1,0 +1,70 @@
+"""The real link cable for Game Boy / Color: each console its own game and save, Gambatte's
+network link (ArchR's setsettings.sh sets it up from --core=gambatte and the netplay mode)."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
+
+from screenbridge import friends, netplay  # noqa: E402
+from screenbridge.console_ui import gamemenu  # noqa: E402
+
+
+class CableTest(unittest.TestCase):
+    def test_args(self):
+        self.assertEqual(netplay.cable_host_args("Mari"), ["--core=gambatte", "--host", "--port=56399", "--nick=Mari"])
+        self.assertEqual(netplay.cable_client_args("192.168.137.50", "Luan"),
+                         ["--core=gambatte", "--connect=192.168.137.50", "--port=56399", "--nick=Luan"])
+        self.assertEqual(netplay.CABLE_PORT, 56400)
+        self.assertTrue(netplay.cable_ok("gbc"))
+        self.assertFalse(netplay.cable_ok("gba"))
+
+    def test_partner_versions(self):
+        games = [{"system": "gb", "name": "Pokemon - Blue Version (USA, Europe)", "path": "/b"},
+                 {"system": "nes", "name": "Pokemon - Red Version", "path": "/x"},
+                 {"system": "gbc", "name": "Bomberman Max - Blue Champion (USA)", "path": "/m"}]
+        sha = lambda p: "s" + p  # noqa: E731
+        self.assertEqual(friends.cable_partner({"system": "gb", "name": "Pokemon - Red Version (USA)", "sha256": "zz"},
+                                               games, sha), ("partner", games[0]))
+        self.assertEqual(friends.cable_partner({"system": "gbc", "name": "Bomberman Max - Red Challenger (USA)"},
+                                               games, sha)[0], "partner")
+        self.assertEqual(friends.cable_partner({"system": "gb", "name": "Tetris"}, games, sha), ("missing", None))
+        self.assertEqual(friends.cable_partner({"system": "gb", "name": "x", "sha256": "s/b"}, games, sha)[0], "same")
+
+    def test_gambatte_keys_go_again_when_the_file_was_not_there(self):
+        d = tempfile.mkdtemp()
+        opt, note = os.path.join(d, "Gambatte.opt"), os.path.join(d, "note.json")
+        keep = {opt: ("gambatte_gb_link_mode", "gambatte_gb_link_network_port")}
+        netplay.note_settings(keep, note)
+        with open(opt, "w") as f:   # what setsettings.sh writes for the run
+            f.write('gambatte_palette = "x"\ngambatte_gb_link_mode = "Network Server"\n'
+                    'gambatte_gb_link_network_port = "55436"\n')
+        netplay.restore_settings(note)
+        with open(opt) as f:
+            self.assertEqual(f.read().strip(), 'gambatte_palette = "x"')
+        self.assertIn(netplay.GAMBATTE_OPT, netplay.KEEP)
+
+    def test_cards(self):
+        gb = gamemenu.play_cards({"link": True, "system": "gb"})
+        gba = gamemenu.play_cards({"link": True, "system": "gba"})
+        # her order: Jogar sozinho, Cabo link, Chamar amigos, Sala por link, Alguém do seu lado
+        self.assertEqual([c["key"] for c in gb], ["solo", "cable", "friends", "link", "code"])
+        self.assertEqual(gb[1]["chip"], "amigo com o próprio save")
+        self.assertIn("próprio jogo", gb[1]["text"])
+        self.assertEqual([c["key"] for c in gba], ["solo", "friends", "link", "code"])
+        self.assertEqual(gba[1]["chip"], "vendo a sua tela")   # netplay waits until it holds
+        self.assertEqual([c["key"] for c in gamemenu.play_cards({"system": "snes"})],
+                         ["solo", "friends", "link", "code"])
+
+    def test_cards_say_what_the_friend_gets(self):
+        port = gamemenu.play_cards({"system": "ports", "players": 2})
+        emu = gamemenu.play_cards({"system": "snes", "players": 2})
+        self.assertEqual(port[1]["chip"], "vendo a sua tela")
+        self.assertIn("vendo a sua tela", emu[1]["text"])
+        self.assertEqual([c["key"] for c in gamemenu.play_cards({"system": "snes", "players": 1})], ["solo"])
+
+
+if __name__ == "__main__":
+    unittest.main()

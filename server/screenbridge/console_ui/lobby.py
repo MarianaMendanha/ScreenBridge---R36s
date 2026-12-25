@@ -20,10 +20,19 @@ from .render import Canvas, font, mix
 
 FLY_S = 0.35          # an avatar flying between a seat and the strip
 BUBBLE_S = 4.0        # how long a chat line stays over its author
-CARD_Y, CARD_H = 92, 214
+CARD_Y, CARD_H = 140, 200
 BIG, SMALL = 84, 36   # avatar sizes: on a seat, in the strip
-STRIP_Y = 378         # centre of the strip's avatars (lower, close to the footer)
+STRIP_Y = 404         # centre of the strip's avatars (lower, close to the footer)
 FOOT_H = 40
+# how each person plays: the colour of their ring and tag (her design, v4)
+KIND_RGB = {"host": (236, 72, 153), "own": (34, 197, 94), "video": (234, 179, 8),
+            "web": (59, 130, 246), "wait": (150, 150, 162)}
+BADGE_BG, BADGE_FG = (226, 226, 234), (40, 40, 52)
+LEGEND = ("A cor do círculo e da etiqueta: verde = joga no próprio console, com o próprio jogo · "
+          "amarelo = vê a sua tela, com mais atraso · azul = joga pelo navegador")
+WATCH_HINT = "para cima: jogar · para baixo: só assistir"
+CABLE_INFO = ("Cada um joga o próprio jogo, com o próprio save. Serve para trocar e batalhar, "
+              "como o cabo de verdade. Os jogos podem ser diferentes (Red com Blue).")
 # P1 pink, P2 blue, P3 green, P4 yellow, as on the page
 PLAYER_RGB = {1: (236, 72, 153), 2: (59, 130, 246), 3: (34, 197, 94), 4: (234, 179, 8)}
 AVATAR_RGB = {"ametista": (124, 58, 237), "rubi": (225, 29, 72), "safira": (29, 91, 224),
@@ -113,6 +122,39 @@ def disc_sprite(s: int, row_at, bg, ring=None, ring_w: int = 0) -> Sprite:
 
 _PLACEHOLDER: dict = {}
 
+_RINGED: dict = {}
+
+
+def ring_parts(size: int):
+    """A photo keeps all of its picture: the colour goes in a ring around it, with a thin gap."""
+    rw = max(3, size // 14)
+    gap = max(2, size // 40)
+    return rw, gap, size - 2 * (rw + gap)
+
+
+def ringed(inner: Sprite, key, size: int, bg, ring) -> Sprite:
+    """inner (the photo, cut round at the inner size) inside a ring of the person's colour."""
+    k = (key, size, bg, ring)
+    sp = _RINGED.get(k)
+    if sp is not None:
+        return sp
+    rw, gap, _n = ring_parts(size)
+    t = Canvas(size, size)
+    t.fill(bg)
+    solid = _bgra(ring) * size
+    disc_sprite(size, lambda y: solid, bg).draw(t, size / 2, size / 2)
+    hole = size - 2 * rw
+    hb = _bgra(bg) * hole
+    disc_sprite(hole, lambda y: hb, ring).draw(t, size / 2, size / 2)
+    inner.draw(t, size / 2, size / 2)
+    rows = [bytes(t.buf[y * t.pitch:y * t.pitch + size * 4]) for y in range(size)]
+    sp = disc_sprite(size, lambda y: rows[y], bg)
+    if len(_RINGED) > 120:
+        _RINGED.clear()
+    _RINGED[k] = sp
+    return sp
+
+
 
 def initial_of(nick: str) -> str:
     for ch in nick or "":
@@ -121,12 +163,311 @@ def initial_of(nick: str) -> str:
     return "?"
 
 
+# -- pieces shared by the host's lobby and a guest's view of it -----------------------------
+def tag_text(kind: str, host_view: bool, host_nick: str, state: str = "") -> str:
+    """What the tag under a name says (her design, v4)."""
+    if kind == "host":
+        return "no seu console" if host_view else f"no console de {host_nick}"
+    if kind == "own":
+        return "cada um no seu console"
+    if kind == "video":
+        return "vendo a sua tela" if host_view else f"vendo a tela de {host_nick}"
+    if kind == "web":
+        return "no celular"
+    return state or "esperando alguém"
+
+
+def short_tag(text: str) -> str:
+    if text == "cada um no seu console":
+        return "no próprio console"
+    if text.startswith("vendo a tela de "):
+        return "vendo a tela"
+    if text.startswith("no console de "):
+        return "dono da sala"
+    return text
+
+
+def ring_of(kind: str):
+    return KIND_RGB.get(kind, KIND_RGB["wait"])
+
+
+def draw_badge(c: Canvas, x: int, y: int, pl: int, text_mid) -> None:
+    c.round_rect(x, y, 34, 20, BADGE_BG, 10)
+    text_mid(c, x + 17, y + 10, f"P{pl}", 14, BADGE_FG, BADGE_BG, align="center")
+
+
+def draw_tag(c: Canvas, cx: float, cy: float, text: str, kind: str, bg, P: dict, text_mid, max_w: int) -> None:
+    """A pill in the person's colour; an empty seat gets a dashed grey one."""
+    f = font(14)
+    if f.width(text) + 14 > max_w:   # a narrow card (4 seats): the short way of saying it
+        text = short_tag(text)
+    t = f.fit(text, max_w - 12)
+    w, h = min(max_w, f.width(t) + 14), 22
+    x, y = int(cx - w / 2), int(cy - h / 2)
+    col = ring_of(kind)
+    if kind == "wait":
+        dash = mix(bg, col, 0.8)
+        for i in range(x + 8, x + w - 8, 8):
+            c.rect(i, y, 4, 1, dash)
+            c.rect(i, y + h - 1, 4, 1, dash)
+        for j in range(y + 6, y + h - 5, 6):
+            c.rect(x + 1, j, 1, 3, dash)
+            c.rect(x + w - 2, j, 1, 3, dash)
+        text_mid(c, int(cx), int(cy), t, 14, mix(bg, col, 0.9), bg, align="center")
+        return
+    fill = mix(bg, col, 0.22)
+    c.round_rect(x, y, w, h, fill, h // 2)
+    text_mid(c, int(cx), int(cy), t, 14, mix(col, P["TEXT"], 0.35), fill, align="center")
+
+
+def draw_dashed_circle(c: Canvas, cx: float, cy: float, size: int, rgb) -> None:
+    r = size / 2 - 2
+    n = 40
+    for i in range(n):
+        if i % 2:
+            continue
+        for k in range(5):
+            a = 2 * math.pi * (i + k / 5.0) / n
+            c.rect(int(cx + r * math.cos(a)) - 1, int(cy + r * math.sin(a)) - 1, 2, 2, rgb)
+
+
+def draw_eye(c: Canvas, cx: int, cy: int, rgb, bg) -> None:
+    """A small eye in lines (the "você vê a tela de..." note)."""
+    for x in range(-10, 11):
+        for y in range(-7, 8):
+            # two arcs make the lid, a disc the pupil
+            top = abs(y + 7 - 0.07 * x * x) < 1.0 and y < 1
+            bot = abs(-y + 7 - 0.07 * x * x) < 1.0 and y > -1
+            pupil = x * x + y * y <= 7
+            if top or bot or pupil:
+                c.rect(cx + x, cy + y, 1, 1, rgb)
+
+
+def wrap_lines(text: str, size: int, width: int, lines: int) -> list:
+    from .together import wrap
+    return wrap(text, size, width, lines)
+
+
+def draw_strip_head(c: Canvas, n: int, P: dict, text_mid, draw_button) -> None:
+    """ "Assistindo" on the left, the d-pad and what it does on the right. """
+    y = STRIP_Y - SMALL // 2 - 16
+    text_mid(c, 24, y, f"Assistindo ({n})" if n else "Assistindo: ninguém", 14, P["MUTED"], P["BG"])
+    f = font(14)
+    x = 640 - 24 - f.width(WATCH_HINT)
+    text_mid(c, x, y, WATCH_HINT, 14, P["MUTED"], P["BG"])
+    draw_button(c, x - 16, y, "updown", P["BG"], h=18)
+
+
+def draw_footer(c: Canvas, hint: str, P: dict, draw_hint) -> None:
+    c.rect(0, 480 - FOOT_H, 640, FOOT_H, P["PANEL"])
+    c.rect(0, 480 - FOOT_H, 640, 1, P["LINE"])
+    draw_hint(c, hint, 480 - FOOT_H // 2, P["PANEL"], P["TEXT"])
+
+
+def draw_seat(c: Canvas, box, pl: int, who: dict | None, P: dict, text_mid) -> None:
+    """One card without its picture (pictures move, so the frame draws them).
+    who: {"nick", "kind", "tag"} or None for a free seat."""
+    x, y, w, h = box
+    if who:
+        c.round_rect(x, y, w, h, P["LINE"], 16)
+        c.round_rect(x + 1, y + 1, w - 2, h - 2, P["PANEL"], 15)
+        bg = P["PANEL"]
+    else:
+        bg = mix(P["BG"], P["PANEL"], 0.55)
+        c.round_rect(x, y, w, h, bg, 14)
+    draw_badge(c, x + 10, y + 10, pl, text_mid)
+    cx = x + w / 2
+    if who:
+        text_mid(c, int(cx), y + 30 + BIG + 24, who.get("nick") or "Convidado", 16, P["TEXT"], bg,
+                 max_w=w - 12, align="center")
+        draw_tag(c, cx, y + 30 + BIG + 52, who.get("tag") or "", who.get("kind") or "wait", bg, P, text_mid, w - 6)
+    else:
+        draw_dashed_circle(c, cx, y + 30 + BIG / 2, BIG, mix(bg, KIND_RGB["wait"], 0.8))
+        draw_tag(c, cx, y + 30 + BIG + 52, "esperando alguém", "wait", bg, P, text_mid, w - 6)
+
+
+def draw_header(c: Canvas, title: str, pill: str, pill_fg, P: dict, text_mid) -> None:
+    text_mid(c, 24, 28, title or "Jogo", 20, P["TEXT"], P["BG"], max_w=360)
+    if pill:
+        f = font(14)
+        cw = f.width(pill) + 26
+        c.round_rect(640 - 24 - cw, 14, cw, 28, P["PANEL"], 14)
+        text_mid(c, int(640 - 24 - cw / 2), 28, pill, 14, pill_fg, P["PANEL"], align="center")
+
+
+def draw_note(c: Canvas, text: str, P: dict, text_mid, eye: bool = False) -> None:
+    """The line under the header: the colour legend, or (eye) what playing by video means."""
+    x = 24 + (26 if eye else 0)
+    lines = wrap_lines(text, 14, 640 - 24 - x, 3)
+    y0 = 60 if len(lines) < 3 else 54
+    if eye:
+        draw_eye(c, 34, y0 + 1, P["MUTED"], P["BG"])
+    for i, line in enumerate(lines):
+        text_mid(c, x, y0 + i * 18, line, 14, P["MUTED"], P["BG"])
+
+
+def short_game(name: str) -> str:
+    """'Pokemon - Red Version (USA, Europe)' -> 'Red Version': fits the cable cards' boxes."""
+    n = (name or "").split("(")[0].strip()
+    return n.split(" - ", 1)[1].strip() if " - " in n else n
+
+
+def seat_box(top: int, player: int):
+    n = top
+    gap = 12
+    w = min({2: 204, 3: 184}.get(n, 146), (640 - 32 - gap * (n - 1)) // n)
+    x0 = (640 - (w * n + gap * (n - 1))) // 2
+    return x0 + (player - 1) * (w + gap), CARD_Y, w, CARD_H
+
+
+def video_note(host_nick: str, system: str) -> str:
+    port = "Este jogo é um port, então ele roda só no console de {n}. " if (system or "").lower() == "ports" \
+        else "O jogo roda só no console de {n}. "
+    return (f"Você vai jogar vendo a tela de {host_nick}. " + port.format(n=host_nick) +
+            "Funciona, mas com um pouco mais de atraso e a imagem pode perder qualidade.")
+
+
+def paint_guest(c: Canvas, room: dict, people: list, me_id, host_nick: str, faces, face_of, P: dict,
+                draw_hint, draw_button, text_mid, video: bool) -> None:
+    """A guest's console in a friend's lobby: same cards as the owner's, no "Começar"."""
+    lb = (room or {}).get("lobby") or {}
+    c.wallpaper(P["BG"], P["ACCENT"]) if hasattr(c, "wallpaper") else c.fill(P["BG"])
+    draw_header(c, lb.get("game") or "Jogo", f"Esperando {host_nick} começar", P["TEXT"], P, text_mid)
+    if video:
+        draw_note(c, video_note(host_nick, lb.get("system") or ""), P, text_mid, eye=True)
+    else:
+        draw_note(c, LEGEND, P, text_mid)
+    top = max(2, min(4, int(lb.get("max") or lb.get("top") or 2)))
+    seats, watch = {}, []
+    for x in people:
+        kind = "host" if x.get("role") == "host" else ("video" if x.get("friend") else "web")
+        nick = host_nick if kind == "host" else (x.get("nick") or "Convidado")
+        if x.get("id") == me_id and kind != "host":
+            nick += " (você)"
+        who = {"nick": nick, "kind": kind, "tag": tag_text(kind, False, host_nick),
+               "face": face_of(x) if face_of else "", "fid": x.get("friend") or ""}
+        pl = 1 if kind == "host" else x.get("player")
+        if pl and 1 <= pl <= top and pl not in seats:
+            seats[pl] = who
+        else:
+            watch.append(who)
+    for pl in range(1, top + 1):
+        box = seat_box(top, pl)
+        who = seats.get(pl)
+        draw_seat(c, box, pl, who, P, text_mid)
+        if who:
+            x, y, w, _h = box
+            _face(c, faces, who, x + w / 2, y + 30 + BIG / 2, BIG, P["PANEL"], text_mid)
+    draw_strip_head(c, len(watch), P, text_mid, draw_button)
+    step = SMALL + 12
+    for i, who in enumerate(watch[:10]):
+        _face(c, faces, who, 320 - (min(len(watch), 10) - 1) * step / 2 + i * step, STRIP_Y, SMALL, P["BG"], text_mid)
+    draw_footer(c, "Y Chamar mais gente   B Sair do lobby", P, draw_hint)
+
+
+def _face(c: Canvas, faces, who: dict, cx: float, cy: float, size: int, bg, text_mid) -> None:
+    ring = ring_of(who.get("kind") or "wait")
+    sp = None
+    if faces is not None:
+        _rw, _gap, inner = ring_parts(size)
+        photo = faces.sprite(who.get("face") or "", who.get("nick") or "?", inner, bg, None, fid=who.get("fid") or "")
+        if not getattr(photo, "letter", None):   # a real picture: keep it whole, the colour around it
+            ringed(photo, ("face", who.get("face")), size, bg, ring).draw(c, cx, cy)
+            return
+        sp = photo
+    if sp is None:
+        solid = _bgra(ring) * size
+        sp = disc_sprite(size, lambda y: solid, bg, ring, max(2, size // 22))
+        sp.letter, sp.letter_bg = initial_of(who.get("nick")), ring
+    elif getattr(sp, "letter", None):   # no photo: the initial on the person's colour
+        key = ("init", sp.letter, size, bg, ring)
+        sp2 = _PLACEHOLDER.get(key)
+        if sp2 is None:
+            solid = _bgra(ring) * size
+            sp2 = disc_sprite(size, lambda y: solid, bg, ring, max(2, size // 22))
+            sp2.letter, sp2.letter_bg = sp.letter, ring
+            _PLACEHOLDER[key] = sp2
+        sp = sp2
+    sp.draw(c, cx, cy)
+    if getattr(sp, "letter", None):
+        text_mid(c, int(cx), int(cy), sp.letter, 30 if size >= 60 else 16, (255, 255, 255), sp.letter_bg,
+                 align="center")
+
+
+def paint_pair(c: Canvas, P: dict, title: str, pill: str, cards: list, ready: bool, footer: str, faces,
+               text_mid, draw_hint, info: str = CABLE_INFO) -> None:
+    """The link-cable lobby: two big cards (photo, name, Jogo, Save), the cable between them."""
+    draw_header(c, title, pill, P["TEXT"], P, text_mid)
+    lines = wrap_lines(info, 14, 592, 3)
+    w, h, gap = 236, 250, 88
+    block = h + 22 + 18 * len(lines)
+    top = 56 + (480 - FOOT_H - 56 - block) // 2
+    xs = (320 - gap // 2 - w, 320 + gap // 2)
+    for x, who in zip(xs, cards):
+        bg = P["PANEL"] if who else mix(P["BG"], P["PANEL"], 0.55)
+        c.round_rect(x, top, w, h, P["LINE"] if who else bg, 18)
+        c.round_rect(x + 1, top + 1, w - 2, h - 2, bg, 17)
+        cx = x + w // 2
+        if who:
+            _face(c, faces, who, cx, top + 62, 92, bg, text_mid)
+            text_mid(c, cx, top + 126, who["nick"], 20, P["TEXT"], bg, max_w=w - 20, align="center")
+            if who["kind"] == "wait":
+                draw_tag(c, cx, top + 154, who.get("state") or "convidado…", "wait", bg, P, text_mid, w - 20)
+            for j, (label, val) in enumerate((("Jogo", who["game"]), ("Save", who["save"]))):
+                by = top + 172 + j * 36
+                box = mix(bg, P["BG"], 0.5)
+                c.round_rect(x + 14, by, w - 28, 30, box, 10)
+                text_mid(c, x + 26, by + 15, label, 14, P["MUTED"], box)
+                text_mid(c, x + w - 26, by + 15, val, 14, P["TEXT"], box, max_w=w - 84, align="right")
+        else:
+            draw_dashed_circle(c, cx, top + 62, 92, mix(bg, KIND_RGB["wait"], 0.8))
+            draw_tag(c, cx, top + 126, "esperando alguém", "wait", bg, P, text_mid, w - 20)
+    # the cable: a line with a plug on each end, "ligado" under it once both are in
+    cy = top + 62
+    col = KIND_RGB["own"] if ready else mix(P["BG"], KIND_RGB["wait"], 0.8)
+    x0, x1 = xs[0] + w + 8, xs[1] - 8
+    c.rect(x0 + 8, cy - 1, x1 - x0 - 16, 3, col)
+    c.round_rect(x0, cy - 6, 10, 13, col, 3)
+    c.round_rect(x1 - 10, cy - 6, 10, 13, col, 3)
+    text_mid(c, 320, cy + 20, "ligado" if ready else "esperando", 14, col, P["BG"], align="center")
+    for i, line in enumerate(lines):
+        text_mid(c, 320, top + h + 22 + i * 18, line, 14, P["MUTED"], P["BG"], align="center")
+    draw_footer(c, footer, P, draw_hint)
+
+
+def paint_npwait(c: Canvas, P: dict, game: dict, host: dict, me: dict, cable: bool, faces, draw_hint,
+                 draw_button, text_mid) -> None:
+    """A friend called this console to play on its own console (netplay or the cable): the same
+    lobby look, from the guest's side. host/me: {"nick", "face", "fid"}."""
+    c.wallpaper(P["BG"], P["ACCENT"])
+    pill = f"Esperando {host['nick']} começar"
+    if cable:
+        cards = [dict(host, kind="own", game=f"o de {host['nick']}", save=f"o de {host['nick']}"),
+                 dict(me, kind="own", game=short_game(game.get("name") or ""), save="o seu")]
+        paint_pair(c, P, game.get("name") or "Jogo", pill, cards, True,
+                   "B Sair do lobby", faces, text_mid, draw_hint,
+                   info="Cada um joga o próprio jogo, com o próprio save. Os jogos abrem sozinhos "
+                        f"quando {host['nick']} começar.")
+        return
+    draw_header(c, game.get("name") or "Jogo", pill, P["TEXT"], P, text_mid)
+    draw_note(c, "Vocês têm o mesmo arquivo do jogo: cada um joga no próprio console, sem atraso de imagem. "
+                 f"O jogo abre sozinho quando {host['nick']} começar.", P, text_mid)
+    for pl, who in ((1, dict(host, kind="host", tag=f"no console de {host['nick']}")),
+                    (2, dict(me, nick=me["nick"] + " (você)", kind="own", tag="cada um no seu console"))):
+        box = seat_box(2, pl)
+        draw_seat(c, box, pl, who, P, text_mid)
+        x, y, w, _h = box
+        _face(c, faces, who, x + w / 2, y + 30 + BIG / 2, BIG, P["PANEL"], text_mid)
+    draw_footer(c, "B Sair do lobby", P, draw_hint)
+
+
 class Avatars:
     """Pictures of the people in the room, fetched once (by their hash) and cut round."""
 
-    def __init__(self, fetch, on_ready=None):
+    def __init__(self, fetch, on_ready=None, faces=None):
         self.fetch = fetch            # fetch(client id) -> image bytes or None
         self.on_ready = on_ready
+        self.faces = faces            # profile pictures (faces.Faces): this console's and friends'
         self.files: dict = {}         # hash -> local file
         self.pending: set = set()
         self.cache: dict = {}         # (key, size, ring, bg) -> Sprite
@@ -153,6 +494,10 @@ class Avatars:
             self.pending.discard(h)
 
     def sprite(self, person: dict, size: int, bg, ring) -> Sprite:
+        face = person.get("face") or ""
+        if face and self.faces is not None and not (person.get("avatar") or {}).get("img"):
+            # a profile picture ("preset:..." / "img:..."): the console's own or a friend's
+            return self.faces.sprite(face, person.get("nick") or "?", size, bg, ring, fid=person.get("fid") or "")
         av = person.get("avatar") or {}
         h = av.get("img") or ""
         path = self.files.get(h) if h else None
@@ -183,7 +528,8 @@ class Avatars:
 class Lobby:
     def __init__(self, game: dict, need: int, top: int, host: dict, avatars: Avatars, palette: dict):
         self.game, self.need, self.top = game, need, max(1, min(top, 4))
-        self.host = host              # {"nick", "avatar"}: the console, always P1
+        self.host = host              # {"nick", "avatar", "face"}: the console, always P1
+        self.face_of = None           # friend id -> their picture reference (set by the menu)
         self.av = avatars
         self.pal = palette
         self.people: list = []        # guests from the server (role guest)
@@ -207,6 +553,9 @@ class Lobby:
         changed = st.get("room_on") != self.room_on
         self.room_on = st.get("room_on")
         guests = [p for p in st.get("people") or [] if p.get("role") == "guest"]
+        for p in guests:
+            if p.get("friend") and self.face_of:
+                p["face"], p["fid"] = self.face_of(p["friend"]), p["friend"]
         seated = int(st.get("seated") or 1)
         changed = changed or seated != self.seated
         self.seated = seated
@@ -238,11 +587,7 @@ class Lobby:
 
     # -- layout --------------------------------------------------------------------------
     def card_box(self, player: int):
-        n = self.top
-        gap = 12
-        w = min(146, (640 - 32 - gap * (n - 1)) // n)
-        x0 = (640 - (w * n + gap * (n - 1))) // 2
-        return x0 + (player - 1) * (w + gap), CARD_Y, w, CARD_H
+        return seat_box(self.top, player)
 
     def seat_target(self, player: int):
         x, y, w, _h = self.card_box(player)
@@ -308,8 +653,20 @@ class Lobby:
     def _person(self, pid):
         if pid == "host":
             return {"id": "host", "nick": self.host.get("nick") or "Console", "player": 1,
-                    "avatar": self.host.get("avatar") or {}}
+                    "avatar": self.host.get("avatar") or {}, "face": self.host.get("face") or ""}
         return next((p for p in self.people if p["id"] == pid), None)
+
+    def kind_of(self, person: dict) -> str:
+        """host (this console), video (a friend's console playing on this screen), web (a browser)."""
+        if person.get("id") == "host":
+            return "host"
+        return "video" if person.get("friend") else "web"
+
+    @property
+    def cable(self) -> bool:
+        """A Game Boy link-cable game: two consoles, each with its own game (the two-card lobby)."""
+        from ..netplay import cable_ok
+        return bool(self.game.get("link")) and cable_ok(self.game.get("system"))
 
     def invite_seats(self) -> dict:
         """player -> invitation, on the free seats in order (an invited friend holds a seat)."""
@@ -321,118 +678,74 @@ class Lobby:
         text_mid = _intx(text_mid)
         P = self.pal
         c.wallpaper(P["BG"], P["ACCENT"])
-        # title: the game, its system, and how many are in the room
-        text_mid(c, 24, 30, self.game.get("name") or "Jogo", 20, P["TEXT"], P["BG"], max_w=400)
-        sysname = (self.game.get("system") or "").upper()
+        if self.cable:
+            self._paint_cable(c, draw_hint, text_mid)
+            return
         chip = f"Sala ● {1 + len(self.people)} na sala"
         if self.room_on is False:
             chip = "Sala desligada"
-        f = font(14)
-        cw = f.width(chip) + 24
-        c.round_rect(640 - 24 - cw, 16, cw, 28, P["PANEL"], 14)
-        text_mid(c, 640 - 24 - cw / 2, 30, chip, 14, P["OK"] if self.room_on is not False else P["BAD"],
-                 P["PANEL"], align="center")
-        if sysname:
-            text_mid(c, 24, 60, f"{sysname} · até {self.top} jogadores · começa com {self.need}", 14,
-                     P["MUTED"], P["BG"])
+        draw_header(c, self.game.get("name") or "Jogo", chip,
+                    P["OK"] if self.room_on is not False else P["BAD"], P, text_mid)
+        draw_note(c, LEGEND, P, text_mid)
         guests = {p.get("player"): p for p in self.people if p.get("player")}
         inv = self.invite_seats()
+        host_nick = self.host.get("nick") or "Console"
         for pl in range(1, self.top + 1):
-            x, y, w, h = self.card_box(pl)
-            col = PLAYER_RGB[pl]
-            who = {"nick": self.host.get("nick") or "Console"} if pl == 1 else guests.get(pl)
-            empty_bg = mix(P["BG"], P["PANEL"], 0.55)
-            if who:
-                c.round_rect(x - 2, y - 2, w + 4, h + 4, col, 16)
-                c.round_rect(x, y, w, h, P["PANEL"], 14)
-            else:  # free seat: dashed outline
-                c.round_rect(x, y, w, h, empty_bg, 14)
-                dash = mix(P["LINE"], col, 0.5)
-                for i in range(x + 14, x + w - 14, 12):
-                    c.rect(i, y, 6, 2, dash)
-                    c.rect(i, y + h - 2, 6, 2, dash)
-                for j in range(y + 14, y + h - 14, 12):
-                    c.rect(x, j, 2, 6, dash)
-                    c.rect(x + w - 2, j, 2, 6, dash)
-            bg = P["PANEL"] if who else empty_bg
-            c.round_rect(x + 10, y + 10, 34, 20, col, 10)
-            text_mid(c, x + 27, y + 20, f"P{pl}", 14, (255, 255, 255), col, align="center")
-            if who:
-                nick = who.get("nick") or "Convidado"
-                text_mid(c, x + w / 2, y + 30 + BIG + 26, nick, 16, P["TEXT"], bg, max_w=w - 12, align="center")
-                sub = "Console" if pl == 1 else "Pronto"
-                text_mid(c, x + w / 2, y + 30 + BIG + 50, sub, 14, P["OK"] if pl > 1 else P["MUTED"], bg,
-                         align="center")
+            box = self.card_box(pl)
+            if pl == 1:
+                who = {"nick": host_nick, "kind": "host", "tag": tag_text("host", True, host_nick)}
+            elif guests.get(pl):
+                g = guests[pl]
+                k = self.kind_of(g)
+                who = {"nick": g.get("nick") or "Convidado", "kind": k, "tag": tag_text(k, True, host_nick)}
+            elif inv.get(pl):
+                i = inv[pl]
+                k = "own" if i.get("ready") else "wait"
+                who = {"nick": i["nick"], "kind": k, "tag": tag_text(k, True, host_nick, i.get("state", ""))}
             else:
-                cx, cy = x + w / 2, y + 30 + BIG / 2
-                ph = mix(bg, P["LINE"], 0.35)
-                key = ("ph", ph, bg)
-                if key not in _PLACEHOLDER:  # a plain disc, made once (round_rect is slow at this size)
-                    _PLACEHOLDER[key] = disc_sprite(BIG, lambda y, row=_bgra(ph) * BIG: row, bg)
-                _PLACEHOLDER[key].draw(c, cx, cy)
-                i = inv.get(pl)
-                if i:  # a friend was called: their initial, nick and the answer so far
-                    text_mid(c, cx, cy, (i["nick"][:1] or "?").upper(), 30, P["TEXT"], ph, align="center")
-                    text_mid(c, cx, y + 30 + BIG + 26, i["nick"], 16, P["TEXT"], bg, max_w=w - 12, align="center")
-                    text_mid(c, cx, y + 30 + BIG + 50, i["state"], 14,
-                             P["OK"] if i["state"].startswith(("aceitou", "pronto")) else P["MUTED"], bg,
-                             align="center")
-                else:
-                    text_mid(c, cx, cy, "+", 30, P["MUTED"], ph, align="center")
-        # the strip of people watching
-        w = self.watchers()
-        label = f"Assistindo ({len(w)})" if w else "Ninguém assistindo"
-        text_mid(c, 320, STRIP_Y - SMALL / 2 - 16, label, 14, P["MUTED"], P["BG"], align="center")
-        # footer: A starts (lit only with enough players), B back
-        c.rect(0, 480 - FOOT_H, 640, FOOT_H, P["PANEL"])
-        c.rect(0, 480 - FOOT_H, 640, 1, P["LINE"])
-        fy = 480 - FOOT_H // 2
-        if self.can_start():
-            a_label, a_fg = f"Começar com {self.seated + self.ready_invites()}", P["TEXT"]
-        else:
-            miss = seats_needed(self.seated + self.ready_invites(), self.need)
-            a_label, a_fg = lobby_missing(miss), mix(P["PANEL"], P["MUTED"], 0.6)
-        f16 = font(16)
-        more = "Chamar mais gente"
-        total = 24 + 8 + f16.width(a_label) + 32 + 24 + 8 + f16.width(more) + 32 + 24 + 8 + f16.width("Voltar")
-        x = (640 - total) // 2
-        draw_button(c, x + 12, fy, "A", P["PANEL"])
-        if not self.can_start():  # the A button looks off until it can start
-            pb = (P["PANEL"][2], P["PANEL"][1], P["PANEL"][0])
-            for yy in range(fy - 12, fy + 12):
-                o = yy * c.pitch + x * 4
-                row = c.buf[o:o + 24 * 4]
-                for i in range(0, len(row), 4):
-                    for k in range(3):
-                        row[i + k] = (row[i + k] + pb[k] * 2) // 3
-                c.buf[o:o + 24 * 4] = row
-        x += 32
-        x += text_mid(c, x, fy, a_label, 16, a_fg, P["PANEL"]) + 32
-        draw_button(c, x + 12, fy, "Y", P["PANEL"])
-        x += 32
-        x += text_mid(c, x, fy, more, 16, P["TEXT"], P["PANEL"]) + 32
-        draw_button(c, x + 12, fy, "B", P["PANEL"])
-        text_mid(c, x + 32, fy, "Voltar", 16, P["TEXT"], P["PANEL"])
+                who = None
+            draw_seat(c, box, pl, who, P, text_mid)
+            i = inv.get(pl)
+            if i and pl not in guests:   # a called friend: their picture, drawn here (it does not move)
+                x, y, w, _h = box
+                _face(c, self.av.faces, {"nick": i["nick"], "kind": who["kind"], "fid": i.get("fid") or "",
+                                         "face": self.face_of(i["fid"]) if self.face_of and i.get("fid") else ""},
+                      x + w / 2, y + 30 + BIG / 2, BIG, P["PANEL"], text_mid)
+        draw_strip_head(c, len(self.watchers()), P, text_mid, draw_button)
+        hint = ("A Começar   Y Chamar mais gente   B Fechar lobby" if self.can_start() else
+                f"A {lobby_missing(seats_needed(self.seated + self.ready_invites(), self.need))}"
+                "   Y Chamar mais gente   B Fechar lobby")
+        draw_footer(c, hint, P, draw_hint)
+
+    def _paint_cable(self, c: Canvas, draw_hint, text_mid) -> None:
+        """Two big cards (this console and the friend), the cable between them."""
+        friend = self.invited[0] if self.invited else None
+        ready = bool(friend and friend.get("ready"))
+        host_nick = self.host.get("nick") or "Console"
+        cards = [
+            {"nick": host_nick, "face": self.host.get("face") or "", "fid": "",
+             "game": short_game(self.game.get("name") or ""), "save": "o seu", "kind": "own"},
+            ({"nick": friend["nick"], "face": self.face_of(friend["fid"]) if self.face_of else "",
+              "fid": friend["fid"], "game": short_game(friend.get("game") or "") or f"o de {friend['nick']}",
+              "save": f"o de {friend['nick']}", "kind": "own" if ready else "wait",
+              "state": friend.get("state") or "convidado…"} if friend else None),
+        ]
+        paint_pair(c, self.pal, self.game.get("name") or "Jogo", "Cabo link", cards, ready,
+                   "A Abrir os dois jogos   B Fechar lobby", self.av.faces, text_mid, draw_hint)
 
     def draw(self, c: Canvas, draw_hint, draw_button, text_mid) -> None:
         tm = _intx(text_mid)
         P = self.pal
         key = (tuple((p["id"], p.get("player"), p.get("nick")) for p in self.people), self.seated,
-               self.room_on, self.host.get("nick"), tuple((i["fid"], i["state"]) for i in self.invited))
+               self.room_on, self.host.get("nick"), tuple((i["fid"], i["state"], bool(i.get("ready"))) for i in self.invited))
         if self.snap is None or self.snap_key != key:
             self.snap = Canvas(c.w, c.h)
             self._paint_static(self.snap, draw_hint, draw_button, text_mid)
             self.snap_key = key
         c.buf[:] = self.snap.buf
         now = time.monotonic()
-        # waiting dots on free seats
-        dots = int((now - self.started) * 3) % 4
-        guests = {p.get("player") for p in self.people} | set(self.invite_seats())
-        for pl in range(2, self.top + 1):
-            if pl not in guests:
-                x, y, w, _h = self.card_box(pl)
-                bg = mix(P["BG"], P["PANEL"], 0.55)
-                tm(c, x + w / 2 - 34, y + 30 + BIG + 30, "esperando" + "." * dots, 14, P["MUTED"], bg)
+        if self.cable:   # the two-card lobby: everything is in the snapshot
+            return
         # avatars: still ones on their place, flying ones in between (drawn last, on top)
         for pid in sorted(self.pos, key=lambda k: k in self.fly):
             person = self._person(pid)
@@ -443,12 +756,23 @@ class Lobby:
             size = max(12, int(round(s / 12.0)) * 12) if flying else int(s)
             on_seat = size > (BIG + SMALL) / 2
             bg = P["PANEL"] if on_seat else P["BG"]
-            ring = PLAYER_RGB.get(person.get("player") or 0, P["LINE"])
-            sp = self.av.sprite(person, size, bg, ring)
-            sp.draw(c, x, y)
+            ring = ring_of(self.kind_of(person))
+            _rw, _gap, inner = ring_parts(size)
+            sp = self.av.sprite(person, inner, bg, None)
             letter = getattr(sp, "letter", None)
+            if not letter:   # a real picture: whole, with the colour in a ring around it
+                sp = ringed(sp, ("av", person.get("face") or (person.get("avatar") or {}).get("img")), size, bg, ring)
+            if letter:   # no photo: the initial on the person's colour
+                key = ("init", letter, size, bg, ring)
+                sp = _PLACEHOLDER.get(key)
+                if sp is None:
+                    solid = _bgra(ring) * size
+                    sp = disc_sprite(size, lambda y, row=solid: row, bg, ring, max(2, size // 22))
+                    sp.letter, sp.letter_bg = letter, ring
+                    _PLACEHOLDER[key] = sp
+            sp.draw(c, x, y)
             if letter and size >= 24:
-                tm(c, x, y, letter, 30 if size >= 60 else 16, (255, 255, 255), sp.letter_bg, align="center")
+                tm(c, x, y, letter, 30 if size >= 60 else 16, (255, 255, 255), ring, align="center")
         # chat bubbles over their authors
         for pid, (txt, until) in list(self.bubbles.items()):
             if now > until:

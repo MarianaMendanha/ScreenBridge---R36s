@@ -61,6 +61,7 @@ class WSClient:
         self.lock = threading.Lock()
         self.closed = False
         self.on_binary = None   # called with each whole binary message (the friend's picture)
+        self.on_text = None     # called with each whole text message (the room's state)
 
     def send_text(self, text: str) -> None:
         data = text.encode()
@@ -119,6 +120,11 @@ class WSClient:
                             msg, frag, frag_op = b"".join(frag), [], 0
                             self.on_binary(msg)
                         continue
+                if op == 0x1 and b0 & 0x80 and self.on_text is not None:
+                    try:
+                        self.on_text(payload.decode("utf-8", "replace"))
+                    except Exception:  # noqa: BLE001 - a bad message never ends the link
+                        pass
                 if op == 0x1 and b'"room_full"' in payload[:200]:
                     try:
                         self.error = json.loads(payload).get("error") or "Sala cheia"
@@ -166,6 +172,14 @@ class FriendPad:
         self.pressed: set = set()
         self.last_ping = 0.0
         self.axes: dict = {}          # stick -> {"x", "y"} last sent
+        self.direct = False           # through the hub, then straight when the host can be reached
+        self.direct_addr = ""
+        self.direct_connect = lambda h, p, path: WSClient(h, p, path, timeout=3.0)
+        self._direct = None
+        self._trying = False
+        self.room = None              # the host's last {"t": "room"}: lobby open or game running
+        self.keys: list = []          # buttons pressed while waiting in the host's lobby (for the menu)
+        self.room_sig = None
 
     # -- link ------------------------------------------------------------------------
     def start(self) -> None:
@@ -180,15 +194,91 @@ class FriendPad:
             return
         self.state = "playing"
         self._open_devices()
+        self.ws.on_text = self._hub_text   # the room's state; through the hub, also a direct link
         if self.view is not None and hasattr(self.ws, "on_binary"):
             self.ws.on_binary = self._picture
             self.send({"t": "hello", "client": "console"})
             self.send({"t": "start"})
         self.ws.drain_forever()
+        while self._direct is not None and not self.done:
+            # the hub carried us here; from now on straight to the friend's console
+            self.ws, self._direct = self._direct, None
+            self.direct = True
+            if self.view is None:
+                from . import friend_view
+                if friend_view.available():
+                    self.view = friend_view.FrameView()
+            self.ws.on_text = self._hub_text
+            if self.view is not None:
+                self.ws.on_binary = self._picture
+                self.send({"t": "hello", "client": "console"})
+                self.send({"t": "start"})
+            self.ws.drain_forever()
         full = getattr(self.ws, "error", "")
         if not self.done:
             self.error = full or self.error or "a conexão com o outro console caiu"
             self.state, self.done = "ended", True
+
+    def _hub_text(self, text: str) -> None:
+        if '"room"' in text[:40]:
+            self._room(text)
+            return
+        if '"direct"' not in text[:40] or self.direct or self._trying:
+            return
+        msg = json.loads(text)
+        if not isinstance(msg, dict) or msg.get("t") != "direct":
+            return
+        self._trying = True
+        threading.Thread(target=self._try_direct, args=(msg,), daemon=True).start()
+
+    def _room(self, text: str) -> None:
+        try:
+            msg = json.loads(text)
+        except ValueError:
+            return
+        if isinstance(msg, dict) and msg.get("t") == "room":
+            was = self.in_lobby
+            self.room = msg
+            if was and not self.in_lobby:
+                self.keys.clear()
+
+    @property
+    def in_lobby(self) -> bool:
+        """The host's lobby is open and its game not running yet: this console shows its own
+        guest lobby, and its buttons stay here (they never move the host's menu)."""
+        r = self.room
+        return bool(self.state == "playing" and r and r.get("lobby") and not r.get("in_game"))
+
+    def people(self) -> list:
+        return list((self.room or {}).get("people") or [])
+
+    def me(self) -> dict:
+        mid = (self.room or {}).get("me")
+        return next((p for p in self.people() if p.get("id") == mid), {})
+
+    def seat(self, play: bool) -> None:
+        """Play (the next free P2-P4) or watch, like the arrows on the guest's web page."""
+        self.send({"t": "room_seat", "play": bool(play)})
+
+    def _try_direct(self, msg: dict) -> None:
+        """Try each address the host gave; the first that answers takes over from the hub."""
+        try:
+            port, key = int(msg.get("port") or 8090), str(msg.get("key") or "")
+            for addr in [str(a) for a in (msg.get("addrs") or [])][:6]:
+                try:
+                    ws = self.direct_connect(addr, port, "/ws?play=" + key)
+                except OSError:
+                    continue
+                self.direct_addr = addr
+                self._direct = ws
+                hub, self.ws = self.ws, ws
+                try:
+                    hub.close()
+                except OSError:
+                    pass
+                return
+        finally:
+            self._trying = False
 
     def _picture(self, msg: bytes) -> None:
         res = self.view.feed(msg)
@@ -202,7 +292,8 @@ class FriendPad:
     @property
     def showing(self) -> bool:
         """True once the friend's picture is on this screen (the menu stops drawing)."""
-        return self.view is not None and self.view.frames > 0 and self.state == "playing"
+        return (self.view is not None and self.view.frames > 0 and self.state == "playing"
+                and not self.in_lobby)
 
     def send(self, msg: dict) -> None:
         if self.ws and not self.ws.closed:
@@ -250,6 +341,10 @@ class FriendPad:
         r, _, _ = select.select(list(self.fds), [], [], timeout)
         size = ui.INPUT_EVENT.size
         sticks: dict = {}
+        lobby = self.in_lobby
+        if lobby and self.pressed:   # the lobby opened under a held button: let it go there
+            for name in list(self.pressed):
+                self._button(name, False)
         for fd in r:
             try:
                 data = os.read(fd, size * 64)
@@ -261,9 +356,20 @@ class FriendPad:
                     name = CODE_TO_PAD[c]
                     if name == "select":
                         self.select_down = time.monotonic() if v else 0.0
-                    self._button(name, bool(v))
+                    if lobby:
+                        if v:
+                            self.keys.append(name)
+                    else:
+                        self._button(name, bool(v))
                 elif t == ui.EV_ABS and c in (ui.ABS_HAT0X, ui.ABS_HAT0Y):
-                    self._hat(c, v)
+                    if lobby:
+                        if v:
+                            pair = ("left", "right") if c == ui.ABS_HAT0X else ("up", "down")
+                            self.keys.append(pair[1 if v > 0 else 0])
+                    else:
+                        self._hat(c, v)
+                elif lobby:
+                    continue
                 elif t == ui.EV_ABS and c in STICKS:
                     val = self._stick(fd, c, v)
                     if val is not None:
