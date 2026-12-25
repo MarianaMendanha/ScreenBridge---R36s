@@ -152,6 +152,9 @@ def _key(line: str) -> str:
     return line.split("=", 1)[0].strip()
 
 
+ABSENT = "\0absent"  # in the note: this file was not there before the game
+
+
 def note_settings(keep=None, note: str = NOTE) -> None:
     import json
     keep = KEEP if keep is None else keep
@@ -161,8 +164,10 @@ def note_settings(keep=None, note: str = NOTE) -> None:
             with open(path, encoding="utf-8") as f:
                 lines = f.read().splitlines()
         except OSError:
-            lines = []   # not there yet: whatever the game writes there goes again after
-        saved[path] = {k: next((ln for ln in lines if "=" in ln and _key(ln) == k), None) for k in keys}
+            lines = None  # not there yet: whatever the game writes there goes again after
+        saved[path] = {k: next((ln for ln in lines or () if "=" in ln and _key(ln) == k), None) for k in keys}
+        if lines is None:
+            saved[path][ABSENT] = None
     with open(note, "w", encoding="utf-8") as f:
         json.dump(saved, f)
 
@@ -228,6 +233,14 @@ EA_4WAY = re.compile(r"fifa|madden nfl '?9[4-8]|nhl hockey '?9[4-8]|nhl '?9[5-8]
 WEST = re.compile(r"\((usa|europe|world|u|e)\b", re.I)
 JAPAN = re.compile(r"\((japan|j)\b|\(j\)", re.I)
 MULTITAP_KEEP = {PCSX_OPT: ("pcsx_rearmed_multitap",)}
+# RetroArch takes a port's device type from the core's remap file, not from retroarch.cfg
+# (input_libretro_device_pN there is ignored: tested with snes9x on the R36S, Super Bomberman 2
+# only offered COM for players 3-4). ArchR keeps remaps in ~/remappings, auto_remaps_enable on.
+REMAP_DIR = "/storage/remappings"
+
+
+def core_remap(core: str) -> str:
+    return f"{REMAP_DIR}/{core}/{core}.rmp"
 
 
 def adapter_settings(system: str, name: str = "", pads: int = 0) -> dict:
@@ -238,11 +251,12 @@ def adapter_settings(system: str, name: str = "", pads: int = 0) -> dict:
     if s in MULTITAP_SYSTEMS:
         return {PCSX_OPT: {"pcsx_rearmed_multitap": "port 1"}}
     if s in SNES_SYSTEMS:
-        return {RA_CFG: {"input_libretro_device_p2": SNES_MULTITAP}}
+        return {core_remap("Snes9x"): {"input_libretro_device_p2": SNES_MULTITAP}}
     if s in MD_SYSTEMS:
         if EA_4WAY.search(name or ""):
-            return {RA_CFG: {"input_libretro_device_p1": MD_WAYPLAY, "input_libretro_device_p2": MD_WAYPLAY}}
-        return {RA_CFG: {"input_libretro_device_p1": MD_TEAMPLAYER}}
+            return {core_remap("Genesis Plus GX"): {"input_libretro_device_p1": MD_WAYPLAY,
+                                                    "input_libretro_device_p2": MD_WAYPLAY}}
+        return {core_remap("Genesis Plus GX"): {"input_libretro_device_p1": MD_TEAMPLAYER}}
     if s in NES_SYSTEMS:
         # The region decides the adapter (ArchR keeps USA dumps in famicom/ too). With no
         # region in the name, Nestopia's own database ("auto") knows the dump better than us.
@@ -299,6 +313,15 @@ def restore_settings(note: str = NOTE) -> bool:
     except (OSError, ValueError):
         return False
     for path, keys in saved.items():
+        if ABSENT in keys and path.startswith(REMAP_DIR + "/"):
+            # a remap file made for this game's adapter: RetroArch rewrites the whole file when
+            # the game ends, so taking our line out would leave its copy of every setting behind
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            continue
+        keys = {k: v for k, v in keys.items() if k != ABSENT}
         try:
             with open(path, encoding="utf-8") as f:
                 lines = f.read().splitlines()
