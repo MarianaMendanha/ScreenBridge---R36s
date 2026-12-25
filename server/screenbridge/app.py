@@ -506,6 +506,7 @@ class App:
         self.lobby_go = False           # the owner's page pressed "start" (the console takes it)
         self.lobby_end = ""             # how the last lobby ended: "start" or "close"
         self.own_asks: dict = {}        # client id -> a friend's console asking to play on its own
+        self.guest_calls: list = []     # a guest's friends it wants the host to invite ("via")
         self.lobby_slot: dict[str, int] = {}  # guest key -> player the owner left them on (kept across a reconnect)
         self.priority = {}
         self.stop_event: asyncio.Event | None = None
@@ -868,6 +869,12 @@ class App:
         if t == "room_seat":  # the guest's arrows: up = play (a free P2-P4), down = watch
             self.seat_guest(c, bool(msg.get("play")))
             return False
+        if t == "room_call":  # a guest asks the host to invite the guest's own friend
+            fid = str(msg.get("friend") or "")[:64]
+            if c.friend and fid and self.lobby and len(self.guest_calls) < 8:
+                self.guest_calls.append({"via": c.friend, "by": c.nick or "Amigo", "friend": fid,
+                                         "nick": str(msg.get("nick") or "Amigo")[:24]})
+            return False
         if t == "room_own":   # a friend's console with the same file: "jogar no meu console"
             if c.friend and self.lobby and self.lobby.get("sha"):
                 self.own_asks[c.id] = {"id": c.id, "friend": c.friend, "nick": c.nick or "Amigo",
@@ -1152,7 +1159,7 @@ class App:
         for cid in [k for k in self.own_asks if k not in here]:
             self.own_asks.pop(cid, None)   # left meanwhile
         return {"ok": True, "lobby": self.lobby, "people": people, "chat": tail, "go": go,
-                "asks": list(self.own_asks.values()),
+                "asks": list(self.own_asks.values()), "calls": self._take_guest_calls(),
                 "seated": self.lobby_seated(), "max_players": self.input.max_players,
                 "room_on": self.funnel_state.get("on") if "on" in self.funnel_state else None,
                 "pads": [1] + list(getattr(self.input.backend, "players", lambda: [])() or [])}
@@ -1204,6 +1211,7 @@ class App:
         game = body.get("game")
         if not game:
             self.own_asks.clear()
+            self.guest_calls = []
             if self.lobby is not None:   # guests tell a game starting from the host giving up
                 self.lobby_end = "start" if body.get("start") else "close"
             self.lobby, self.lobby_go = None, False
@@ -1218,6 +1226,10 @@ class App:
             self.lobby_go = False
         self.broadcast_room()
         return self.lobby_state()
+
+    def _take_guest_calls(self) -> list:
+        calls, self.guest_calls = self.guest_calls, []   # only the host's console reads them
+        return calls
 
     def answer_own(self, body: dict) -> dict:
         """Yes: the friend's console leaves the picture and opens its own copy, connected to this

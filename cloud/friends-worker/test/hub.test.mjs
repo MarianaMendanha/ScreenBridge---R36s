@@ -412,3 +412,48 @@ test("a cable-link invite carries the host's addresses, only plain IPv4, at most
   assert.deepEqual(g.addrs, ["192.168.137.50", "100.105.252.36", "10.0.0.1", "10.0.0.2"]);
   assert.equal(cleanGame({ name: "x" }).addrs, undefined);
 });
+
+test("a guest of the lobby brings its own friend: the host invites in the guest's name", async () => {
+  const { call } = setup();
+  const host = await reg(call, "Mari"), guest = await reg(call, "Luan"), bia = await reg(call, "Bia"),
+    eve = await reg(call, "Eve");
+  const befriend = async (x, y) => {
+    await call("POST", "/v1/friends/request", { code: y.code }, x.token);
+    await call("POST", "/v1/friends/answer", { id: x.id, accept: true }, y.token);
+  };
+  await befriend(host, guest);
+  await befriend(guest, bia);
+  // not friends with Bia, and no session with Luan yet: refused
+  assert.equal((await call("POST", "/v1/invite", { to: bia.id, via: guest.id }, host.token)).status, 403);
+  const inv = (await call("POST", "/v1/invite", { to: guest.id }, host.token)).body.invite;
+  assert.ok((await call("POST", "/v1/invite/answer", { invite: inv, accept: true }, guest.token)).body.session);
+  // Luan is in Mari's lobby now: Mari may call Luan's friend Bia, never a stranger (Eve)
+  const r = await call("POST", "/v1/invite", { to: bia.id, via: guest.id, game: { name: "Contra", system: "nes" } }, host.token);
+  assert.equal(r.status, 200);
+  assert.equal((await call("POST", "/v1/invite", { to: eve.id, via: guest.id }, host.token)).status, 403);
+  assert.equal((await call("POST", "/v1/invite", { to: bia.id, via: eve.id }, host.token)).status, 403);
+  const st = (await call("GET", "/v1/state", {}, bia.token)).body;
+  assert.deepEqual(st.calls.map((c) => [c.nick, c.via]), [["Mari", "Luan"]]);
+  const a = await call("POST", "/v1/invite/answer", { invite: r.body.invite, accept: true }, bia.token);
+  assert.ok(a.body.session);   // Bia's session is with Mari, the room's owner
+  const s = (await call("POST", "/v1/invite/status", { invite: r.body.invite }, host.token)).body;
+  assert.equal(s.session, a.body.session);
+});
+
+test("over the local link the guest vouches for its friend; the host's invite needs it", async () => {
+  const { call, clock } = setup();
+  const host = await reg(call, "Mari"), guest = await reg(call, "Luan"), bia = await reg(call, "Bia");
+  const befriend = async (x, y) => {
+    await call("POST", "/v1/friends/request", { code: y.code }, x.token);
+    await call("POST", "/v1/friends/answer", { id: x.id, accept: true }, y.token);
+  };
+  await befriend(host, guest);
+  await befriend(guest, bia);
+  assert.equal((await call("POST", "/v1/invite", { to: bia.id, via: guest.id }, host.token)).status, 403);
+  assert.equal((await call("POST", "/v1/invite/vouch", { to: host.id, host: bia.id }, guest.token)).status, 200);
+  assert.equal((await call("POST", "/v1/invite/vouch", { to: bia.id, host: "nobody" }, guest.token)).status, 403);
+  assert.equal((await call("POST", "/v1/invite/vouch", { to: bia.id, host: host.id }, guest.token)).status, 200);
+  assert.equal((await call("POST", "/v1/invite", { to: bia.id, via: guest.id }, host.token)).status, 200);
+  clock.t += 601;   // the vouch lasts 10 min
+  assert.equal((await call("POST", "/v1/invite", { to: bia.id, via: guest.id }, host.token)).status, 403);
+});

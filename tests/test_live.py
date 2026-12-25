@@ -245,6 +245,17 @@ class TestRoomSeats(unittest.TestCase):
         app.set_lobby({})
         self.assertEqual(app.lobby_end, "close")
 
+    def test_guest_asks_the_host_to_invite_its_friend(self):
+        app = self.app
+        a = self.add("Luan", 2, "ka")
+        app.guest_message(a, {"t": "room_call", "friend": "bia", "nick": "Bia"})   # no lobby: ignored
+        a.friend = "f2"
+        app.set_lobby({"game": "Jogo", "system": "snes", "min": 2, "max": 2})
+        app.guest_message(a, {"t": "room_call", "friend": "bia", "nick": "Bia"})
+        self.assertEqual(app.lobby_state()["calls"],
+                         [{"via": "f2", "by": "Luan", "friend": "bia", "nick": "Bia"}])
+        self.assertEqual(app.lobby_state()["calls"], [])      # taken once, by the host's console
+
     def test_lobby_or_guests_keep_the_room_open(self):
         app = self.app
         app.in_game = False

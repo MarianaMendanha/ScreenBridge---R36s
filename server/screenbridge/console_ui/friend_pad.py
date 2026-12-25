@@ -185,6 +185,8 @@ class FriendPad:
         self.own_checked = None       # the sha the check ran for
         self.own_asked = False        # "jogar no meu console" sent, waiting for the host
         self.own_answer = None        # the host's answer: True / False
+        self.call_rows: list = []     # "Chamar mais gente": [(fid, nick)] of this console's friends
+        self.call_pick = None         # the row chosen in that list (None: closed)
 
     # -- link ------------------------------------------------------------------------
     def start(self) -> None:

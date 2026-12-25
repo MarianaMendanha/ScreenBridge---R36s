@@ -86,6 +86,43 @@ class GuestLobbyTest(unittest.TestCase):
         app.guest_lobby_key(p, "x")
         self.assertEqual(p.ws.sent[-1], {"t": "room_own"})
 
+    def test_guest_y_calls_its_own_friend_through_the_host(self):
+        from unittest import mock
+        app = menu.MenuApp(__import__("test_console").FakeCtl(), demo=True)
+        p = pad_in(ROOM)
+        cl = mock.Mock()
+        friends = {"hm": {"nick": "Mari", "cloud": True}, "bia": {"nick": "Bia", "cloud": True}}
+        fr = mock.Mock(data={"friends": friends})
+        with mock.patch.object(app, "cloud", return_value=cl), \
+                mock.patch.object(app, "friends_store", return_value=fr), \
+                mock.patch.object(app, "online_friends",
+                                  return_value=[("hm", "Mari", "online"), ("bia", "Bia", "online")]):
+            app.guest_lobby_key(p, "y")
+            self.assertEqual(p.call_rows, [("bia", "Bia")])   # never the lobby's owner
+            app.guest_lobby_key(p, "a")
+            for _ in range(50):
+                if {"t": "room_call", "friend": "bia", "nick": "Bia"} in p.ws.sent:
+                    break
+                __import__("time").sleep(0.02)
+        cl.vouch.assert_called_once_with("bia", "hm")
+        self.assertIn({"t": "room_call", "friend": "bia", "nick": "Bia"}, p.ws.sent)
+        self.assertIsNone(p.call_pick)
+
+    def test_host_invites_the_guests_friend_in_its_name(self):
+        from unittest import mock
+        app = menu.MenuApp(__import__("test_console").FakeCtl(), demo=True)
+        lb = mock.Mock(invited=[], top=2, game={"name": "Contra", "system": "nes"})
+        with mock.patch.object(app, "cloud", return_value=object()), \
+                mock.patch.object(app, "_invite_cloud_friend") as inv:
+            app._guest_wants(lb, {"via": "f2", "by": "Luan", "friend": "bia", "nick": "Bia"})
+            app._guest_wants(lb, {"via": "f2", "by": "Luan", "friend": "bia", "nick": "Bia"})   # once
+            for _ in range(50):
+                if inv.called:
+                    break
+                __import__("time").sleep(0.02)
+        inv.assert_called_once_with("bia", {"nick": "Bia"}, {"name": "Contra", "system": "nes"}, "f2")
+        self.assertEqual([i["state"] for i in lb.invited], ["chamado por Luan…"])
+
     def test_no_room_message_keeps_the_old_behaviour(self):
         p = friend_pad.FriendPad("Mari", "", 0, "", connect=lambda h, pt, path: None)
         p.state = "playing"

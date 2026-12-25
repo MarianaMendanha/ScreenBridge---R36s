@@ -770,8 +770,8 @@ class MenuApp:
                              LINK_TEXT.get(self.f_match.get(fid), "conferindo…")))
             else:
                 game = (cl.get("game") or {}).get("name")
-                rows.append(("call:" + fid, f"{cl.get('nick', 'Amigo')} quer jogar" + (f" {game}" if game else ""),
-                             "A entrar"))
+                who = cl.get("nick", "Amigo") + (f" (amigo de {cl['via']})" if cl.get("via") else "")
+                rows.append(("call:" + fid, f"{who} quer jogar" + (f" {game}" if game else ""), "A entrar"))
         return rows
 
     def request_rows(self) -> list:
@@ -1373,7 +1373,8 @@ class MenuApp:
                             continue   # said no; the hub hears it in a moment
                         d["calls"][c["from"]] = {"nick": c["nick"], "t": c.get("t") or time.time(), "cloud": True,
                                                  "invite": c["invite"], "link": bool(c.get("link")),
-                                                 "game": c.get("game") or {}, "key": "", "port": 0}
+                                                 "game": c.get("game") or {}, "key": "", "port": 0,
+                                                 "via": str(c.get("via") or "")[:24]}
                 self.f_sig = None
                 self.f_next_poll = 0.0
                 if fr.me.get("show_game") is None and self.screen == "main" and self.on_friends_tab():
@@ -2054,7 +2055,8 @@ class MenuApp:
                 self.alert("call")
                 self.banner = {"fid": fid, "nick": cl.get("nick", "Amigo"), "t0": time.monotonic(),
                                "until": time.monotonic() + BANNER_S,
-                               "text": f"chamou para jogar {game}" if game else "quer jogar com você"}
+                               "text": ((f"(amigo de {cl['via']}) " if cl.get("via") else "")
+                                        + (f"chamou para jogar {game}" if game else "quer jogar com você"))}
                 self.dirty = True
         if self.on_friends_tab() and not self.screen_asked_ingame and d["me"].get("show_game") is not None:
             self.screen_asked_ingame = True  # once per run; the file says if it was ever answered
@@ -2482,6 +2484,41 @@ class MenuApp:
                      max_w=W - 64, align="center")
         self._draw_letters(c, 262, self.f_edit)
 
+    def _host_fid(self, p) -> str:
+        """The lobby owner's id among this console's friends (the hub's, when it is there)."""
+        fr = self.friends_store()
+        friends = (fr.data.get("friends") or {}) if fr else {}
+        by_host = [k for k, f in friends.items() if f.get("cloud") and p.host and f.get("host") == p.host]
+        by_nick = [k for k, f in friends.items() if f.get("cloud") and f.get("nick") == p.nick]
+        return (by_host or by_nick or [""])[0]
+
+    def _open_guest_call(self, p) -> None:
+        """Y in a friend's lobby: pick one of my own friends; the owner invites them in my name."""
+        if not self.cloud():
+            self.notify(f"Sem o servidor de amigos: peça a {p.nick} para chamar", MUTED)
+            return
+        host = self._host_fid(p)
+        if not host:
+            self.notify(f"{p.nick} não está no servidor de amigos: peça a ele para chamar", MUTED)
+            return
+        here = {x.get("friend") for x in p.people()}
+        rows = [(fid, nick) for fid, nick, pres in self.online_friends()
+                if fid != host and fid not in here and pres == "online"
+                and ((self.friends_store().data.get("friends") or {}).get(fid) or {}).get("cloud")]
+        if not rows:
+            self.notify("Nenhum amigo seu online agora", MUTED)
+            return
+        p.call_rows, p.call_pick = rows, 0
+
+    def _guest_call(self, p, fid: str, nick: str) -> None:
+        try:
+            self.cloud().vouch(fid, self._host_fid(p))
+        except Exception as e:  # noqa: BLE001
+            self.notify(f"Não deu para chamar {nick}: {e}", BAD)
+            return
+        p.send({"t": "room_call", "friend": fid, "nick": nick})
+        self.notify(f"Pedi para {p.nick} chamar {nick}", OK)
+
     def _own_match(self, p, sha: str) -> None:
         """Does this console have the host's game (same sha256)? Then X offers to play it here."""
         from ..friends import same_rom
@@ -2513,6 +2550,20 @@ class MenuApp:
         """A button on this console while it waits in a friend's lobby. The friend's console
         owns the room: only they start. Here: play or watch, and leave (SELECT held)."""
         me = p.me()
+        if p.call_pick is not None:   # "Chamar mais gente": one of this console's friends
+            rows = p.call_rows
+            if key == "up" and rows:
+                p.call_pick = (p.call_pick - 1) % len(rows)
+            elif key == "down" and rows:
+                p.call_pick = (p.call_pick + 1) % len(rows)
+            elif key == "a" and rows:
+                fid, nick = rows[p.call_pick % len(rows)]
+                p.call_pick = None
+                threading.Thread(target=self._guest_call, args=(p, fid, nick), daemon=True).start()
+            elif key == "b":
+                p.call_pick = None
+            self.dirty = True
+            return
         if key == "x" and p.own_game and p.own_sha():
             if not p.own_asked:
                 p.ask_own()
@@ -2524,7 +2575,7 @@ class MenuApp:
         elif key in ("down", "x") and me.get("player"):
             p.seat(False)
         elif key == "y":
-            self.notify(f"Quem chama mais gente é {p.nick}, dono da sala. Peça a ele.", MUTED)
+            self._open_guest_call(p)
         elif key == "start":
             self.notify(f"Só {p.nick} começa o jogo", MUTED)
         elif key == "b":   # Sair do lobby
@@ -2552,6 +2603,9 @@ class MenuApp:
         own = ("asked" if p.own_asked else "can") if (p.own_game and p.own_sha()) else ""
         lobby_mod.paint_guest(c, p.room or {}, people, (p.room or {}).get("me"), p.nick, self.faces, face_of,
                               pal, draw_hint, draw_button, text_mid, video=p.view is not None, own=own)
+        if p.call_pick is not None:
+            lobby_mod.draw_pick(c, "Chamar um amigo seu", f"{p.nick} manda o convite. Quem aceitar entra no lobby.",
+                                [n for _f, n in p.call_rows], p.call_pick, pal, text_mid, draw_hint)
 
     def _draw_padmode(self, c: Canvas) -> None:
         p = self.padmode
@@ -3436,6 +3490,8 @@ class MenuApp:
             if st and self.g_wait is lb:
                 if lb.update(st):
                     self.dirty = True
+                for call in st.get("calls") or []:
+                    self._guest_wants(lb, call)
                 if st.get("go") and lb.can_start():
                     self.lobby_go = True
         finally:
@@ -3955,6 +4011,21 @@ class MenuApp:
             for fid in marks:
                 threading.Thread(target=self._invite_friend, args=(fid, game), daemon=True).start()
 
+    def _guest_wants(self, lb, call: dict) -> None:
+        """A guest of this lobby asked to bring its own friend: invite them in its name."""
+        fid, nick, via = call.get("friend"), call.get("nick") or "Amigo", call.get("via")
+        if not fid or not via or not self.cloud():
+            return
+        if any(i.get("fid") == fid for i in lb.invited) or len(lb.invited) >= 8:   # more watch
+            return
+        lb.invited.append({"fid": fid, "nick": nick, "t": time.time(), "state": f"chamado por {call.get('by')}…"})
+        lb.snap_key = None
+        self.notify(f"{call.get('by') or 'Seu amigo'} chamou {nick}", ACCENT)
+        game = {"name": lb.game.get("name"), "system": lb.game.get("system")}
+        threading.Thread(target=self._invite_cloud_friend, args=(fid, {"nick": nick}, game, via),
+                         daemon=True).start()
+        self.dirty = True
+
     def _invite_friend(self, fid: str, game: dict) -> None:
         fr = self.friends_store()
         f = (fr.data["friends"].get(fid) if fr else None) or {}
@@ -3966,12 +4037,12 @@ class MenuApp:
             self.notify(msg, BAD)
             self._set_invite(fid, None)
 
-    def _invite_cloud_friend(self, fid: str, f: dict, game: dict) -> None:
+    def _invite_cloud_friend(self, fid: str, f: dict, game: dict, via: str = "") -> None:
         """Invite through the hub, valid 10 min. A "yes" on Telegram shows at once; the friend's
         console then joins and its buttons come through the hub as a player."""
         cl = self.cloud()
         try:
-            r = cl.invite(fid, game=game, ttl=600)
+            r = cl.invite(fid, game=game, ttl=600, via=via)
         except Exception as e:  # noqa: BLE001
             self.notify(f"Não deu para chamar {f.get('nick', 'Amigo')}: {e}", BAD)
             self._set_invite(fid, None)
@@ -3982,7 +4053,7 @@ class MenuApp:
                 seat["invite"] = inv          # closing the lobby cancels it
         if r.get("telegram"):
             self._set_invite(fid, "avisado no Telegram…")
-        key = self.friends_store().make_key(fid)
+        key = self.friends_store().make_key(fid, guest_nick=f.get("nick", "") if via else "")
 
         def check():
             st = cl.invite_status(inv)

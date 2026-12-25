@@ -839,3 +839,22 @@ def draw_ask(c: Canvas, ask: dict, P: dict, text_mid, draw_hint, wrap) -> None:
     for i, t in enumerate(wrap(ask_text(ask.get("nick") or "Amigo"), 16, w - 48, 3)):
         text_mid(c, x + 24, y + 66 + i * 22, t, 16, P["MUTED"], P["PANEL"])
     draw_hint(c, "A Aceitar   B Agora não", y + h - 28, P["PANEL"], P["TEXT"])
+
+
+def draw_pick(c: Canvas, title: str, note: str, rows: list, sel: int, P: dict, text_mid, draw_hint) -> None:
+    """A small list over the lobby (the guest's "Chamar mais gente")."""
+    n = min(len(rows), 5)
+    x, w, h = 90, 460, 110 + n * 34
+    y = (480 - h) // 2
+    c.round_rect(x - 2, y - 2, w + 4, h + 4, P["ACCENT"], 18)
+    c.round_rect(x, y, w, h, P["PANEL"], 16)
+    text_mid(c, x + 22, y + 26, title, 20, P["TEXT"], P["PANEL"])
+    text_mid(c, x + 22, y + 52, note, 14, P["MUTED"], P["PANEL"])
+    top = max(0, min(sel - 2, len(rows) - n))
+    for i, name in enumerate(rows[top:top + n]):
+        ry = y + 72 + i * 34
+        on = top + i == sel
+        if on:
+            c.round_rect(x + 14, ry, w - 28, 30, P["ACCENT"], 10)
+        text_mid(c, x + 28, ry + 15, name, 16, P["BG"] if on else P["TEXT"], P["ACCENT"] if on else P["PANEL"])
+    draw_hint(c, "A Chamar   B Voltar", y + h - 18, P["PANEL"], P["TEXT"])
