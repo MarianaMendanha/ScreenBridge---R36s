@@ -131,6 +131,8 @@ class MultitapTest(unittest.TestCase):
         self.assertEqual(a("megadrive", "Madden NFL '92", 3)[netplay.RA_CFG]["input_libretro_device_p1"], "1537")
         self.assertEqual(a("nes", "Gauntlet II (USA).nes", 4), {netplay.NESTOPIA_OPT: {"nestopia_select_adapter": "ntsc"}})
         self.assertEqual(a("nes", "Bomberman II (Japan).nes", 3)[netplay.NESTOPIA_OPT]["nestopia_select_adapter"], "famicom")
+        self.assertEqual(a("famicom", "Bomberman II (USA).zip", 3)[netplay.NESTOPIA_OPT]["nestopia_select_adapter"], "ntsc")
+        self.assertEqual(a("nes", "089 Bomberman II.nes", 3), {})
         self.assertEqual(a("pcengine", "Bomberman '93", 5), {})
         self.assertEqual(a("snes", "Super Bomberman 4", 2), {})
 

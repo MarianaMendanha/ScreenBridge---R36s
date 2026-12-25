@@ -225,6 +225,7 @@ EA_4WAY = re.compile(r"fifa|madden nfl '?9[4-8]|nhl hockey '?9[4-8]|nhl '?9[5-8]
                      r"general chaos|rugby world cup|australian rugby|bill walsh|"
                      r"college football usa|coach k|mutant league hockey|triple play|"
                      r"img international|elitserien|pga tour 96|nba showdown", re.I)
+WEST = re.compile(r"\((usa|europe|world|u|e)\b", re.I)
 JAPAN = re.compile(r"\((japan|j)\b|\(j\)", re.I)
 MULTITAP_KEEP = {PCSX_OPT: ("pcsx_rearmed_multitap",)}
 
@@ -243,8 +244,13 @@ def adapter_settings(system: str, name: str = "", pads: int = 0) -> dict:
             return {RA_CFG: {"input_libretro_device_p1": MD_WAYPLAY, "input_libretro_device_p2": MD_WAYPLAY}}
         return {RA_CFG: {"input_libretro_device_p1": MD_TEAMPLAYER}}
     if s in NES_SYSTEMS:
-        fam = s == "famicom" or bool(JAPAN.search(name or ""))
-        return {NESTOPIA_OPT: {"nestopia_select_adapter": "famicom" if fam else "ntsc"}}
+        # The region decides the adapter (ArchR keeps USA dumps in famicom/ too). With no
+        # region in the name, Nestopia's own database ("auto") knows the dump better than us.
+        if JAPAN.search(name or ""):
+            return {NESTOPIA_OPT: {"nestopia_select_adapter": "famicom"}}
+        if WEST.search(name or ""):
+            return {NESTOPIA_OPT: {"nestopia_select_adapter": "ntsc"}}
+        return {}
     return {}
 
 
