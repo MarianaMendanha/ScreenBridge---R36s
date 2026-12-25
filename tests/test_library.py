@@ -382,23 +382,18 @@ class TestMenuScreen(unittest.TestCase):
         a.act("x")      # X again closes it
         self.assertIsNone(a.g_menu)
 
-    def test_link_cable_games_offer_the_cable_on_a(self):
+    def test_link_games_without_a_cable_offer_the_ways_that_work(self):
+        # GBA link games: the netplay drops today (25/12), so "Chamar amigos" = sees your screen
         a = self.app()
         a.act("left")  # Outro console
         g = a.game_view()[0]
         self.assertTrue(g["link"])
         a.act("ok")
         self.assertEqual(a.screen, "gplay")
-        self.assertEqual([c["key"] for c in menu.gamemenu.play_cards(g)], ["solo", "cable"])
+        cards = menu.gamemenu.play_cards(g)
+        self.assertEqual([c["key"] for c in cards], ["solo", "friends", "link", "code"])
+        self.assertEqual(cards[1]["chip"], "vendo a sua tela")
         a.draw(Canvas(menu.W, menu.H))
-        a.gp_sel = 1
-        with mock.patch.object(a, "friends_store", return_value=None):
-            a.act("ok")       # no friends: a hint, stays on the list
-        self.assertEqual(a.screen, "games")
-        a.act("ok")
-        a.gp_sel = 1
-        a.act("ok")           # the demo has friends: choose who to call
-        self.assertEqual((a.screen, a.f_link[0]), ("flink", g))
 
     def test_play_in_demo_only_warns(self):
         a = self.app()
