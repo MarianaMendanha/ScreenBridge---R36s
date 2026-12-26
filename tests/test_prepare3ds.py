@@ -191,12 +191,48 @@ class OneShortcutTest(unittest.TestCase):
                 p.prepare(p.NEW_LEAF, base=base, ports=(str(ports),), opener=None)
                 self.assertTrue(built.exists())         # not at every update
             self.assertTrue((base / "shim" / "liblowhole.so").is_file())
+            text = old.read_text()                      # its own name stays on 0.6.5 (no flicker)
+            self.assertIn(p.MARK, text)
+            self.assertIn("sync-save.sh", text)
+            self.assertIn("pocket-native jogos/run.sh", text)
+            self.assertNotIn("engine/run", text)
+            visit = ports / "Animal croising (visitar amigos).sh"   # 0.7.5, to visit friends
+            vtext = visit.read_text()
+            self.assertIn("sync-save.sh", vtext)
+            self.assertIn("ZAKURO_FRAMESKIP=${ZAKURO_FRAMESKIP:-0}", vtext)
+            self.assertNotIn("ZAKURO_SYNC_SHADERS", vtext)
+            self.assertTrue((base / "sync-save.sh").is_file())
+            self.assertFalse(leftover.exists())
+            self.assertEqual(sorted(x.name for x in ports.glob("*.sh")),
+                             ["Animal croising (visitar amigos).sh", "Animal croising.sh"])
+            p.undo(base)
+            self.assertEqual(old.read_text(), old_text)
+            self.assertFalse(visit.exists())
+
+    def test_a_pokemon_shortcut_naming_its_folder_opens_075(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            ports, base = d / "ports", d / "ports" / ".pocket-native"
+            g = ports / "PokemonX3DS" / "games" / "0004000000055D00"
+            g.mkdir(parents=True)
+            (g / "game.3ds").write_bytes(b"rom")
+            old = ports / "PokemonX 3DS.sh"
+            old_text = '#!/bin/bash\nexec "$(dirname "$0")/PokemonX3DS/run.sh" 0004000000055D00\n'
+            old.write_text(old_text)
+            app = base / "Pocket Native"
+            (app / "games" / "0004000000055D00").mkdir(parents=True)
+            (app / "games" / "0004000000055D00" / "built.txt").write_text("0.7.5")
+            (app / "engine").mkdir(parents=True)
+            (app / "engine" / "run").write_text("x")
+            (app / "engine" / "run.original").write_text("x")
+            with mock.patch.object(p, "FREE_NEEDED", 0), mock.patch.object(p.shutil, "which", return_value=None), \
+                    mock.patch.dict(p.os.environ, {"XDG_CACHE_HOME": str(base / "cache")}):
+                p.prepare(p.POKEMON, base=base, ports=(str(ports),), opener=None)
             text = old.read_text()
             self.assertIn(p.MARK, text)
-            self.assertNotIn("ZAKURO_SYNC_SHADERS", text)
-            self.assertIn("ZAKURO_FRAMESKIP=${ZAKURO_FRAMESKIP:-0}", text)
-            self.assertFalse(leftover.exists())
-            self.assertEqual(sorted(x.name for x in ports.glob("*.sh")), ["Animal croising.sh"])
+            self.assertIn("engine/run", text)
+            self.assertNotIn("FRAMESKIP", text)         # Pokémon keeps skipping frames when behind
+            self.assertEqual(sorted(x.name for x in ports.glob("*.sh")), ["PokemonX 3DS.sh"])
             p.undo(base)
             self.assertEqual(old.read_text(), old_text)
 

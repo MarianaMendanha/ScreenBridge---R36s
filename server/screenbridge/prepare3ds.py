@@ -130,6 +130,13 @@ FREE_NEEDED = 400 << 20        # unpacked app (~120 MB) + builds; the ROMs are h
 POKEMON = ("0004000000055D00", "0004000000055E00", "0004000000164800", "0004000000175E00",
            "00040000001B5000", "00040000001B5100", "000400000011C400", "000400000011C500")
 NEW_LEAF = ("0004000000086400",)
+# Animal Crossing keeps two copies (26/12/2026): 0.7.5 visits friends but flickers (shadows,
+# bubbles, the clock come and go: a 0.7.x bug, not shaders or a speedup), 0.6.5 has no
+# wireless but draws every frame whole. The port's own shortcut stays on its 0.6.5 and a
+# "(visitar amigos)" one opens 0.7.5; both copy the newer save over the other first.
+TWO_COPIES = NEW_LEAF
+VISIT = " (visitar amigos)"
+SYNC_SRC = Path(__file__).resolve().parent / "data" / "melhorias" / "sync-save.sh"
 
 
 class PrepareError(Exception):
@@ -333,15 +340,50 @@ def prepare(tids, name: str = "", progress=lambda stage, frac: None, base: Path 
         extra = NO_FRAMESKIP + "\n" if tid in NEW_LEAF else ""
         body = f'#!/bin/bash\n{MARK}\n{extra}exec bash "{app}/engine/run" {tid}\n'
         # one entry per game: the port's own shortcut (its name) now opens 0.7.5; the old
-        # one is kept beside the app and comes back on undo
+        # one is kept beside the app and comes back on undo. A port's shortcut names its
+        # folder ("PokemonX3DS/run.sh") or says pocket-native.
+        port = tid in sources and sources[tid].parent.parent.parent.name
         olds = [sh for sh in sorted(root.glob("*.sh"))
-                if MARK not in _text(sh) and tid in _text(sh) and "pocket-native" in _text(sh).lower()]
+                if MARK not in _text(sh) and tid in _text(sh)
+                and ("pocket-native" in _text(sh).lower() or (port and f"{port}/" in _text(sh)))]
         for sh in olds:
             keep = base / "atalhos-originais" / sh.name
             keep.parent.mkdir(parents=True, exist_ok=True)
             if not keep.exists():
                 shutil.copy2(sh, keep)
             repointed[str(sh)] = str(keep)
+        if tid in TWO_COPIES and tid in sources:
+            sync = base / "sync-save.sh"
+            shutil.copyfile(SYNC_SRC, sync)
+            mine = [Path(x) for x in set(repointed) if tid in _text(Path(x))]
+            for sh in mine:
+                keep = Path(repointed[str(sh)])
+                if not keep.is_file():
+                    continue
+                pair = (f'bash "{sync}" "{sources[tid].parent / "data" / "user"}" '
+                        f'"{app / "saves" / tid / "user"}"\n')
+                orig = re.sub(r"^#!.*\n", "", _text(keep))
+                solo = f"#!/bin/bash\n{MARK} (0.6.5 sem piscar, o mesmo save do{VISIT})\n{pair}{orig}"
+                visit = sh.with_name(sh.stem + VISIT + ".sh")
+                vbody = f"#!/bin/bash\n{MARK}\n{pair}{extra}exec bash \"{app}/engine/run\" {tid}\n"
+                for path, text in ((sh, solo), (visit, vbody)):
+                    if _text(path) != text:
+                        path.write_text(text, encoding="utf-8")
+                        os.chmod(path, 0o755)
+                launchers.add(str(visit))
+                for ext in (".jpg", ".png"):        # the cover, under the new name
+                    cover = root / "media" / "images" / (sh.stem + ext)
+                    if cover.is_file() and not cover.with_name(visit.stem + ext).exists():
+                        shutil.copyfile(cover, cover.with_name(visit.stem + ext))
+            if mine:
+                visits = {str(x.with_name(x.stem + VISIT + ".sh")) for x in mine}
+                for x in list(launchers):   # a "(com amigos)" one from 0.2.50 goes
+                    if x not in visits and x not in repointed and tid in _text(Path(x)) \
+                            and MARK in _text(Path(x)):
+                        _unlink(Path(x))
+                        launchers.discard(x)
+                continue
+        for sh in olds:
             sh.write_text(body, encoding="utf-8")
             os.chmod(sh, 0o755)
         mine = [Path(x) for x in launchers | set(repointed) if tid in _text(Path(x))]
