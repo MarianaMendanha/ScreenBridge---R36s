@@ -6,3 +6,4 @@
 - Instalado: botão vira "Feito · versão X" e trava; libera "Atualizar" só quando houver versão nova. Desfazer no Y.
 - Título e texto alinhados à esquerda; botão e tamanho centralizados embaixo deles. Tudo centralizado na vertical da caixa de baixo.
 - Trocar de melhoria (direcional para os lados) usa o mesmo arraste do menu: a página atual desliza para fora e a próxima entra.
+- Páginas de um jogo só (Stardew Valley, Dragon's Crown, Pokémon Stadium) usam um banner largo 880x300 (banner-*.png), cena original com o nome do jogo e o sistema.
