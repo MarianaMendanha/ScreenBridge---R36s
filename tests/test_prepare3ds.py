@@ -173,14 +173,27 @@ class OneShortcutTest(unittest.TestCase):
             (app / "engine").mkdir(parents=True)
             (app / "engine" / "run").write_text("x")
             (app / "engine" / "run.original").write_text("x")
+            built = app / "saves" / "0004000000086400" / "shaders-built.txt"
+            built.parent.mkdir(parents=True)
+            built.write_text("prepared")
+            mark = base / "cache" / "zakuro" / "gles" / "bb4f3a38e5c4381b.precached"
+            mark.parent.mkdir(parents=True)
+            mark.write_text("")
             base.mkdir(exist_ok=True)
             p.manifest_path(base).write_text('{"version": "0.7.5", "made": true, "games": [], '
                                              f'"launchers": ["{leftover.as_posix()}"]}}')
-            with mock.patch.object(p, "FREE_NEEDED", 0), mock.patch.object(p.shutil, "which", return_value=None):
+            with mock.patch.object(p, "FREE_NEEDED", 0), mock.patch.object(p.shutil, "which", return_value=None), \
+                    mock.patch.dict(p.os.environ, {"XDG_CACHE_HOME": str(base / "cache")}):
                 p.prepare(p.NEW_LEAF, base=base, ports=(str(ports),), opener=None)
+                self.assertFalse(built.exists())        # its shaders are prepared again, whole, once
+                self.assertFalse(mark.exists())
+                built.write_text("prepared")
+                p.prepare(p.NEW_LEAF, base=base, ports=(str(ports),), opener=None)
+                self.assertTrue(built.exists())         # not at every update
+            self.assertTrue((base / "shim" / "liblowhole.so").is_file())
             text = old.read_text()
             self.assertIn(p.MARK, text)
-            self.assertIn("ZAKURO_SYNC_SHADERS", text)
+            self.assertNotIn("ZAKURO_SYNC_SHADERS", text)
             self.assertFalse(leftover.exists())
             self.assertEqual(sorted(x.name for x in ports.glob("*.sh")), ["Animal croising.sh"])
             p.undo(base)

@@ -37,11 +37,21 @@ PORTS = ("/storage/roms/ports", "/roms/ports", "/storage/games-external/ports")
 
 
 
-# 0.7.5 builds a shader it has not seen while the game goes on and leaves out what
-# uses it meanwhile, so objects flicker until it is built (Animal Crossing, 26/12).
-# Building it first costs a short pause instead.
-SYNC_SHADERS = ("export ZAKURO_SYNC_SHADERS=${ZAKURO_SYNC_SHADERS:-1}"
-                "  # build each shader before drawing with it, nothing missing while it builds")
+# 0.7.5 on the Mali-G31 builds shaders in parts and joins them when drawing: what is not
+# joined yet is left out and the game flickers (Animal Crossing, 26/12/2026). The shim makes
+# it link whole programs and prepare them all before play (its "Preparing shaders" screen,
+# about 45-60 min the first time), as 0.6.5 did; the old marks that say they are prepared go.
+def _cache_dir() -> Path:
+    return Path(os.environ.get("XDG_CACHE_HOME") or Path(os.environ.get("HOME") or "/storage") / ".cache")
+
+
+def forget_prepared(app: Path, tid: str) -> None:
+    """Pocket Native prepares this game's shaders again at its next start."""
+    _unlink(app / "saves" / tid / "shaders-built.txt")
+    for mark in (_cache_dir() / "zakuro" / "gles").glob("*.precached"):
+        _unlink(mark)
+
+
 _EMPTY_HASH = "cbf29ce484222325"  # 0.7.5's extra key field when it is empty (FNV-1a basis)
 
 
@@ -255,11 +265,11 @@ def prepare(tids, name: str = "", progress=lambda stage, frac: None, base: Path 
         man = read_manifest(base) or {"version": PN_VERSION, "made": False, "games": []}
     engine = app / "engine"
     run = engine / "run"
+    shim_dst = base / "shim" / "liblowhole.so"     # every time: an update brings a newer one
+    shim_dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(SHIM_SRC, shim_dst)
     if not (engine / "run.original").exists():
         orig = run.read_text(encoding="utf-8")
-        shim_dst = base / "shim" / "liblowhole.so"
-        shim_dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(SHIM_SRC, shim_dst)
         patched = patch_run(orig, str(shim_dst))
         (engine / "run.original").write_text(orig, encoding="utf-8")
         run.write_text(patched, encoding="utf-8")
@@ -308,8 +318,12 @@ def prepare(tids, name: str = "", progress=lambda stage, frac: None, base: Path 
     root = Path(ports[0]) if ports is not PORTS else _ports_root(ports)
     launchers = set(man.get("launchers", []))
     repointed = dict(man.get("repointed", {}))
+    whole = set(man.get("whole_shaders", []))
     for tid in set(built) | set(t for t in sources if t not in todo):
-        body = f'#!/bin/bash\n{MARK}\n{SYNC_SHADERS}\nexec bash "{app}/engine/run" {tid}\n'
+        if tid not in whole:
+            forget_prepared(app, tid)
+            whole.add(tid)
+        body = f'#!/bin/bash\n{MARK}\nexec bash "{app}/engine/run" {tid}\n'
         # one entry per game: the port's own shortcut (its name) now opens 0.7.5; the old
         # one is kept beside the app and comes back on undo
         olds = [sh for sh in sorted(root.glob("*.sh"))
@@ -339,6 +353,7 @@ def prepare(tids, name: str = "", progress=lambda stage, frac: None, base: Path 
             sh.write_text(body, encoding="utf-8")
             os.chmod(sh, 0o755)
             launchers.add(str(sh))
+    man["whole_shaders"] = sorted(whole)
     man["repointed"] = repointed
     man["launchers"] = sorted(launchers)
     man["games"] = sorted(set(man.get("games", [])) | set(built) | set(t for t in sources if t not in todo))
