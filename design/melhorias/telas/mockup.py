@@ -17,10 +17,10 @@ background:radial-gradient(ellipse at 30% 20%,#7a2a3a 0%,#4a1424 45%,#1c0a10 100
 h1{font-size:20px}
 .count{margin-left:auto;font-size:12px;opacity:.65}
 .card{position:absolute;left:58px;right:58px;top:56px;bottom:56px;border-radius:20px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);overflow:hidden;display:flex;flex-direction:column}
-.hero{position:relative;height:168px;flex:none;overflow:hidden;display:flex;align-items:center;justify-content:center;gap:56px}
+.hero{position:relative;height:178px;flex:none;overflow:hidden;display:flex;align-items:center;justify-content:center;gap:52px}
 .hero .bg{position:absolute;inset:0;background-size:cover;background-position:center;filter:blur(14px) brightness(.55);transform:scale(1.2)}
 .hero img.off{filter:grayscale(1) brightness(.7);opacity:.6}
-.hero img{position:relative;height:138px;border-radius:12px;box-shadow:0 8px 22px rgba(0,0,0,.45)}
+.hero img{position:relative;height:152px;border-radius:12px;box-shadow:0 8px 22px rgba(0,0,0,.45)}
 .hero .l{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:44px;height:44px;border-radius:50%;background:#1c0a10;border:1.5px solid #f07a90;display:flex;align-items:center;justify-content:center}
 .hero .w{position:absolute;top:50%;height:0;border-top:1.6px dashed #f07a90;opacity:.8}
 .body{padding:6px 26px 22px;flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
