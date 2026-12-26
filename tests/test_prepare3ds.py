@@ -97,6 +97,7 @@ class PrepareUndoTest(unittest.TestCase):
                 app, tid = Path(cmd[3]), Path(cmd[4]).stem
                 (app / "games" / tid).mkdir(parents=True)
                 (app / "games" / tid / "built.txt").write_text("0.7.5")
+                (app / "games" / tid / "name.txt").write_text("Pokémon Y\n", encoding="utf-8")
                 return mock.Mock(returncode=0, stdout=b"")
 
             with mock.patch.object(p, "PN_SIZE", len(data)), \
@@ -114,7 +115,10 @@ class PrepareUndoTest(unittest.TestCase):
             saved = app / "saves" / "0004000000055E00" / "user" / "savedata" / "main"
             self.assertEqual(saved.read_bytes(), b"save")
             self.assertEqual((g / "game.3ds").read_bytes(), b"rom")      # the port keeps its game
+            sh = ports / "Pokémon Y (com amigos).sh"
+            self.assertIn("0004000000055E00", sh.read_text(encoding="utf-8"))
             kept = p.undo(base)
+            self.assertFalse(sh.exists())
             self.assertFalse(base.exists())
             self.assertEqual((kept / "0004000000055E00" / "user" / "savedata" / "main").read_bytes(), b"save")
             self.assertEqual((g / "game.3ds").read_bytes(), b"rom")

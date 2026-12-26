@@ -32,9 +32,18 @@ PN_URL = ("https://github.com/whovian64/pocket-native/releases/download/v0.7.5/"
 PN_SIZE = 35112425
 PN_SHA256 = "14a610d716b0715a8cc83f6c03976ceeba80160dcc9fc4d31c11d0a29871c9f1"
 
-BASE = Path(os.environ.get("SB_PN_DIR", "/storage/pocket-native"))
-SHIM_SRC = Path(__file__).resolve().parent / "data" / "melhorias" / "shim" / "liblowhole.so"
 PORTS = ("/storage/roms/ports", "/roms/ports", "/storage/games-external/ports")
+
+
+def _ports_root(ports=PORTS) -> Path:
+    return Path(next((p for p in ports if os.path.isdir(p)), ports[0]))
+
+
+# beside the ports, hidden from the menu: on the same partition as the games, so they are
+# hard-linked, not copied (on ArchR /storage/roms is its own partition)
+BASE = Path(os.environ.get("SB_PN_DIR") or (_ports_root() / ".pocket-native"))
+MARK = "# ScreenBridge Melhorias: Pocket Native 0.7.5 com modo sem fio"
+SHIM_SRC = Path(__file__).resolve().parent / "data" / "melhorias" / "shim" / "liblowhole.so"
 PORT_GLOB = "*/games/{tid}/game.3ds"
 FREE_NEEDED = 400 << 20        # unpacked app (~120 MB) + builds; the ROMs are hard links
 
@@ -151,6 +160,14 @@ def prepare(tids, name: str = "", progress=lambda stage, frac: None, base: Path 
             ports=PORTS, opener=None) -> dict:
     """Install (once) and build the wanted games. Returns {"built": [...], "skipped": {...}}."""
     from . import updater
+    last = [None]
+    shown = progress
+
+    def progress(stage, frac):     # once per stage and whole percent (the download calls per chunk)
+        k = (stage, int(frac * 100))
+        if k != last[0]:
+            last[0] = k
+            shown(stage, frac)
     sources = find_sources(tids, ports)
     if not sources:
         raise PrepareError("você não tem nenhum desses jogos no console.")
@@ -205,10 +222,13 @@ def prepare(tids, name: str = "", progress=lambda stage, frac: None, base: Path 
         src.parent.mkdir(parents=True, exist_ok=True)
         if not src.exists():
             try:
-                os.link(sources[tid], src)      # same card: no copy, the port keeps its file
+                os.link(sources[tid], src)      # same partition: no copy, the port keeps its file
             except OSError:
-                skipped[tid] = "o jogo está em outro cartão"
-                continue
+                need = sources[tid].stat().st_size + (100 << 20)
+                if _free(src.parent) < need:
+                    skipped[tid] = "falta espaço para uma cópia do jogo"
+                    continue
+                shutil.copyfile(sources[tid], src)
         r = subprocess.run(["nice", str(engine / "tools" / "3dsrecomp"), "add", str(app), str(src), "move",
                             "--titles", str(engine / "titles")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if r.returncode != 0:
@@ -221,6 +241,20 @@ def prepare(tids, name: str = "", progress=lambda stage, frac: None, base: Path 
         pn_user = app / "saves" / tid / "user"
         if port_user.is_dir() and not pn_user.exists():
             shutil.copytree(port_user, pn_user)
+    root = Path(ports[0]) if ports is not PORTS else _ports_root(ports)
+    launchers = set(man.get("launchers", []))
+    for tid in set(built) | set(t for t in sources if t not in todo):
+        try:
+            nm = (app / "games" / tid / "name.txt").read_text(encoding="utf-8").strip().splitlines()[0]
+        except (OSError, IndexError):
+            nm = tid
+        nm = re.sub(r'[\\/:*?"<>|]', "", nm)[:60] or tid
+        sh = root / f"{nm} (com amigos).sh"
+        if not sh.exists() or MARK in sh.read_text(encoding="utf-8", errors="replace"):
+            sh.write_text(f'#!/bin/bash\n{MARK}\nexec bash "{app}/engine/run" {tid}\n', encoding="utf-8")
+            os.chmod(sh, 0o755)
+            launchers.add(str(sh))
+    man["launchers"] = sorted(launchers)
     man["games"] = sorted(set(man.get("games", [])) | set(built) | set(t for t in sources if t not in todo))
     manifest_path(base).write_text(json.dumps(man, indent=1), encoding="utf-8")
     progress("Pronto", 1.0)
@@ -237,6 +271,12 @@ def undo(base: Path = BASE) -> Path | None:
     if saves.is_dir() and any(saves.iterdir()):
         kept = base.parent / f"pocket-native-saves-{time.strftime('%Y%m%d-%H%M%S')}"
         shutil.copytree(saves, kept)
+    for sh in man.get("launchers", []):
+        try:
+            if MARK in Path(sh).read_text(encoding="utf-8", errors="replace"):
+                Path(sh).unlink()
+        except OSError:
+            pass
     if man.get("made"):
         shutil.rmtree(base, ignore_errors=True)
     else:
