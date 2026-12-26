@@ -84,6 +84,13 @@ def carry_shaders(port_data: Path, pn_data: Path) -> int:
                 shutil.copyfile(f, vdst / f.name)
     return len(added)
 
+def _text(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
 def _unlink(path) -> None:
     """Path.unlink(missing_ok=True) for Python 3.7 (the console may have it)."""
     try:
@@ -300,17 +307,39 @@ def prepare(tids, name: str = "", progress=lambda stage, frac: None, base: Path 
         carry_shaders(sources[tid].parent / "data", app / "saves" / tid)
     root = Path(ports[0]) if ports is not PORTS else _ports_root(ports)
     launchers = set(man.get("launchers", []))
+    repointed = dict(man.get("repointed", {}))
     for tid in set(built) | set(t for t in sources if t not in todo):
+        body = f'#!/bin/bash\n{MARK}\n{SYNC_SHADERS}\nexec bash "{app}/engine/run" {tid}\n'
+        # one entry per game: the port's own shortcut (its name) now opens 0.7.5; the old
+        # one is kept beside the app and comes back on undo
+        olds = [sh for sh in sorted(root.glob("*.sh"))
+                if MARK not in _text(sh) and tid in _text(sh) and "pocket-native" in _text(sh).lower()]
+        for sh in olds:
+            keep = base / "atalhos-originais" / sh.name
+            keep.parent.mkdir(parents=True, exist_ok=True)
+            if not keep.exists():
+                shutil.copy2(sh, keep)
+            repointed[str(sh)] = str(keep)
+            sh.write_text(body, encoding="utf-8")
+            os.chmod(sh, 0o755)
+        mine = [Path(x) for x in launchers | set(repointed) if tid in _text(Path(x))]
+        if olds or any(str(x) in repointed for x in mine):
+            for x in mine:              # a "(com amigos)" one from 0.2.50 goes: one entry per game
+                if str(x) not in repointed and MARK in _text(x):
+                    _unlink(x)
+                    launchers.discard(str(x))
+            continue
         try:
             nm = (app / "games" / tid / "name.txt").read_text(encoding="utf-8").strip().splitlines()[0]
         except (OSError, IndexError):
             nm = tid
         nm = re.sub(r'[\\/:*?"<>|]', "", nm)[:60] or tid
-        sh = root / f"{nm} (com amigos).sh"
-        if not sh.exists() or MARK in sh.read_text(encoding="utf-8", errors="replace"):
-            sh.write_text(f'#!/bin/bash\n{MARK}\n{SYNC_SHADERS}\nexec bash "{app}/engine/run" {tid}\n', encoding="utf-8")
+        sh = next((x for x in mine if MARK in _text(x)), root / f"{nm}.sh")
+        if not sh.exists() or MARK in _text(sh):
+            sh.write_text(body, encoding="utf-8")
             os.chmod(sh, 0o755)
             launchers.add(str(sh))
+    man["repointed"] = repointed
     man["launchers"] = sorted(launchers)
     man["games"] = sorted(set(man.get("games", [])) | set(built) | set(t for t in sources if t not in todo))
     manifest_path(base).write_text(json.dumps(man, indent=1), encoding="utf-8")
@@ -332,6 +361,12 @@ def undo(base: Path = BASE) -> Path | None:
         try:
             if MARK in Path(sh).read_text(encoding="utf-8", errors="replace"):
                 Path(sh).unlink()
+        except OSError:
+            pass
+    for sh, keep in man.get("repointed", {}).items():   # the ports' own shortcuts come back
+        try:
+            if Path(keep).is_file() and (not Path(sh).exists() or MARK in _text(Path(sh))):
+                shutil.copy2(keep, sh)
         except OSError:
             pass
     if man.get("made"):
