@@ -349,6 +349,7 @@ def day_time(ts) -> str:
     return ago(ts) + time.strftime(" (%d/%m, %H:%M)", time.localtime(float(ts)))
 BANNER_S = 12.0   # an invitation's banner stays this long (the call itself lasts longer)
 ANIM = 0.32  # tab slide and selection pill, seconds
+MEL_ANIM = 0.22  # Melhorias pages: quicker (her ask), the cards are baked ahead
 CONN_LABELS = {"wifi": "Wi-Fi", "ethernet": "Cabo de rede", "usb": "Cabo USB", "hotspot": "Rede do console"}
 BADGES = {"active": "EM USO", "chosen": "ESCOLHIDO", "ready": "PRONTO", "possible": "POSSÍVEL", "unavailable": "INDISPONÍVEL"}
 CONN_DEMO = {"mode": "wifi", "message": "", "peers": [], "options": [
@@ -6084,7 +6085,14 @@ class MenuApp:
     MEL_X, MEL_Y, MEL_W, MEL_H = 52, 90, 536, 346
 
     def mel_value(self) -> str:
-        st = mel_mod.load_state() if not self.demo else {}
+        if self.demo:
+            st = {}
+        elif self.mel is not None:
+            st = self.mel.st
+        else:   # read once: the list is drawn every frame
+            st = self.__dict__.get("_mel_st_once")
+            if st is None:
+                st = self._mel_st_once = mel_mod.found_done(mel_mod.load_state())
         n = sum(1 for it in mel_mod.ITEMS if mel_mod.status(it, st) != "feito")
         return f"{n} para fazer" if n else "Tudo feito"
 
@@ -6096,6 +6104,16 @@ class MenuApp:
         self.mel.slide = None
         self.screen = "melhorias"
         self.mel.warm()
+        if not getattr(self, "_mel_baking", False):   # every page's card ready before L/R
+            self._mel_baking = True
+
+            def bake():
+                try:
+                    for i in range(len(mel_mod.ITEMS)):
+                        self._mel_card_cached(i)
+                finally:
+                    self._mel_baking = False
+            threading.Thread(target=bake, daemon=True).start()
         self.dirty = True
 
     def _mel_ready(self) -> None:
@@ -6167,7 +6185,7 @@ class MenuApp:
             for it in mel_mod.ITEMS:     # one install covers both 3DS pages
                 if it["id"] in mel_mod.PN_ITEMS and (it["id"] == m.item(page)["id"] or
                                                      mel_mod.has_game(it)):
-                    m.st[it["id"]] = {"version": prepare3ds.PN_VERSION, "at": time.time()}
+                    m.st[it["id"]] = {"version": it["version"], "at": time.time()}   # the page's own version
             mel_mod.save_state(m.st)
             m._has.clear()
             n = len(res["games"])
@@ -6360,32 +6378,64 @@ class MenuApp:
                 if a_ > 0:
                     _cov(cv, cx + xx, cy + yy, ACCENT, min(1.0, a_ * 1.4))
 
+    def _mel_wall(self) -> Canvas:
+        """The wallpaper behind the cards' rounded corners (drawn once: slow on the console)."""
+        key = (BG, ACCENT)
+        if getattr(self, "_mel_wall_key", None) != key:
+            wall = Canvas(W, H)
+            wall.wallpaper(BG, ACCENT)
+            self._mel_wall_cv, self._mel_wall_key = wall, key
+        return self._mel_wall_cv
+
+    def _mel_card_cached(self, i: int) -> Canvas:
+        m = self.mel
+        key = (i, m.status(i), m.has_game(i), BG, PANEL, ACCENT, TEXT)
+        cache = self.__dict__.setdefault("_mel_cards", {})
+        card = cache.get(key)
+        if card is None:
+            card = Canvas(self.MEL_W, self.MEL_H)
+            self._mel_card(card, i, self._mel_wall())
+            cache[key] = card
+        return card
+
     def _mel_bake(self) -> None:
         sl = self.mel.slide
         if not sl or "a" in sl:
             return
-        wall = Canvas(W, H)
-        wall.wallpaper(BG, ACCENT)
-        a, b = Canvas(self.MEL_W, self.MEL_H), Canvas(self.MEL_W, self.MEL_H)
-        self._mel_card(a, sl["from"], wall)
-        self._mel_card(b, sl["to"], wall)
         now = time.monotonic()
-        for cv, i in ((a, sl["from"]), (b, sl["to"])):
+        out = []
+        for i in (sl["from"], sl["to"]):
+            cv = Canvas(self.MEL_W, self.MEL_H)
+            card = self._mel_card_cached(i)
+            cv.blit_box(0, 0, card)
             hero = self.mel.picture(i, now)
             if hero is not None:
-                self._mel_put_hero(cv, hero, mel_mod.ITEMS[i]["hero"] == "3ds")
-        sl["a"], sl["b"] = a, b
+                self._mel_put_hero(cv, hero, mel_mod.ITEMS[i]["hero"] == "3ds", card)
+            out.append(cv)
+        sl["a"], sl["b"] = out
 
-    def _mel_put_hero(self, cv: Canvas, hero: Canvas, link: bool = True) -> None:
-        """The picture strip at the top of the card, with the card's rounded top corners."""
+    def _mel_put_hero(self, cv: Canvas, hero: Canvas, link: bool = True, card: Canvas | None = None) -> None:
+        """The picture strip at the top of the card, inside the card's rounded top corners: what
+        lies outside the curve comes back from the card itself (its border and the wallpaper)."""
         cv.blit_box(1, 1, hero)
-        r = 15
-        for (ox, cxx) in ((1, 1 + r), (1 + hero.w - r, 1 + hero.w - r)):
-            for py in range(1, 1 + r):
-                for px_ in range(ox, ox + r):
-                    d = math.hypot(px_ + 0.5 - cxx, py + 0.5 - (1 + r))
-                    t = (d - (r - 1.0)) / 2.0
-                    if t > 0:
+        r = 16
+        for cxx in (r, cv.w - r):
+            x0 = 0 if cxx == r else cv.w - r
+            for py in range(0, r):
+                for px_ in range(x0, x0 + r):
+                    d = math.hypot(px_ + 0.5 - cxx, py + 0.5 - r)
+                    t = (d - (r - 2.0)) / 1.5      # 0 inside the picture, 1 past the border
+                    if t <= 0:
+                        continue
+                    o = py * cv.pitch + px_ * 4
+                    if card is not None:
+                        a = 1.0 if t >= 1 else t
+                        if a >= 1:
+                            cv.buf[o:o + 4] = card.buf[o:o + 4]
+                        else:
+                            for k in range(3):
+                                cv.buf[o + k] = int(cv.buf[o + k] * (1 - a) + card.buf[o + k] * a)
+                    else:
                         cv._blend_px(px_, py, PANEL, 255 if t >= 1 else int(t * 255))
         if link:
             self._mel_link(cv, 1 + hero.w // 2, 1 + hero.h // 2, PANEL)
@@ -6397,8 +6447,8 @@ class MenuApp:
         c.text(W - 24, 64, f"{m.page + 1} de {n}", 16, MUTED, BG, align="right")
         X, Y, Wc, Hc = self.MEL_X, self.MEL_Y, self.MEL_W, self.MEL_H
         sl = m.slide
-        if sl and self._ease(sl["t0"]) < 1 and "a" in sl:
-            shift = int(round(self._ease(sl["t0"]) * (Wc + 40)))
+        if sl and self._ease(sl["t0"], MEL_ANIM) < 1 and "a" in sl:
+            shift = int(round(self._ease(sl["t0"], MEL_ANIM) * (Wc + 40)))
             if sl["dir"] > 0:
                 c.blit_box(X - shift, Y, sl["a"], h=Hc)
                 c.blit_box(X + Wc + 40 - shift, Y, sl["b"], h=Hc)
@@ -6407,20 +6457,12 @@ class MenuApp:
                 c.blit_box(X - Wc - 40 + shift, Y, sl["b"], h=Hc)
         else:
             m.slide = None
-            key = (m.page, m.status(), m.has_game(), BG, PANEL, ACCENT, TEXT)
-            cache = self.__dict__.setdefault("_mel_cards", {})
-            card = cache.get(key)
-            if card is None:
-                wall = Canvas(W, H)
-                wall.wallpaper(BG, ACCENT)
-                card = Canvas(Wc, Hc)
-                self._mel_card(card, m.page, wall)
-                cache[key] = card
+            card = self._mel_card_cached(m.page)
             live = self._sheet("mel", Wc, Hc)
             live.blit_box(0, 0, card)
             hero = m.picture(m.page, time.monotonic())
             if hero is not None:
-                self._mel_put_hero(live, hero, m.item()["hero"] == "3ds")
+                self._mel_put_hero(live, hero, m.item()["hero"] == "3ds", card)
             c.blit_box(X, Y, live)
         if n > 1:   # the arrows at the sides
             for ax, d in ((X - 26, 1), (X + Wc + 26, -1)):

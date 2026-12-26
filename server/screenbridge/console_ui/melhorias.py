@@ -25,9 +25,9 @@ DATA = Path(__file__).resolve().parents[1] / "data" / "melhorias"
 HERO_W, HERO_H = 534, 178
 COVER_W, COVER_H, COVER_Y = 223, 152, 13
 COVER_X = (22, 289)
-FADE_EVERY = 2.0      # seconds a pair stays
-FADE_S = 0.5          # the cross-fade itself
-FADE_STEPS = 8
+FADE_EVERY = 3.0      # seconds from one pair to the next: ~2 s still, then the fade
+FADE_S = 1.0          # the cross-fade itself (her ask: slower and softer)
+FADE_STEPS = 12
 
 # Title IDs (the folder names Pocket Native uses) of the games each 3DS cover stands for.
 TITLES = {"x": "0004000000055D00", "y": "0004000000055E00", "sun": "0004000000164800",
@@ -102,6 +102,31 @@ def _vkey(v: str) -> tuple:
     return tuple(int(p) if p.isdigit() else 0 for p in str(v).split("."))
 
 
+def found_done(st: dict) -> dict:
+    """The 3DS pages done without this menu (by hand, or saved with the engine's version by
+    0.2.51): this ScreenBridge's shim is in place, and for Animal Crossing its two copies."""
+    try:
+        from .. import prepare3ds as p
+        base = p.BASE
+        shim = base / "shim" / "liblowhole.so"
+        if not (p.manifest_path(base).is_file() and shim.is_file()
+                and shim.read_bytes() == p.SHIM_SRC.read_bytes()):
+            return st
+    except (OSError, ImportError, AttributeError):
+        return st
+    out = dict(st)
+    for it in ITEMS:
+        if it["id"] not in PN_ITEMS or status(it, out) == "feito":
+            continue
+        if it["id"] == "animal-crossing-amigos" and not (base / "visitar").is_dir():
+            continue
+        if it["id"] == "3ds-amigos" and not any(
+                (base / "Pocket Native" / "games" / t).is_dir() for t in TITLES.values()):
+            continue
+        out[it["id"]] = {"version": it["version"], "found": True}
+    return out
+
+
 def status(item: dict, st: dict) -> str:
     """"baixar" (not done), "feito" (current) or "atualizar" (a newer version came)."""
     have = (st.get(item["id"]) or {}).get("version")
@@ -174,7 +199,7 @@ class Melhorias:
     def __init__(self, demo: bool = False):
         self.demo = demo
         self.page = 0
-        self.st = {} if demo else load_state()
+        self.st = {} if demo else found_done(load_state())
         self.owned = {"x", "y", "moon", "ultra-sun", "ultra-moon", "omega-ruby"} if demo else owned_3ds()
         self.slide = None          # {"from", "to", "dir", "t0", "a", "b"}
         self.t_open = time.monotonic()
@@ -256,7 +281,8 @@ class Melhorias:
             if other is None:
                 return cur
             hit = Canvas(HERO_W, HERO_H)
-            hit.buf[:] = _blend(cur.buf, other.buf, (step + 1) / (FADE_STEPS + 1))
+            x = (step + 1) / (FADE_STEPS + 1)
+            hit.buf[:] = _blend(cur.buf, other.buf, x * x * (3 - 2 * x))   # eased: no jump at the ends
             self._fades[key] = hit
         return hit
 
