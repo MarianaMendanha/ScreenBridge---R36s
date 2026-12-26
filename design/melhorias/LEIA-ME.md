@@ -1,0 +1,6 @@
+# Melhorias (Sistema > Melhorias) — referência visual
+
+- `capas/`: capas originais desenhadas para os Pokémon de 3DS (SVG + PNG 600x680). Cena original, sem personagens, Poké Bola ou logos. Gerar de novo: `python3 gerar_capas.py`.
+- `telas/`: mockups 640x480 (para baixar, feito, atualizar, jogo que a pessoa não tem em cinza).
+- Na página de 3DS, as capas dos pares (X/Y, Sun/Moon, Ultra Sun/Ultra Moon, Omega Ruby/Alpha Sapphire) alternam com fade a cada ~2 s. Sempre essas capas, nunca as do console. Jogo que a pessoa não tem: cinza (grayscale, brilho 0.7, opacidade 0.6).
+- Instalado: botão vira "Feito · versão X" e trava; libera "Atualizar" só quando houver versão nova. Desfazer no Y.
