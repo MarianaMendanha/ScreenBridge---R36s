@@ -35,6 +35,14 @@ PN_SHA256 = "14a610d716b0715a8cc83f6c03976ceeba80160dcc9fc4d31c11d0a29871c9f1"
 PORTS = ("/storage/roms/ports", "/roms/ports", "/storage/games-external/ports")
 
 
+
+def _unlink(path) -> None:
+    """Path.unlink(missing_ok=True) for Python 3.7 (the console may have it)."""
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+
 def _ports_root(ports=PORTS) -> Path:
     return Path(next((p for p in ports if os.path.isdir(p)), ports[0]))
 
@@ -186,7 +194,7 @@ def prepare(tids, name: str = "", progress=lambda stage, frac: None, base: Path 
         try:
             _unzip(zpath, base)
         finally:
-            zpath.unlink(missing_ok=True)
+            _unlink(zpath)
         man = {"version": PN_VERSION, "made": True, "games": [], "at": time.time()}
     else:
         man = read_manifest(base) or {"version": PN_VERSION, "made": False, "games": []}
@@ -233,7 +241,7 @@ def prepare(tids, name: str = "", progress=lambda stage, frac: None, base: Path 
                             "--titles", str(engine / "titles")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if r.returncode != 0:
             skipped[tid] = (r.stdout or b"").decode("utf-8", "replace").strip().splitlines()[-1:] or ["falhou"]
-            src.unlink(missing_ok=True)
+            _unlink(src)
             continue
         built.append(tid)
         # the port's save, once (Pocket Native keeps its own from then on)
@@ -284,5 +292,5 @@ def undo(base: Path = BASE) -> Path | None:
         orig = app / "engine" / "run.original"
         if orig.exists():
             os.replace(orig, run)
-        manifest_path(base).unlink(missing_ok=True)
+        _unlink(manifest_path(base))
     return kept
