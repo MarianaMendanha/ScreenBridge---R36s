@@ -26,7 +26,7 @@ h1{font-size:20px}
 .body{padding:6px 26px 22px;flex:1;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;text-align:left}
 .t{font-size:18px;font-weight:700}
 .d{font-size:11.5px;opacity:.78;line-height:1.45;margin-top:5px}
-.row{display:flex;align-items:center;gap:10px;margin-top:12px}
+.row{display:flex;flex-direction:column;align-items:center;gap:5px;margin-top:12px;align-self:stretch}
 .btn{display:inline-flex;align-items:center;gap:7px;padding:7px 14px 7px 8px;border-radius:14px;font-size:13px;font-weight:700}
 .btn img{width:20px;height:20px}
 .go{background:#f07a90;color:#1c0a10}
