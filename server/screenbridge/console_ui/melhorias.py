@@ -87,6 +87,17 @@ def load_state() -> dict:
         return {}
 
 
+def save_state(st: dict) -> None:
+    f = state_file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_suffix(".part")
+    tmp.write_text(json.dumps(st, indent=1), encoding="utf-8")
+    os.replace(tmp, f)
+
+
+PN_ITEMS = ("3ds-amigos", "animal-crossing-amigos")   # both come from the one Pocket Native 0.7.5
+
+
 def _vkey(v: str) -> tuple:
     return tuple(int(p) if p.isdigit() else 0 for p in str(v).split("."))
 

@@ -1,0 +1,246 @@
+"""Melhorias > Pokémon de 3DS / Animal Crossing com amigos: Pocket Native 0.7.5 (the version with
+3DS local wireless over the network) next to the ports the console already has.
+
+prepare():
+  1. downloads the official Pocket Native 0.7.5 handheld build from its GitHub release and
+     checks its SHA-256 (nothing else is downloaded, never a game);
+  2. unpacks it into /storage/pocket-native (its own folder: the ports are not touched);
+  3. on ArchR, lets it draw with the Mali GPU (liblowhole.so, see data/melhorias/shim/) and stay
+     a window under the launcher (engine/run patched; run.original kept);
+  4. turns local wireless on;
+  5. builds, with Pocket Native's own tool, each wanted game the console's ports already carry
+     (games/<title id>/game.3ds; hard-linked, so no copy of the ROM), and copies the port's save
+     into it once.
+undo() moves Pocket Native's saves to a dated folder beside it and removes the folder it made.
+"""
+
+from __future__ import annotations
+
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+import zipfile
+from pathlib import Path
+
+PN_VERSION = "0.7.5"
+PN_URL = ("https://github.com/whovian64/pocket-native/releases/download/v0.7.5/"
+          "pocket-native-handheld-0.7.5-aarch64.zip")
+PN_SIZE = 35112425
+PN_SHA256 = "14a610d716b0715a8cc83f6c03976ceeba80160dcc9fc4d31c11d0a29871c9f1"
+
+BASE = Path(os.environ.get("SB_PN_DIR", "/storage/pocket-native"))
+SHIM_SRC = Path(__file__).resolve().parent / "data" / "melhorias" / "shim" / "liblowhole.so"
+PORTS = ("/storage/roms/ports", "/roms/ports", "/storage/games-external/ports")
+PORT_GLOB = "*/games/{tid}/game.3ds"
+FREE_NEEDED = 400 << 20        # unpacked app (~120 MB) + builds; the ROMs are hard links
+
+POKEMON = ("0004000000055D00", "0004000000055E00", "0004000000164800", "0004000000175E00",
+           "00040000001B5000", "00040000001B5100", "000400000011C400", "000400000011C500")
+NEW_LEAF = ("0004000000086400",)
+
+
+class PrepareError(Exception):
+    pass
+
+
+def app_dir(base: Path = BASE) -> Path:
+    return base / "Pocket Native"
+
+
+def find_sources(tids, ports=PORTS) -> dict:
+    """{title id: game.3ds inside a port} for the wanted games this console has."""
+    out = {}
+    for tid in tids:
+        for root in ports:
+            hits = sorted(glob.glob(os.path.join(root, PORT_GLOB.format(tid=tid))))
+            if hits:
+                out[tid] = Path(hits[0])
+                break
+    return out
+
+
+# -- engine/run: the ArchR lines (same as tested on two R36S, Dec 2026) ----------------------
+NOX = '''# ArchR (ScreenBridge): no real libX11, so SDL/EGL do not try X11 (as the 0.6.5 ports' run.sh)
+nox=/storage/.config/pocket-native-nox11
+mkdir -p "$nox"
+if [ ! -L "$nox/libX11-xcb.so.1" ]; then
+    printf 'not an elf\\n' > "$nox/libX11.so.6"
+    ln -sfn libX11.so.6 "$nox/libX11.so"
+    ln -sfn libX11.so.6 "$nox/libX11-xcb.so.1"
+fi
+export LD_LIBRARY_PATH="$nox${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export ZAKURO_FAST=1 ZAKURO_KMS=${ZAKURO_KMS:-1} ZAKURO_ROOT="$root"'''
+RUN_EDITS = (
+    ('export ZAKURO_FAST=1 ZAKURO_KMS=1 ZAKURO_ROOT="$root"', NOX),
+    ('es=$(pgrep -f "^/usr/bin/emulationstation/emulationstation( |$)" || true)',
+     '[ -f "{shim}" ] && [ "$PN_SHIM" != 0 ] && export LD_PRELOAD="{shim}"${{LD_PRELOAD:+:$LD_PRELOAD}}'
+     '  # ArchR (ScreenBridge): Mali below 8 GiB\n'
+     'es=$(pgrep -f "^/usr/bin/archr-launcher( |$)" || pgrep -f "^/usr/bin/emulationstation/emulationstation( |$)"'
+     ' || true)  # ArchR'),
+    ('if systemctl is-active -q sway.service 2>/dev/null && command -v chvt >/dev/null; then',
+     'if {{ [ -n "$PN_VT" ] || ! pgrep -f "^/usr/bin/archr-launcher( |$)" >/dev/null; }} && '
+     'systemctl is-active -q sway.service 2>/dev/null && command -v chvt >/dev/null; then'
+     '  # ArchR (ScreenBridge): stays a Wayland window under the launcher'),
+)
+
+
+def patch_run(text: str, shim: str) -> str:
+    """The three ArchR edits; raises if this run script is not the one they were made for."""
+    for old, new in RUN_EDITS:
+        if text.count(old) != 1:
+            raise PrepareError("o Pocket Native mudou e esta preparação não serve para ele.")
+        text = text.replace(old, new.format(shim=shim) if "{shim}" in new or "{{" in new else new)
+    return text
+
+
+def set_settings(text: str, values: dict) -> str:
+    """settings.toml: top-level `key = value` lines set or added (before the first [table])."""
+    lines = text.splitlines()
+    first_table = next((i for i, l in enumerate(lines) if l.startswith("[")), len(lines))
+    for key, val in values.items():
+        v = json.dumps(val) if not isinstance(val, bool) else ("true" if val else "false")
+        pat = re.compile(r"^\s*" + re.escape(key) + r"\s*=")
+        idx = next((i for i, l in enumerate(lines[:first_table]) if pat.match(l)), None)
+        if idx is None:
+            lines.insert(first_table, f"{key} = {v}")
+            first_table += 1
+        else:
+            lines[idx] = f"{key} = {v}"
+    return "\n".join(lines) + "\n"
+
+
+def _free(path: Path) -> int:
+    p = path
+    while not p.exists():
+        p = p.parent
+    return shutil.disk_usage(str(p)).free
+
+
+def _unzip(zpath: Path, into: Path) -> None:
+    if shutil.which("unzip"):
+        r = subprocess.run(["unzip", "-q", "-o", str(zpath), "-d", str(into)], stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT)
+        if r.returncode == 0:
+            return
+    with zipfile.ZipFile(zpath) as z:   # keeps the exec bits zipfile itself drops
+        for info in z.infolist():
+            out = z.extract(info, into)
+            mode = (info.external_attr >> 16) & 0o777
+            if mode:
+                os.chmod(out, mode)
+
+
+def manifest_path(base: Path = BASE) -> Path:
+    return base / "screenbridge.json"
+
+
+def read_manifest(base: Path = BASE) -> dict:
+    try:
+        return json.loads(manifest_path(base).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def prepare(tids, name: str = "", progress=lambda stage, frac: None, base: Path = BASE,
+            ports=PORTS, opener=None) -> dict:
+    """Install (once) and build the wanted games. Returns {"built": [...], "skipped": {...}}."""
+    from . import updater
+    sources = find_sources(tids, ports)
+    if not sources:
+        raise PrepareError("você não tem nenhum desses jogos no console.")
+    app = app_dir(base)
+    made = not app.exists()
+    if made:
+        if FREE_NEEDED and _free(base) < FREE_NEEDED:
+            raise PrepareError("falta espaço no cartão (precisa de uns 400 MB livres).")
+        base.mkdir(parents=True, exist_ok=True)
+        zpath = base / ".pocket-native.zip"
+        progress("Baixando o Pocket Native", 0.0)
+        info = {"url": PN_URL, "size": PN_SIZE, "sha256": PN_SHA256}
+        updater.download(info, zpath, lambda d, t: progress("Baixando o Pocket Native", 0.4 * d / max(1, t)),
+                         opener=opener)
+        progress("Instalando", 0.42)
+        try:
+            _unzip(zpath, base)
+        finally:
+            zpath.unlink(missing_ok=True)
+        man = {"version": PN_VERSION, "made": True, "games": [], "at": time.time()}
+    else:
+        man = read_manifest(base) or {"version": PN_VERSION, "made": False, "games": []}
+    engine = app / "engine"
+    run = engine / "run"
+    if not (engine / "run.original").exists():
+        orig = run.read_text(encoding="utf-8")
+        shim_dst = base / "shim" / "liblowhole.so"
+        shim_dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(SHIM_SRC, shim_dst)
+        patched = patch_run(orig, str(shim_dst))
+        (engine / "run.original").write_text(orig, encoding="utf-8")
+        run.write_text(patched, encoding="utf-8")
+        os.chmod(run, 0o755)
+    for tool in ("pocket-native", "run", "tools/3dsrecomp"):
+        p = engine / tool
+        if p.exists():
+            os.chmod(p, 0o755)
+    cfg = app / "config" / "settings.toml"
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    old = cfg.read_text(encoding="utf-8") if cfg.exists() else ""
+    vals = {"local_wireless": True, "wireless_port": 24880}
+    if name:
+        vals["name"] = name[:10]
+    cfg.write_text(set_settings(old, vals), encoding="utf-8")
+    built, skipped = [], {}
+    todo = [t for t in sources if not (app / "games" / t / "title.so").exists()
+            and not (app / "games" / t / "built.txt").exists()]
+    for k, tid in enumerate(todo):
+        frac0 = 0.45 + 0.5 * k / max(1, len(todo))
+        progress(f"Preparando jogo {k + 1} de {len(todo)}", frac0)
+        src = base / "fontes" / f"{tid}.3ds"
+        src.parent.mkdir(parents=True, exist_ok=True)
+        if not src.exists():
+            try:
+                os.link(sources[tid], src)      # same card: no copy, the port keeps its file
+            except OSError:
+                skipped[tid] = "o jogo está em outro cartão"
+                continue
+        r = subprocess.run(["nice", str(engine / "tools" / "3dsrecomp"), "add", str(app), str(src), "move",
+                            "--titles", str(engine / "titles")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if r.returncode != 0:
+            skipped[tid] = (r.stdout or b"").decode("utf-8", "replace").strip().splitlines()[-1:] or ["falhou"]
+            src.unlink(missing_ok=True)
+            continue
+        built.append(tid)
+        # the port's save, once (Pocket Native keeps its own from then on)
+        port_user = sources[tid].parent / "data" / "user"
+        pn_user = app / "saves" / tid / "user"
+        if port_user.is_dir() and not pn_user.exists():
+            shutil.copytree(port_user, pn_user)
+    man["games"] = sorted(set(man.get("games", [])) | set(built) | set(t for t in sources if t not in todo))
+    manifest_path(base).write_text(json.dumps(man, indent=1), encoding="utf-8")
+    progress("Pronto", 1.0)
+    return {"built": built, "skipped": skipped, "games": man["games"]}
+
+
+def undo(base: Path = BASE) -> Path | None:
+    """Pocket Native's saves go to a dated folder beside it (never deleted); the folder this
+    preparation made is removed. Returns where the saves went (None if there were none)."""
+    man = read_manifest(base)
+    app = app_dir(base)
+    kept = None
+    saves = app / "saves"
+    if saves.is_dir() and any(saves.iterdir()):
+        kept = base.parent / f"pocket-native-saves-{time.strftime('%Y%m%d-%H%M%S')}"
+        shutil.copytree(saves, kept)
+    if man.get("made"):
+        shutil.rmtree(base, ignore_errors=True)
+    else:
+        run = app / "engine" / "run"
+        orig = app / "engine" / "run.original"
+        if orig.exists():
+            os.replace(orig, run)
+        manifest_path(base).unlink(missing_ok=True)
+    return kept

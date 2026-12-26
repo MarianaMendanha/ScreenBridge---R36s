@@ -57,6 +57,8 @@ def main() -> None:
         full.convert("RGB").save(OUT / f"{left}-{right}-capas.png", optimize=True)
         print(left, right, "x", spots[0][1], spots[1][1], "w", a.width, b.width)
     for f in sorted((HERE / "capas").glob("banner-*.png")):   # one wide picture instead of two covers
+        if f.stem.endswith("-gc"):      # GameCube Animal Crossing: for later, not in the menu yet
+            continue
         im = Image.open(f).convert("RGB")
         s = max(W / im.width, H / im.height)
         im = im.resize((round(im.width * s), round(im.height * s)), Image.LANCZOS)

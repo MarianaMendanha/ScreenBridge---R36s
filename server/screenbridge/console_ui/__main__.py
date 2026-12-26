@@ -36,6 +36,7 @@ from . import faces as faces_mod
 from . import together
 from . import gamemenu
 from . import melhorias as mel_mod
+from .. import prepare3ds
 from .. import netplay
 
 W, H = 640, 480
@@ -6116,12 +6117,74 @@ class MenuApp:
             stt = m.status()
             if stt == "feito":
                 self.notify("Já está feito. Libera de novo quando sair uma versão nova.", MUTED)
+            elif m.item()["id"] in mel_mod.PN_ITEMS:
+                self._mel_confirm("ok", f"Baixa {prepare3ds.PN_URL.rsplit('/', 1)[1]} "
+                                        f"({prepare3ds.PN_SIZE >> 20} MB) do GitHub oficial do Pocket Native. "
+                                        "A de novo para começar", self._mel_prepare)
             else:
                 self.notify("Preparar ainda não está pronto nesta versão.", MUTED)
         elif action == "y" and m.status() != "baixar":
-            self.notify("Desfazer ainda não está pronto nesta versão.", MUTED)
+            if m.item()["id"] in mel_mod.PN_ITEMS:
+                self._mel_confirm("y", "Desfaz: tira o Pocket Native 0.7.5; os saves dele ficam guardados. "
+                                       "Y de novo para desfazer", self._mel_undo)
+            else:
+                self.notify("Desfazer ainda não está pronto nesta versão.", MUTED)
         self.dirty = True
         return True
+
+    def _mel_confirm(self, key: str, msg: str, fn) -> None:
+        """The first press says what will happen (file, source, size); the same button again does it."""
+        m = self.mel
+        ask = getattr(m, "ask", None)
+        if ask and ask[0] == key and ask[1] == m.page and time.monotonic() - ask[2] < 8:
+            m.ask = None
+            fn()
+        else:
+            m.ask = (key, m.page, time.monotonic())
+            self.notify(msg, ACCENT)
+
+    def _mel_prepare(self) -> None:
+        m = self.mel
+        tids = prepare3ds.NEW_LEAF if m.item()["id"] == "animal-crossing-amigos" else prepare3ds.POKEMON
+        page = m.page
+
+        def work():
+            def prog(stage, frac):
+                self.notify(f"{stage}… {int(frac * 100)}%", MUTED)
+            try:
+                res = prepare3ds.prepare(tids, name=self._mel_nick(),
+                                         progress=prog)
+            except prepare3ds.PrepareError as e:
+                return False, f"Não deu: {e}"
+            for it in mel_mod.ITEMS:     # one install covers both 3DS pages
+                if it["id"] in mel_mod.PN_ITEMS and (it["id"] == m.item(page)["id"] or
+                                                     mel_mod.has_game(it)):
+                    m.st[it["id"]] = {"version": prepare3ds.PN_VERSION, "at": time.time()}
+            mel_mod.save_state(m.st)
+            m._has.clear()
+            n = len(res["games"])
+            miss = f" ({len(res['skipped'])} não deu)" if res["skipped"] else ""
+            return True, f"Pronto: {n} jogo(s) com modo sem fio{miss}. Abra pelo Pocket Native."
+        self.run_bg(work)
+
+    def _mel_nick(self) -> str:
+        """The name other consoles see in the 3DS games: the nickname from Amigos."""
+        try:
+            fr = self.friends_store()
+            return (fr.me.get("nick", "") if fr else "") or ""
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def _mel_undo(self) -> None:
+        m = self.mel
+
+        def work():
+            kept = prepare3ds.undo()
+            for k in mel_mod.PN_ITEMS:
+                m.st.pop(k, None)
+            mel_mod.save_state(m.st)
+            return True, "Desfeito." + (f" Saves guardados em {kept}" if kept else "")
+        self.run_bg(work)
 
     def _mel_hint(self) -> str:
         m = self.mel
