@@ -219,6 +219,35 @@ def _free(path: Path) -> int:
     return shutil.disk_usage(str(p)).free
 
 
+BUILD_ROOM = 150 << 20    # what one game's build leaves on the card, about
+
+
+def games_status(tids=POKEMON, base: Path = BASE, ports=PORTS) -> dict:
+    """For the Melhorias list: each game this console has, whether 0.7.5 already has it, and
+    the room preparing it would take (a copy when the port is on another partition)."""
+    sources = find_sources(tids, ports)
+    app = app_dir(base)
+    free = _free(base)
+    install = 0 if app.exists() else FREE_NEEDED
+    try:
+        dev = os.stat(base if base.exists() else base.parent).st_dev
+    except OSError:
+        dev = None
+    rows = []
+    for tid, src in sources.items():
+        done = (app / "games" / tid / "title.so").exists() or (app / "games" / tid / "built.txt").exists()
+        need = 0
+        if not done:
+            need = BUILD_ROOM
+            try:
+                if dev is None or os.stat(src).st_dev != dev:
+                    need += src.stat().st_size + (100 << 20)
+            except OSError:
+                pass
+        rows.append({"tid": tid, "done": done, "need": need})
+    return {"rows": rows, "free": free, "install": install}
+
+
 def _unzip(zpath: Path, into: Path) -> None:
     if shutil.which("unzip"):
         r = subprocess.run(["unzip", "-q", "-o", str(zpath), "-d", str(into)], stdout=subprocess.PIPE,

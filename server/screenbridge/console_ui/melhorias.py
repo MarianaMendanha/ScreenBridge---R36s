@@ -33,6 +33,19 @@ FADE_STEPS = 12
 TITLES = {"x": "0004000000055D00", "y": "0004000000055E00", "sun": "0004000000164800",
           "moon": "0004000000175E00", "ultra-sun": "00040000001B5000", "ultra-moon": "00040000001B5100",
           "omega-ruby": "000400000011C400", "alpha-sapphire": "000400000011C500"}
+NAMES = {"x": "Pokémon X", "y": "Pokémon Y", "sun": "Pokémon Sun", "moon": "Pokémon Moon",
+         "ultra-sun": "Pokémon Ultra Sun", "ultra-moon": "Pokémon Ultra Moon",
+         "omega-ruby": "Pokémon Omega Ruby", "alpha-sapphire": "Pokémon Alpha Sapphire"}
+TID_NAME = {tid: NAMES[k] for k, tid in TITLES.items()}
+
+
+def size_text(n: int) -> str:
+    """1,8 GB / 350 MB, the way the page says sizes."""
+    if n >= 1 << 30:
+        return f"{n / (1 << 30):.1f} GB".replace(".", ",")
+    return f"{max(1, round(n / (1 << 20)))} MB"
+
+
 PAIRS = (("x", "y"), ("sun", "moon"), ("ultra-sun", "ultra-moon"), ("omega-ruby", "alpha-sapphire"))
 
 ITEMS = (

@@ -3020,6 +3020,8 @@ class MenuApp:
             return self._act_pick(action)
         if self.screen == "melhorias":
             return self._act_mel(action)
+        if self.screen == "mel3ds":
+            return self._act_mel3(action)
         if self.screen == "diag" and action in ("up", "down"):
             n = len(getattr(self, "diag_log", []))
             self.diag_top = max(0, min(max(0, n - DIAG_LOG_ROWS), getattr(self, "diag_top", 0) + (-3 if action == "up" else 3)))
@@ -4810,6 +4812,8 @@ class MenuApp:
             self._draw_games(c)
         elif self.screen == "melhorias":
             self._draw_mel(c)
+        elif self.screen == "mel3ds":
+            self._draw_mel3(c)
         elif self.screen == "together":
             together.draw(c, self.j_sel, {k: globals()[k] for k in ("BG", "PANEL", "LINE", "TEXT", "MUTED")},
                           draw_button)
@@ -4920,6 +4924,8 @@ class MenuApp:
             hint = "A mudar   B voltar"
         if self.screen == "melhorias":
             hint = self._mel_hint()
+        if self.screen == "mel3ds":
+            hint = "Cima/Baixo escolher   A preparar   B voltar"
         if self.screen == "update":
             hint = {"available": "A atualizar agora   B voltar", "running": "Não desligue o console",
                     "done": "Não desligue o console"}.get(self.upd["state"], "A verificar de novo   B voltar")
@@ -6102,6 +6108,7 @@ class MenuApp:
             self.mel.on_ready = self._mel_ready
         self.mel.t_open = time.monotonic()
         self.mel.slide = None
+        self._mel_read_games()
         self.screen = "melhorias"
         self.mel.warm()
         if not getattr(self, "_mel_baking", False):   # every page's card ready before L/R
@@ -6131,6 +6138,9 @@ class MenuApp:
             m.slide = {"from": old, "to": m.page, "dir": d, "t0": 0.0}
             self._mel_bake()
             m.slide["t0"] = time.monotonic()
+        elif action == "ok" and m.item()["id"] == "3ds-amigos" and (getattr(m, "games3", None) or {}).get("rows"):
+            self.mel3_sel, self.mel3_ask = 0, None
+            self.screen = "mel3ds"
         elif action == "ok" and not m.has_game() and m.status() == "baixar":
             pass   # nothing to prepare: the page says so
         elif action == "ok":
@@ -6259,9 +6269,130 @@ class MenuApp:
             return True, "Desfeito." + (f" Saves guardados em {kept}" if kept else "")
         self.run_bg(work)
 
+    # -- Melhorias > Pokémon de 3DS: one game or all of them ------------------------------
+    def _mel_read_games(self) -> None:
+        m = self.mel
+        if self.demo:
+            names = list(mel_mod.TITLES.values())
+            m.games3 = {"rows": [{"tid": t, "done": k < 2, "need": (150 << 20) if k < 5 else (2 << 30)}
+                                 for k, t in enumerate(names[:6])], "free": 1600 << 20, "install": 0}
+            return
+        try:
+            m.games3 = prepare3ds.games_status(prepare3ds.POKEMON)
+        except OSError:
+            m.games3 = None
+
+    def _mel3_rows(self) -> list:
+        """[(key, name, right text, colour, tids)]: "all the missing ones" first, then each game."""
+        g = getattr(self.mel, "games3", None) or {"rows": [], "free": 0, "install": 0}
+        free = g["free"] - g["install"]
+        todo = [r for r in g["rows"] if not r["done"]]
+        out = []
+        if todo:
+            need = sum(r["need"] for r in todo)
+            fits = need <= free
+            out.append(("all", f"Todos os que faltam ({len(todo)})", mel_mod.size_text(need) if fits else
+                        f"{mel_mod.size_text(need)} · não cabe", MUTED if fits else BAD, [r["tid"] for r in todo]))
+        for r in sorted(g["rows"], key=lambda r: mel_mod.TID_NAME.get(r["tid"], r["tid"])):
+            name = mel_mod.TID_NAME.get(r["tid"], r["tid"])
+            if r["done"]:
+                out.append(("done", name, "Com a melhoria", OK, []))
+            else:
+                fits = r["need"] <= free
+                out.append(("one", name, mel_mod.size_text(r["need"]) if fits else "Não cabe",
+                            MUTED if fits else BAD, [r["tid"]]))
+        return out
+
+    def _act_mel3(self, action: str) -> bool:
+        rows = self._mel3_rows()
+        n = max(1, len(rows))
+        if action == "back":
+            self.screen = "melhorias"
+        elif action == "up":
+            self.mel3_sel, self.mel3_ask = (self.mel3_sel - 1) % n, None
+        elif action == "down":
+            self.mel3_sel, self.mel3_ask = (self.mel3_sel + 1) % n, None
+        elif action == "ok" and rows:
+            key, name, right, col, tids = rows[self.mel3_sel % n]
+            if key == "done":
+                self.notify(f"{name} já tem a melhoria.", MUTED)
+                return True
+            if col == BAD:
+                g = self.mel.games3
+                self.notify(f"Não cabe: o cartão tem {mel_mod.size_text(g['free'])} livres.", BAD)
+                return True
+            ask = self.mel3_ask
+            if ask and ask[0] == key + ",".join(tids) and time.monotonic() - ask[1] < 8:
+                self.mel3_ask = None
+                self._mel3_prepare(tids)
+            else:
+                self.mel3_ask = (key + ",".join(tids), time.monotonic())
+                what = name if key == "one" else f"{len(tids)} jogos"
+                dl = "" if not self.mel.games3["install"] else f" Baixa o Pocket Native ({prepare3ds.PN_SIZE >> 20} MB)."
+                self.notify(f"Prepara {what}, usa uns {right.split(' ·')[0]}.{dl} A de novo para começar", ACCENT)
+        return True
+
+    def _mel3_prepare(self, tids) -> None:
+        m = self.mel
+
+        def work():
+            def prog(stage, frac):
+                self.notify(f"{stage}… {int(frac * 100)}%", MUTED)
+            try:
+                res = prepare3ds.prepare(tuple(tids), name=self._mel_nick(), progress=prog)
+            except prepare3ds.PrepareError as e:
+                return False, f"Não deu: {e}"
+            for it in mel_mod.ITEMS:
+                if it["id"] == "3ds-amigos":
+                    m.st[it["id"]] = {"version": it["version"], "at": time.time()}
+            mel_mod.save_state(m.st)
+            m._has.clear()
+            self._mel_read_games()
+            self.dirty = True
+            miss = f" ({len(res['skipped'])} não deu)" if res["skipped"] else ""
+            return True, f"Pronto: {len(res['built'])} jogo(s) com a melhoria{miss}."
+        self.run_bg(work)
+
+    def _draw_mel3(self, c: Canvas) -> None:
+        g = getattr(self.mel, "games3", None) or {"free": 0}
+        c.text(24, 60, "Pokémon de 3DS com amigos", 20, TEXT, BG)
+        c.text(W - 24, 64, f"{mel_mod.size_text(g['free'])} livres", 16, MUTED, BG, align="right")
+        rows = self._mel3_rows()
+        top, rh, gap = 94, 38, 4
+        visible = (H - 42 - top) // (rh + gap)
+        sel = self.mel3_sel % max(1, len(rows))
+        first = max(0, min(sel - visible + 1, len(rows) - visible)) if sel >= visible else 0
+        for k, (key, name, right, col, _t) in enumerate(rows[first:first + visible]):
+            y = top + k * (rh + gap)
+            on = first + k == sel
+            if on:
+                c.round_rect(23, y - 1, W - 46, rh + 2, ACCENT, 13)
+            c.round_rect(24, y, W - 48, rh, PANEL, 12)
+            cy = y + rh // 2
+            if key == "done":           # a filled check: this one has it
+                _disc(c, 48, cy, 11, OK)
+                for j in range(9):
+                    f_ = j / 8.0
+                    if f_ < 0.4:
+                        xx, yy = 43 + f_ / 0.4 * 3.5, cy + f_ / 0.4 * 3.5
+                    else:
+                        xx, yy = 46.5 + (f_ - 0.4) / 0.6 * 6.5, cy + 3.5 - (f_ - 0.4) / 0.6 * 8
+                    _disc(c, xx, yy, 1.2, PANEL)
+            elif key == "all":          # the list mark: three short lines
+                for j in (-5, 0, 5):
+                    c.rect(41, cy + j, 14, 2, TEXT)
+            else:                       # an empty ring: not yet
+                _disc(c, 48, cy, 11, mix(PANEL, TEXT, 0.45))
+                _disc(c, 48, cy, 9.5, PANEL)
+            text_mid(c, 72, cy, name, 16, TEXT, PANEL, max_w=W - 48 - 72 - 170)
+            text_mid(c, W - 40, cy, right, 14, col, PANEL, align="right")
+
     def _mel_hint(self) -> str:
         m = self.mel
         stt = m.status() if m else "baixar"
+        if m and m.item()["id"] == "3ds-amigos" and (getattr(m, "games3", None) or {}).get("rows"):
+            y = "Y desfazer   " if stt != "baixar" else ""
+            return f"Esq/Dir trocar   A escolher jogos   {y}B voltar"
         a = {"baixar": "A baixar   ", "atualizar": "A atualizar   ", "feito": ""}[stt]
         if stt == "baixar" and m and not m.has_game():
             a = ""
@@ -6301,6 +6432,10 @@ class MenuApp:
             label, fg, bg, btn = "Atualizar", (26, 16, 32), (243, 199, 92), "A"
         else:
             label, fg, bg, btn = "Baixar e preparar", (26, 16, 32), ACCENT, "A"
+        g3 = getattr(m, "games3", None) if it["id"] == "3ds-amigos" else None
+        if g3 and g3["rows"] and not off:   # one game or all of them, with a check on the ready ones
+            label, fg, bg, btn = "Escolher jogos", (26, 16, 32), ACCENT, "A"
+            stt = "escolher"
         f = font(16)
         bw = f.width(label) + (36 if btn else 0) + 32
         bx = (w - bw) // 2
@@ -6317,6 +6452,9 @@ class MenuApp:
             tx += 32
         text_mid(cv, tx, by + 15, label, 16, fg, bg)
         under = it["size"] if stt != "feito" else "Libera de novo quando sair uma versão nova"
+        if stt == "escolher":
+            ready = sum(1 for r in g3["rows"] if r["done"])
+            under = f"{ready} de {len(g3['rows'])} com a melhoria"
         if off:
             warn = "Você não tem nenhum desses jogos no console"
             ww = font(14).width(warn) + 22
@@ -6389,7 +6527,9 @@ class MenuApp:
 
     def _mel_card_cached(self, i: int) -> Canvas:
         m = self.mel
-        key = (i, m.status(i), m.has_game(i), BG, PANEL, ACCENT, TEXT)
+        g3 = getattr(m, "games3", None)
+        ready = sum(1 for r in g3["rows"] if r["done"]) if g3 else -1
+        key = (i, m.status(i), m.has_game(i), ready, BG, PANEL, ACCENT, TEXT)
         cache = self.__dict__.setdefault("_mel_cards", {})
         card = cache.get(key)
         if card is None:
