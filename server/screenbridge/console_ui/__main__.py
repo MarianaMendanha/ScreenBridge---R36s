@@ -36,7 +36,7 @@ from . import faces as faces_mod
 from . import together
 from . import gamemenu
 from . import melhorias as mel_mod
-from .. import prepare3ds
+from .. import prepare3ds, prepare_more
 from .. import netplay
 
 W, H = 640, 480
@@ -6121,12 +6121,18 @@ class MenuApp:
                 self._mel_confirm("ok", f"Baixa {prepare3ds.PN_URL.rsplit('/', 1)[1]} "
                                         f"({prepare3ds.PN_SIZE >> 20} MB) do GitHub oficial do Pocket Native. "
                                         "A de novo para começar", self._mel_prepare)
+            elif m.item()["id"] in self.MEL_MORE:
+                self._mel_confirm("ok", self.MEL_MORE[m.item()["id"]][0] + " A de novo para fazer",
+                                  self._mel_more_prepare)
             else:
                 self.notify("Preparar ainda não está pronto nesta versão.", MUTED)
         elif action == "y" and m.status() != "baixar":
             if m.item()["id"] in mel_mod.PN_ITEMS:
                 self._mel_confirm("y", "Desfaz: tira o Pocket Native 0.7.5; os saves dele ficam guardados. "
                                        "Y de novo para desfazer", self._mel_undo)
+            elif m.item()["id"] in self.MEL_MORE:
+                self._mel_confirm("y", self.MEL_MORE[m.item()["id"]][1] + " Y de novo para desfazer",
+                                  self._mel_more_undo)
             else:
                 self.notify("Desfazer ainda não está pronto nesta versão.", MUTED)
         self.dirty = True
@@ -6165,6 +6171,53 @@ class MenuApp:
             n = len(res["games"])
             miss = f" ({len(res['skipped'])} não deu)" if res["skipped"] else ""
             return True, f"Pronto: {n} jogo(s) com modo sem fio{miss}. Abra pelo Pocket Native."
+        self.run_bg(work)
+
+    # what A and Y say before doing it, for the improvements without a download
+    MEL_MORE = {
+        "stadium-transfer": ("Copia o cartucho e o save do seu Pokémon de Game Boy para o lado do Stadium "
+                             "e liga o Transfer Pak no RetroArch.",
+                             "Desfaz: desliga o Transfer Pak e tira as cópias; um save que o jogo mudou fica guardado."),
+        "dragons-crown-amigos": ("Põe uma linha no launcher do Dragon's Crown para o jogo em grupo achar o "
+                                 "console do seu amigo.", "Desfaz: tira essa linha do launcher."),
+    }
+
+    def _mel_more_prepare(self) -> None:
+        m = self.mel
+        it = m.item()
+
+        def work():
+            try:
+                if it["id"] == "stadium-transfer":
+                    res = prepare_more.prepare_stadium()
+                    msg = "Pronto: " + "; ".join(f"{a} com {b}" for a, b in res["linked"])
+                else:
+                    prepare_more.prepare_dragons()
+                    msg = "Pronto: o Dragon's Crown vai procurar o console do seu amigo."
+            except prepare_more.PrepareError as e:
+                return False, f"Não deu: {e}"
+            m.st[it["id"]] = {"version": it["version"], "at": time.time()}
+            mel_mod.save_state(m.st)
+            return True, msg
+        self.run_bg(work)
+
+    def _mel_more_undo(self) -> None:
+        m = self.mel
+        it = m.item()
+
+        def work():
+            try:
+                if it["id"] == "stadium-transfer":
+                    kept = prepare_more.undo_stadium()
+                    extra = f" Saves mudados guardados: {', '.join(kept)}" if kept else ""
+                else:
+                    prepare_more.undo_dragons()
+                    extra = ""
+            except prepare_more.PrepareError as e:
+                return False, f"Não deu: {e}"
+            m.st.pop(it["id"], None)
+            mel_mod.save_state(m.st)
+            return True, "Desfeito." + extra
         self.run_bg(work)
 
     def _mel_nick(self) -> str:

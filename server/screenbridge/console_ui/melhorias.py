@@ -135,7 +135,8 @@ def has_game(item: dict, owned3ds=None) -> bool:
     if i == "dragons-crown-amigos":
         return any(os.path.isdir(os.path.join(p, "dragonscrown")) for p in PORTS)
     if i == "stadium-transfer":
-        return any("stadium" in f.lower() and f.lower().endswith((".z64", ".n64", ".v64", ".zip", ".7z"))
+        # uncompressed only: the Transfer Pak cartridge goes beside the ROM (see prepare_more)
+        return any("stadium" in f.lower() and f.lower().endswith((".z64", ".n64", ".v64"))
                    for r in ROMS for f in _ls(os.path.join(r, "n64")))
     return True
 
