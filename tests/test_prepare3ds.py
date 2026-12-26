@@ -236,5 +236,27 @@ class OneShortcutTest(unittest.TestCase):
             self.assertEqual(old.read_text(), old_text)
 
 
+class GamesStatusTest(unittest.TestCase):
+    def test_ready_games_are_checked_and_the_rest_say_their_room(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            ports, base = d / "ports", d / "ports" / ".pocket-native"
+            for folder, tid in (("PokemonX3DS", "0004000000055D00"), ("Pokemon Y", "0004000000055E00")):
+                g = ports / folder / "games" / tid
+                g.mkdir(parents=True)
+                (g / "game.3ds").write_bytes(b"rom")
+            done = base / "Pocket Native" / "games" / "0004000000055D00"
+            done.mkdir(parents=True)
+            (done / "built.txt").write_text("0.7.5")
+            st = p.games_status(p.POKEMON, base=base, ports=(str(ports),))
+            rows = {r["tid"]: r for r in st["rows"]}
+            self.assertEqual(set(rows), {"0004000000055D00", "0004000000055E00"})
+            self.assertTrue(rows["0004000000055D00"]["done"])
+            self.assertEqual(rows["0004000000055D00"]["need"], 0)
+            self.assertFalse(rows["0004000000055E00"]["done"])
+            self.assertEqual(rows["0004000000055E00"]["need"], p.BUILD_ROOM)   # same card: a link
+            self.assertEqual(st["install"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
