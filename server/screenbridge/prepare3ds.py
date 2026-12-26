@@ -77,6 +77,8 @@ export ZAKURO_FAST=1 ZAKURO_KMS=${ZAKURO_KMS:-1} ZAKURO_ROOT="$root"'''
 RUN_EDITS = (
     ('export ZAKURO_FAST=1 ZAKURO_KMS=1 ZAKURO_ROOT="$root"', NOX),
     ('es=$(pgrep -f "^/usr/bin/emulationstation/emulationstation( |$)" || true)',
+     '[ -d /storage/screenbridge/server ] && (cd /storage/screenbridge/server && timeout 5 python3 -m '
+     'screenbridge.pnpeers "$root/config/settings.toml") 2>/dev/null  # ScreenBridge: friends in Passersby\n'
      '[ -f "{shim}" ] && [ "$PN_SHIM" != 0 ] && export LD_PRELOAD="{shim}"${{LD_PRELOAD:+:$LD_PRELOAD}}'
      '  # ArchR (ScreenBridge): Mali below 8 GiB\n'
      'es=$(pgrep -f "^/usr/bin/archr-launcher( |$)" || pgrep -f "^/usr/bin/emulationstation/emulationstation( |$)"'
