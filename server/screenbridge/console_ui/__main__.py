@@ -6110,6 +6110,8 @@ class MenuApp:
             m.slide = {"from": old, "to": m.page, "dir": d, "t0": 0.0}
             self._mel_bake()
             m.slide["t0"] = time.monotonic()
+        elif action == "ok" and not m.has_game() and m.status() == "baixar":
+            pass   # nothing to prepare: the page says so
         elif action == "ok":
             stt = m.status()
             if stt == "feito":
@@ -6125,6 +6127,8 @@ class MenuApp:
         m = self.mel
         stt = m.status() if m else "baixar"
         a = {"baixar": "A baixar   ", "atualizar": "A atualizar   ", "feito": ""}[stt]
+        if stt == "baixar" and m and not m.has_game():
+            a = ""
         y = "Y desfazer   " if stt != "baixar" else ""
         return f"Esq/Dir trocar   {a}{y}B voltar"
 
@@ -6139,7 +6143,8 @@ class MenuApp:
         cv.round_rect(0, 0, w, h, LINE, 16)
         cv.round_rect(1, 1, w - 2, h - 2, PANEL, 15)
         hh = mel_mod.HERO_H
-        if it["hero"] not in ("3ds",) and not it["hero"].startswith("banner:"):
+        banner = it["hero"].startswith("banner:") and (mel_mod.DATA / f"banner-{it['hero'][7:]}.png").is_file()
+        if it["hero"] != "3ds" and not banner:
             self._mel_icon_hero(cv, 1, 1, w - 2, hh, it["hero"])
         cv.rect(1, 1 + hh, w - 2, 1, LINE)
         # text block, left; button and size centred under it; all centred in the box's height
@@ -6151,7 +6156,10 @@ class MenuApp:
         for k, line in enumerate(lines):
             cv.text(x, top + 28 + k * 18, line, 14, MUTED, PANEL)
         by = top + 28 + len(lines) * 18 + 10
-        if stt == "feito":
+        off = stt == "baixar" and not m.has_game(i)
+        if off:
+            label, fg, bg, btn = "Baixar e preparar", mix(PANEL, TEXT, 0.4), mix(PANEL, TEXT, 0.1), "A"
+        elif stt == "feito":
             label, fg, bg, btn = f"Feito · versão {it['version']}", OK, mix(PANEL, OK, 0.16), None
         elif stt == "atualizar":
             label, fg, bg, btn = "Atualizar", (26, 16, 32), (243, 199, 92), "A"
@@ -6160,16 +6168,34 @@ class MenuApp:
         f = font(16)
         bw = f.width(label) + (36 if btn else 0) + 32
         bx = (w - bw) // 2
-        if stt == "feito":
-            cv.round_rect(bx - 1, by - 1, bw + 2, 32, mix(PANEL, OK, 0.55), 15)
+        if stt == "feito" or off:
+            cv.round_rect(bx - 1, by - 1, bw + 2, 32, mix(PANEL, OK if not off else TEXT, 0.55 if not off else 0.22), 15)
         cv.round_rect(bx, by, bw, 30, bg, 14)
         tx = bx + 16
-        if btn:
+        if btn and off:     # a dim A: nothing happens
+            _disc(cv, tx + 12, by + 15, 10, mix(bg, TEXT, 0.18))
+            text_mid(cv, tx + 12, by + 15, "A", 14, bg, mix(bg, TEXT, 0.18), align="center")
+            tx += 32
+        elif btn:
             draw_button(cv, tx + 12, by + 15, btn, bg)
             tx += 32
         text_mid(cv, tx, by + 15, label, 16, fg, bg)
         under = it["size"] if stt != "feito" else "Libera de novo quando sair uma versão nova"
-        text_mid(cv, w // 2, by + 30 + 12, under, 14, MUTED, PANEL, align="center")
+        if off:
+            warn = "Você não tem nenhum desses jogos no console"
+            ww = font(14).width(warn) + 22
+            wx = (w - ww) // 2
+            yc = by + 30 + 12
+            gold = (243, 199, 92)
+            for k in range(9):   # a small warning triangle, outline
+                cv.rect(int(wx + 7 - k * 0.8), yc + 4 - (8 - k), 1, 1, gold)
+                cv.rect(int(wx + 7 + k * 0.8), yc + 4 - (8 - k), 1, 1, gold)
+            cv.rect(wx, yc + 4, 15, 1, gold)
+            cv.rect(wx + 7, yc - 2, 1, 3, gold)
+            cv.rect(wx + 7, yc + 2, 1, 1, gold)
+            text_mid(cv, wx + 22, yc, warn, 14, gold, PANEL)
+        else:
+            text_mid(cv, w // 2, by + 30 + 12, under, 14, MUTED, PANEL, align="center")
         # page dots
         n = len(mel_mod.ITEMS)
         dw = sum(18 if k == i else 6 for k in range(n)) + 6 * (n - 1)
@@ -6263,7 +6289,7 @@ class MenuApp:
                 c.blit_box(X - Wc - 40 + shift, Y, sl["b"], h=Hc)
         else:
             m.slide = None
-            key = (m.page, m.status(), BG, PANEL, ACCENT, TEXT)
+            key = (m.page, m.status(), m.has_game(), BG, PANEL, ACCENT, TEXT)
             cache = self.__dict__.setdefault("_mel_cards", {})
             card = cache.get(key)
             if card is None:
@@ -6463,7 +6489,10 @@ def main(argv=None, disp=None, prepared=None) -> int:
             it = mel_mod.ITEMS[app.mel.page]
             if stt in ("feito", "atualizar"):
                 app.mel.st = {it["id"]: {"version": it["version"] if stt == "feito" else "0"}}
-            if missing:
+            if missing == "nenhum":
+                app.mel.owned = set()
+                app.mel.demo_none = True
+            elif missing:
                 app.mel.owned -= set(missing.split(","))
             app.mel.freeze = float(os.environ.get("SB_SHOT_MEL_T", "0.5"))
         if args.screen == "diag":

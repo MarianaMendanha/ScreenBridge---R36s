@@ -41,6 +41,12 @@ ITEMS = (
              "(Pocket Native 0.7.5), liga o modo sem fio e prepara os jogos que você já tem. Seus "
              "saves ficam guardados.",
      "size": "35 MB · uns 10 min"},
+    {"id": "animal-crossing-amigos", "title": "Animal Crossing com amigos", "version": "0.7.5",
+     "hero": "banner:animal-crossing",
+     "text": "Visitem a cidade um do outro no New Leaf, cada um no seu console. Usa o mesmo emulador "
+             "de 3DS dos Pokémon (uma instalação serve para os dois) e prepara o jogo que você já tem. "
+             "Seu save fica guardado.",
+     "size": "35 MB · uns 10 min"},
     {"id": "stardew-amigos", "title": "Stardew Valley com amigos", "version": "1", "hero": "banner:stardew",
      "text": "Cuidem da mesma fazenda, cada um no seu console. Instala o que falta para o Stardew rodar "
              "(o Mono do PortMaster) e, ao entrar na fazenda de um amigo, o ScreenBridge já preenche o "
@@ -62,6 +68,9 @@ ITEMS = (
      "size": "Sem download · menos de 1 min"},
 )
 
+NEW_LEAF = "0004000000086400"
+PORTS = ("/storage/roms/ports", "/roms/ports", "/storage/games-external/ports")
+ROMS = ("/storage/roms", "/roms", "/storage/games-external")
 GAME_ROOTS = ("/storage/roms/ports/*/games/{tid}", "/storage/roms/ports/*/roms/{tid}.3ds",
               "/storage/pn075/*/games/{tid}", "/roms/ports/*/games/{tid}", "/storage/games-external/ports/*/games/{tid}")
 
@@ -97,6 +106,34 @@ def owned_3ds() -> set:
         if any(glob.glob(r.format(tid=tid)) or glob.glob(r.format(tid=tid.lower())) for r in GAME_ROOTS):
             out.add(name)
     return out
+
+
+def _has_tid(tid: str) -> bool:
+    return any(glob.glob(r.format(tid=tid)) or glob.glob(r.format(tid=tid.lower())) for r in GAME_ROOTS)
+
+
+def has_game(item: dict, owned3ds=None) -> bool:
+    """At least one of the improvement's games is on this console (else it can't be prepared)."""
+    i = item["id"]
+    if i == "3ds-amigos":
+        return bool(owned_3ds() if owned3ds is None else owned3ds)
+    if i == "animal-crossing-amigos":
+        return _has_tid(NEW_LEAF)
+    if i == "stardew-amigos":
+        return any(os.path.isdir(os.path.join(p, "stardewvalley")) for p in PORTS)
+    if i == "dragons-crown-amigos":
+        return any(os.path.isdir(os.path.join(p, "dragonscrown")) for p in PORTS)
+    if i == "stadium-transfer":
+        return any("stadium" in f.lower() and f.lower().endswith((".z64", ".n64", ".v64", ".zip", ".7z"))
+                   for r in ROMS for f in _ls(os.path.join(r, "n64")))
+    return True
+
+
+def _ls(d: str) -> list:
+    try:
+        return os.listdir(d)
+    except OSError:
+        return []
 
 
 def _blend(a: bytes, b: bytes, t: float) -> bytes:
@@ -135,6 +172,7 @@ class Melhorias:
         self._busy = False
         self.on_ready = None
         self.freeze = None
+        self._has = {}
 
     # -- pictures ----------------------------------------------------------------------
     def hero(self, pair: int):
@@ -237,6 +275,12 @@ class Melhorias:
 
     def status(self, i=None) -> str:
         return status(self.item(i), self.st)
+
+    def has_game(self, i=None) -> bool:
+        it = self.item(i)
+        if it["id"] not in self._has:
+            self._has[it["id"]] = (not getattr(self, "demo_none", False)) if self.demo else has_game(it, self.owned if it["id"] == "3ds-amigos" else None)
+        return self._has[it["id"]]
 
     def fading(self, now: float) -> bool:
         """The 3DS page needs frames: in a cross-fade, or until the next one starts."""
