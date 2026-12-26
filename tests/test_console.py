@@ -631,7 +631,7 @@ class TestMenu(unittest.TestCase):
         self.app.act("tab_prev")   # wraps to the last tab: Amigos
         self.assertEqual([k for k, *_ in self.app.items()][-2:], ["f_add", "f_me"])
         self.app.act("tab_prev")
-        self.assertEqual([k for k, *_ in self.app.items()], ["update", "diag", "quit"])
+        self.assertEqual([k for k, *_ in self.app.items()], ["update", "melhorias", "diag", "quit"])
         every = {k for _n, keys in menu.TABS for k in keys}
         self.assertEqual(every, {k for k, *_ in self.app.all_items()}, "every item is in a tab")
 
