@@ -37,6 +37,72 @@ class PeersTest(unittest.TestCase):
         self.assertEqual(pnpeers.update(self.st, self.fr), ["100.64.0.9"])
         self.assertLess(self.st.read_text().index("wireless_peers"), 100)
 
+    def test_cloud_friends_get_stand_ins(self):
+        self.fr.write_text(json.dumps({"friends": {
+            "bbb": {"nick": "Luan", "host": "", "cloud": True},
+            "aaa": {"nick": "Bia", "host": "", "cloud": True},
+            "ccc": {"nick": "Teo", "host": "100.64.0.7", "cloud": True}}}))
+        self.assertEqual(pnpeers.cloud_only(self.fr), [("aaa", "127.0.0.11"), ("bbb", "127.0.0.12")])
+        self.assertEqual(pnpeers.update(self.st, self.fr), ["100.64.0.7", "127.0.0.11", "127.0.0.12"])
+
+
+class RelayTest(unittest.TestCase):
+    def test_pack_round_trip(self):
+        from screenbridge import pnrelay
+        data = bytes(range(256)) * 3
+        self.assertEqual(pnrelay.unpack(pnrelay.pack(data)), data)
+        self.assertEqual(pnrelay.unpack('{"t":"peer","here":true}')["t"], "peer")
+        self.assertIsNone(pnrelay.unpack("nope"))
+        self.assertLess(len(pnrelay.pack(b"x" * 3000)), 4096)   # the hub's message limit
+
+    def test_two_consoles_through_a_fake_hub(self):
+        """A packet sent to the stand-in port arrives at the other side's Pocket Native port."""
+        import socket
+        import threading
+        from screenbridge import pnrelay
+
+        class Pipe:   # one end of the hub session socket
+            def __init__(self):
+                self.q, self.other, self.closed = [], None, False
+                self.cv = threading.Condition()
+
+            def send_text(self, t):
+                with self.other.cv:
+                    self.other.q.append(t)
+                    self.other.cv.notify()
+
+            def recv_text(self):
+                with self.cv:
+                    while not self.q and not self.closed:
+                        self.cv.wait(0.2)
+                    return self.q.pop(0) if self.q else None
+
+            def close(self):
+                self.closed = True
+
+        a, b = Pipe(), Pipe()
+        a.other, b.other = b, a
+        game_b = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)   # stands for Pocket Native on B
+        game_b.bind(("127.0.0.1", 0))
+        game_b.settimeout(3)
+        old = pnrelay.PN_PORT
+        pnrelay.PN_PORT = game_b.getsockname()[1]
+        try:
+            la = pnrelay.Link(None, "b", "127.0.0.12", 0)
+            lb = pnrelay.Link(None, "a", "127.0.0.11", 0)
+            la.ws, lb.ws = a, b
+            for lk in (la, lb):
+                threading.Thread(target=lk.udp_to_hub, daemon=True).start()
+                threading.Thread(target=lk.hub_to_udp, daemon=True).start()
+            out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            out.sendto(b"beacon", la.udp.getsockname())
+            self.assertEqual(game_b.recvfrom(100)[0], b"beacon")
+            la.close()
+            lb.close()
+        finally:
+            pnrelay.PN_PORT = old
+            game_b.close()
+
 
 if __name__ == "__main__":
     unittest.main()

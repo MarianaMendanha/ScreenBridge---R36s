@@ -3,6 +3,9 @@ config/settings.toml). Run by its engine/run just before a game (the line prepar
 puts there the consoles of every ScreenBridge friend, plus any address the person typed by hand,
 so Passersby in the game lists the friends with no IP to type.
 
+Friends met only through the friends server (no address to send to) get a local stand-in
+address (127.0.0.11, .12...), and screenbridge.pnrelay carries their packets over the hub.
+
     python3 -m screenbridge.pnpeers <settings.toml>
 """
 
@@ -42,6 +45,18 @@ def friend_hosts(path: Path = FRIENDS) -> list:
     return out
 
 
+def cloud_only(path: Path = FRIENDS) -> list:
+    """Friends with no plain address but known to the friends server: [(id, stand-in)]."""
+    from .pnrelay import stand_in
+    try:
+        d = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    ids = sorted(fid for fid, f in (d.get("friends") or {}).items()
+                 if f.get("cloud") and not _addr(f.get("host", "")))
+    return [(fid, stand_in(i + 1)) for i, fid in enumerate(ids[:8])]
+
+
 def current_peers(text: str) -> list:
     m = re.search(r"^\s*wireless_peers\s*=\s*(\[.*?\])\s*$", text, re.M)
     if not m:
@@ -65,7 +80,8 @@ def update(settings: Path, friends: Path = FRIENDS) -> list:
     now = current_peers(text)
     # anything in the file now that we did not add was typed by the person
     manual = [p for p in now if p not in m.get("added", [])] or m.get("manual", [])
-    added = [h for h in friend_hosts(friends) if h not in manual]
+    relayed = cloud_only(friends)
+    added = [h for h in friend_hosts(friends) + [a for _, a in relayed] if h not in manual]
     peers = manual + added
     if peers != now or "local_wireless = true" not in text:
         settings.parent.mkdir(parents=True, exist_ok=True)
@@ -83,6 +99,14 @@ def main(argv=None) -> int:
         print("wireless_peers:", ", ".join(update(Path(argv[0]))) or "(nenhum)")
     except Exception as e:  # noqa: BLE001  never stop the game from opening
         print("pnpeers:", e)
+    try:
+        from . import pnrelay
+        pairs = cloud_only()
+        if pairs and sys.platform.startswith("linux"):
+            pnrelay.start(pairs)
+            print("pnrelay:", ", ".join(f"{a}" for _, a in pairs))
+    except Exception as e:  # noqa: BLE001
+        print("pnrelay:", e)
     return 0
 
 
