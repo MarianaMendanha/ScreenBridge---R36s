@@ -16,8 +16,14 @@ NOTE = "/tmp/screenbridge-remote-note"
 DEFAULT = "Testes do Claude rodando no console"
 
 
+STALE = 15 * 60   # a sign nobody refreshed for this long is left over (a helper that died)
+
+
 def read(path: str = NOTE) -> str:
     try:
+        import time
+        if time.time() - os.path.getmtime(path) > STALE:
+            return ""
         with open(path, encoding="utf-8") as f:
             return f.read(120).strip()
     except OSError:

@@ -63,11 +63,30 @@ NETPLAY = {"key": "cable", "title": "Cada um no seu console", "chip": "amigo com
            "text": "Sem atraso de imagem. O amigo precisa ter o mesmo arquivo; o jogo e o save são os seus."}
 
 
+# Animal Crossing (Melhorias): its own shortcut opens the copy that draws every frame (0.6.5),
+# this one the copy with local wireless (0.7.5) to visit a friend's town. Same save.
+VISIT = {"key": "visit", "title": "Visitar ilha dos amigos", "chip": "amigo com o próprio save", "icon": "people",
+         "rgb": (183, 148, 255),
+         "text": "Abre a versão com modo sem fio. Cada um no seu console, pela estação de trem."}
+
+
+def visit_path(g: dict) -> str:
+    """The "visit friends" launcher of a port shortcut, if Melhorias made one (prepare3ds)."""
+    path = (g or {}).get("path") or ""
+    if not path.endswith(".sh"):
+        return ""
+    import os
+    p = os.path.join(os.path.dirname(path), ".pocket-native", "visitar", os.path.basename(path))
+    return p if os.path.isfile(p) else ""
+
+
 def play_cards(g: dict) -> tuple:
     """The cards of "how to play" for g. Game Boy / Color: the cable comes second, after
     Jogar sozinho, and the other ways stay (her order). Other link games: two consoles only.
     Ports run only here: a friend plays watching this screen. One player: nothing to share."""
     g = g or {}
+    if visit_path(g):
+        return (PLAY[0], VISIT)
     from ..netplay import cable_ok, netplay_ok, wireless_ok
     system = g.get("system")
     if wireless_ok(system, g.get("name", "")):   # one player on screen; trades over the adapter

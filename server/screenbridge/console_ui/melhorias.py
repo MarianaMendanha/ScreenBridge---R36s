@@ -36,12 +36,12 @@ TITLES = {"x": "0004000000055D00", "y": "0004000000055E00", "sun": "000400000016
 PAIRS = (("x", "y"), ("sun", "moon"), ("ultra-sun", "ultra-moon"), ("omega-ruby", "alpha-sapphire"))
 
 ITEMS = (
-    {"id": "3ds-amigos", "title": "Pokémon de 3DS com amigos", "version": "0.7.5", "hero": "3ds",
+    {"id": "3ds-amigos", "title": "Pokémon de 3DS com amigos", "version": "0.7.5.1", "hero": "3ds",
      "text": "Troque e batalhe nos Pokémon de 3DS, cada um no seu console. Atualiza o emulador "
              "(Pocket Native 0.7.5), liga o modo sem fio e prepara os jogos que você já tem. Seus "
              "saves ficam guardados.",
      "size": "35 MB · uns 10 min"},
-    {"id": "animal-crossing-amigos", "title": "Animal Crossing com amigos", "version": "0.7.5",
+    {"id": "animal-crossing-amigos", "title": "Animal Crossing com amigos", "version": "0.7.5.1",
      "hero": "banner:animal-crossing",
      "text": "Visitem a cidade um do outro no New Leaf, cada um no seu console. Usa o mesmo emulador "
              "de 3DS dos Pokémon (uma instalação serve para os dois) e prepara o jogo que você já tem. "

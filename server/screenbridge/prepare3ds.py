@@ -37,11 +37,28 @@ PORTS = ("/storage/roms/ports", "/roms/ports", "/storage/games-external/ports")
 
 
 
-# 0.7.5 builds a shader it has not seen while the game goes on and leaves out what
-# uses it meanwhile, so objects flicker until it is built (Animal Crossing, 26/12).
-# Building it first costs a short pause instead.
-SYNC_SHADERS = ("export ZAKURO_SYNC_SHADERS=${ZAKURO_SYNC_SHADERS:-1}"
-                "  # build each shader before drawing with it, nothing missing while it builds")
+# 0.7.5 on the Mali-G31 builds shaders in parts and joins them when drawing: what is not
+# joined yet is left out and the game flickers (Animal Crossing, 26/12/2026). The shim makes
+# it link whole programs and prepare them all before play (its "Preparing shaders" screen,
+# about 45-60 min the first time), as 0.6.5 did; the old marks that say they are prepared go.
+# With frames skipped (0.7.5's default on small handhelds) the late passes of a frame (object
+# shadows, doors, speech bubbles, the clock) come and go. Animal Crossing runs at 94-99% with none
+# skipped once its shaders are whole, so its launcher turns skipping off.
+NO_FRAMESKIP = ("export ZAKURO_FRAMESKIP=${ZAKURO_FRAMESKIP:-0}"
+                "  # no skipped frames: shadows, doors, bubbles and the clock flickered")
+
+
+def _cache_dir() -> Path:
+    return Path(os.environ.get("XDG_CACHE_HOME") or Path(os.environ.get("HOME") or "/storage") / ".cache")
+
+
+def forget_prepared(app: Path, tid: str) -> None:
+    """Pocket Native prepares this game's shaders again at its next start."""
+    _unlink(app / "saves" / tid / "shaders-built.txt")
+    for mark in (_cache_dir() / "zakuro" / "gles").glob("*.precached"):
+        _unlink(mark)
+
+
 _EMPTY_HASH = "cbf29ce484222325"  # 0.7.5's extra key field when it is empty (FNV-1a basis)
 
 
@@ -84,6 +101,13 @@ def carry_shaders(port_data: Path, pn_data: Path) -> int:
                 shutil.copyfile(f, vdst / f.name)
     return len(added)
 
+def _text(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
 def _unlink(path) -> None:
     """Path.unlink(missing_ok=True) for Python 3.7 (the console may have it)."""
     try:
@@ -106,6 +130,14 @@ FREE_NEEDED = 400 << 20        # unpacked app (~120 MB) + builds; the ROMs are h
 POKEMON = ("0004000000055D00", "0004000000055E00", "0004000000164800", "0004000000175E00",
            "00040000001B5000", "00040000001B5100", "000400000011C400", "000400000011C500")
 NEW_LEAF = ("0004000000086400",)
+# Animal Crossing keeps two copies (26/12/2026): 0.7.5 visits friends but flickers (shadows,
+# bubbles, the clock come and go: a 0.7.x bug, not shaders or a speedup), 0.6.5 has no
+# wireless but draws every frame whole. The port's own shortcut stays on its 0.6.5 and
+# ScreenBridge's "Visitar ilha dos amigos" opens 0.7.5 (.pocket-native/visitar/<the shortcut>);
+# both copy the newer save over the other first.
+TWO_COPIES = NEW_LEAF
+VISIT = " (visitar amigos)"
+SYNC_SRC = Path(__file__).resolve().parent / "data" / "melhorias" / "sync-save.sh"
 
 
 class PrepareError(Exception):
@@ -248,11 +280,11 @@ def prepare(tids, name: str = "", progress=lambda stage, frac: None, base: Path 
         man = read_manifest(base) or {"version": PN_VERSION, "made": False, "games": []}
     engine = app / "engine"
     run = engine / "run"
+    shim_dst = base / "shim" / "liblowhole.so"     # every time: an update brings a newer one
+    shim_dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(SHIM_SRC, shim_dst)
     if not (engine / "run.original").exists():
         orig = run.read_text(encoding="utf-8")
-        shim_dst = base / "shim" / "liblowhole.so"
-        shim_dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(SHIM_SRC, shim_dst)
         patched = patch_run(orig, str(shim_dst))
         (engine / "run.original").write_text(orig, encoding="utf-8")
         run.write_text(patched, encoding="utf-8")
@@ -300,17 +332,80 @@ def prepare(tids, name: str = "", progress=lambda stage, frac: None, base: Path 
         carry_shaders(sources[tid].parent / "data", app / "saves" / tid)
     root = Path(ports[0]) if ports is not PORTS else _ports_root(ports)
     launchers = set(man.get("launchers", []))
+    repointed = dict(man.get("repointed", {}))
+    whole = set(man.get("whole_shaders", []))
     for tid in set(built) | set(t for t in sources if t not in todo):
+        if tid not in whole:
+            forget_prepared(app, tid)
+            whole.add(tid)
+        extra = NO_FRAMESKIP + "\n" if tid in NEW_LEAF else ""
+        body = f'#!/bin/bash\n{MARK}\n{extra}exec bash "{app}/engine/run" {tid}\n'
+        # one entry per game: the port's own shortcut (its name) now opens 0.7.5; the old
+        # one is kept beside the app and comes back on undo. A port's shortcut names its
+        # folder ("PokemonX3DS/run.sh") or says pocket-native.
+        port = tid in sources and sources[tid].parent.parent.parent.name
+        olds = [sh for sh in sorted(root.glob("*.sh"))
+                if MARK not in _text(sh) and tid in _text(sh)
+                and ("pocket-native" in _text(sh).lower() or (port and f"{port}/" in _text(sh)))]
+        for sh in olds:
+            keep = base / "atalhos-originais" / sh.name
+            keep.parent.mkdir(parents=True, exist_ok=True)
+            if not keep.exists():
+                shutil.copy2(sh, keep)
+            repointed[str(sh)] = str(keep)
+        if tid in TWO_COPIES and tid in sources:
+            sync = base / "sync-save.sh"
+            shutil.copyfile(SYNC_SRC, sync)
+            mine = [Path(x) for x in set(repointed) if tid in _text(Path(x))]
+            for sh in mine:
+                keep = Path(repointed[str(sh)])
+                if not keep.is_file():
+                    continue
+                pair = (f'bash "{sync}" "{sources[tid].parent / "data" / "user"}" '
+                        f'"{app / "saves" / tid / "user"}"\n')
+                orig = re.sub(r"^#!.*\n", "", _text(keep))
+                solo = f"#!/bin/bash\n{MARK} (0.6.5 sem piscar; o mesmo save do Visitar ilha dos amigos)\n{pair}{orig}"
+                visit = base / "visitar" / sh.name     # ScreenBridge's "Visitar ilha dos amigos"
+                visit.parent.mkdir(parents=True, exist_ok=True)
+                _unlink(sh.with_name(sh.stem + VISIT + ".sh"))   # not a second entry in Ports
+                vbody = f"#!/bin/bash\n{MARK}\n{pair}{extra}exec bash \"{app}/engine/run\" {tid}\n"
+                for path, text in ((sh, solo), (visit, vbody)):
+                    if _text(path) != text:
+                        path.write_text(text, encoding="utf-8")
+                        os.chmod(path, 0o755)
+                launchers.add(str(visit))
+            if mine:
+                visits = {str(base / "visitar" / x.name) for x in mine}
+                for x in list(launchers):   # a "(com amigos)" one from 0.2.50 goes
+                    if x not in visits and x not in repointed and tid in _text(Path(x)) \
+                            and MARK in _text(Path(x)):
+                        _unlink(Path(x))
+                        launchers.discard(x)
+                continue
+        for sh in olds:
+            sh.write_text(body, encoding="utf-8")
+            os.chmod(sh, 0o755)
+        mine = [Path(x) for x in launchers | set(repointed) if tid in _text(Path(x))]
+        if olds or any(str(x) in repointed for x in mine):
+            for x in mine:              # a "(com amigos)" one from 0.2.50 goes: one entry per game
+                if str(x) not in repointed and MARK in _text(x):
+                    _unlink(x)
+                    launchers.discard(str(x))
+                elif str(x) in repointed and MARK in _text(x) and _text(x) != body:
+                    x.write_text(body, encoding="utf-8")    # an update brings the current launcher
+            continue
         try:
             nm = (app / "games" / tid / "name.txt").read_text(encoding="utf-8").strip().splitlines()[0]
         except (OSError, IndexError):
             nm = tid
         nm = re.sub(r'[\\/:*?"<>|]', "", nm)[:60] or tid
-        sh = root / f"{nm} (com amigos).sh"
-        if not sh.exists() or MARK in sh.read_text(encoding="utf-8", errors="replace"):
-            sh.write_text(f'#!/bin/bash\n{MARK}\n{SYNC_SHADERS}\nexec bash "{app}/engine/run" {tid}\n', encoding="utf-8")
+        sh = next((x for x in mine if MARK in _text(x)), root / f"{nm}.sh")
+        if not sh.exists() or MARK in _text(sh):
+            sh.write_text(body, encoding="utf-8")
             os.chmod(sh, 0o755)
             launchers.add(str(sh))
+    man["whole_shaders"] = sorted(whole)
+    man["repointed"] = repointed
     man["launchers"] = sorted(launchers)
     man["games"] = sorted(set(man.get("games", [])) | set(built) | set(t for t in sources if t not in todo))
     manifest_path(base).write_text(json.dumps(man, indent=1), encoding="utf-8")
@@ -332,6 +427,12 @@ def undo(base: Path = BASE) -> Path | None:
         try:
             if MARK in Path(sh).read_text(encoding="utf-8", errors="replace"):
                 Path(sh).unlink()
+        except OSError:
+            pass
+    for sh, keep in man.get("repointed", {}).items():   # the ports' own shortcuts come back
+        try:
+            if Path(keep).is_file() and (not Path(sh).exists() or MARK in _text(Path(sh))):
+                shutil.copy2(keep, sh)
         except OSError:
             pass
     if man.get("made"):
