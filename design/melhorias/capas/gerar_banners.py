@@ -74,3 +74,30 @@ def stadium():
 for n, f in [("stardew", stardew), ("dragons-crown", dragons), ("pokemon-stadium", stadium)]:
     open(f"/home/user/covers/banner-{n}.svg", "w").write(f())
 print("ok")
+
+def town(autumn=False, sub="3DS · visitar amigos"):
+    random.seed(12)
+    defs = '''<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8fd4ff"/><stop offset="1" stop-color="#e6f7ff"/></linearGradient>'''
+    clouds = "".join(f'<g fill="#fff"><ellipse cx="{x}" cy="{y}" rx="40" ry="14"/><ellipse cx="{x+26}" cy="{y-9}" rx="26" ry="14"/></g>' for x, y in [(470, 50), (700, 70), (820, 40)])
+    ground = '<path d="M-10,140 Q440,120 890,140 L890,300 L-10,300 Z" fill="#8ed46a"/><path d="M-10,180 Q440,160 890,180 L890,300 L-10,300 Z" fill="#7cc65a"/>'
+    river = '<path d="M600,300 Q640,230 720,200 T900,170 L900,196 Q800,214 750,230 T650,300 Z" fill="#6ac8f0"/><path d="M690,220 l20,-6 M760,204 l18,-4 M640,270 l14,-8" stroke="#fff" stroke-width="2" opacity=".7"/>'
+    bridge = '<path d="M684,248 Q716,226 748,236" fill="none" stroke="#b8865a" stroke-width="10" stroke-linecap="round"/>'
+    path = '<path d="M440,300 Q420,240 440,200 Q470,170 520,160" fill="none" stroke="#f0dca8" stroke-width="34" stroke-linecap="round"/>'
+    def house(x, y, wall, roof, s=1):
+        return f'<g transform="translate({x},{y}) scale({s})"><rect x="0" y="20" width="70" height="46" rx="4" fill="{wall}"/><path d="M-8,24 L35,-8 L78,24 Z" fill="{roof}"/><rect x="28" y="38" width="16" height="28" rx="6" fill="#8a5a3a"/><rect x="8" y="32" width="14" height="12" rx="2" fill="#bfe8ff"/><rect x="50" y="32" width="14" height="12" rx="2" fill="#bfe8ff"/></g>'
+    houses = house(150, 110, "#fff2d8", "#e86a5a", .9) + house(270, 96, "#f4f0ff", "#5a8ae8", .8) + house(560, 92, "#fff8e0", "#4ab86a", .8)
+    tree = '''<g transform="translate(500,64)"><rect x="-8" y="70" width="16" height="70" rx="4" fill="#8a5a3a"/>
+<circle cx="0" cy="40" r="52" fill="#3f9a4a"/><circle cx="-36" cy="64" r="34" fill="#4aa856"/><circle cx="38" cy="62" r="36" fill="#4aa856"/><circle cx="0" cy="12" r="30" fill="#55b862"/>
+<circle cx="-20" cy="40" r="5" fill="#ff7a6a"/><circle cx="22" cy="30" r="5" fill="#ff7a6a"/><circle cx="8" cy="66" r="5" fill="#ff7a6a"/></g>'''
+    lamps = "".join(f'<g><rect x="{x}" y="150" width="4" height="54" fill="#3a3a4a"/><circle cx="{x+2}" cy="148" r="8" fill="#fff2b0" stroke="#3a3a4a" stroke-width="2"/></g>' for x in (420, 600))
+    flowers = "".join(f'<circle cx="{random.uniform(0,W):.0f}" cy="{random.uniform(200,295):.0f}" r="{random.uniform(3,5):.1f}" fill="{random.choice(["#ff7aa8","#ffd36a","#fff","#b07aff","#ff6a5a"])}"/>' for _ in range(70))
+    bushes = "".join(f'<ellipse cx="{x}" cy="{y}" rx="26" ry="16" fill="#3f9a4a"/>' for x, y in [(90, 196), (230, 186), (610, 180), (820, 210)])
+    body = f'<rect width="{W}" height="{H}" fill="url(#sky)"/>{clouds}{ground}{river}{bridge}{path}{houses}{bushes}{tree}{lamps}{flowers}{label("Animal Crossing", sub)}'
+    if autumn:
+        for a, b in [("#8ed46a","#d8b45a"),("#7cc65a","#c9a04a"),("#3f9a4a","#d0602a"),("#4aa856","#e07a2a"),("#55b862","#f0a03a"),("#8fd4ff","#ffcf9a"),("#e6f7ff","#fff2dc")]:
+            body = body.replace(a, b)
+    return svg(defs.replace("#8fd4ff","#ffcf9a").replace("#e6f7ff","#fff2dc") if autumn else defs, body)
+
+open("/home/user/covers/banner-animal-crossing.svg", "w").write(town())
+open("/home/user/covers/banner-animal-crossing-gc.svg", "w").write(town(True, "GameCube · viajar"))
+print("ok-town")
