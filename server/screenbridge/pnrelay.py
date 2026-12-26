@@ -6,7 +6,7 @@ Native. Each console runs the game itself; only the wireless packets travel.
 
     python3 -m screenbridge.pnrelay FRIEND_ID:127.0.0.N [...]
 
-Linux: an OUTPUT DNAT rule (tagged "screenbridge-pn") sends 127.0.0.N:24880 to this process
+Linux: an OUTPUT DNAT rule (no comment match: ArchR's kernel lacks it) sends 127.0.0.N:24880 to this process
 on 127.0.0.1:24890+; its answers go back to Pocket Native through the same conntrack entry,
 so they arrive from 127.0.0.N:24880. The rules go away when the game closes.
 """
@@ -24,7 +24,6 @@ import time
 
 PN_PORT = 24880
 FIRST_LOCAL = 24890
-TAG = "screenbridge-pn"
 LOG = "/tmp/pnrelay.log"
 
 
@@ -42,7 +41,7 @@ def _log(msg: str) -> None:
 
 def nat(add: bool, addr: str, port: int) -> None:
     rule = ["-t", "nat", "OUTPUT", "-d", addr, "-p", "udp", "--dport", str(PN_PORT),
-            "-m", "comment", "--comment", TAG, "-j", "DNAT", "--to-destination", f"127.0.0.1:{port}"]
+            "-j", "DNAT", "--to-destination", f"127.0.0.1:{port}"]
     if add:
         nat(False, addr, port)          # never twice
         subprocess.run(["iptables", "-t", "nat", "-A"] + rule[2:], stderr=subprocess.DEVNULL)
