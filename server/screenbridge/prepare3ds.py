@@ -222,6 +222,20 @@ def _free(path: Path) -> int:
 BUILD_ROOM = 150 << 20    # what one game's build leaves on the card, about
 
 
+def _can_link(d: Path) -> bool:
+    """Hard links work here (ext4 yes; the FAT/exFAT roms card no: the game is copied)."""
+    a, b = d / ".sb-linktest", d / ".sb-linktest2"
+    try:
+        a.write_bytes(b"")
+        os.link(a, b)
+        return True
+    except OSError:
+        return False
+    finally:
+        _unlink(a)
+        _unlink(b)
+
+
 def games_status(tids=POKEMON, base: Path = BASE, ports=PORTS) -> dict:
     """For the Melhorias list: each game this console has, whether 0.7.5 already has it, and
     the room preparing it would take (a copy when the port is on another partition)."""
@@ -233,6 +247,7 @@ def games_status(tids=POKEMON, base: Path = BASE, ports=PORTS) -> dict:
         dev = os.stat(base if base.exists() else base.parent).st_dev
     except OSError:
         dev = None
+    links = _can_link(base if base.exists() else base.parent)   # FAT/exFAT cards: always a copy
     rows = []
     for tid, src in sources.items():
         done = (app / "games" / tid / "title.so").exists() or (app / "games" / tid / "built.txt").exists()
@@ -240,7 +255,7 @@ def games_status(tids=POKEMON, base: Path = BASE, ports=PORTS) -> dict:
         if not done:
             need = BUILD_ROOM
             try:
-                if dev is None or os.stat(src).st_dev != dev:
+                if not links or dev is None or os.stat(src).st_dev != dev:
                     need += src.stat().st_size + (100 << 20)
             except OSError:
                 pass

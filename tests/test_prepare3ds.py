@@ -256,6 +256,10 @@ class GamesStatusTest(unittest.TestCase):
             self.assertFalse(rows["0004000000055E00"]["done"])
             self.assertEqual(rows["0004000000055E00"]["need"], p.BUILD_ROOM)   # same card: a link
             self.assertEqual(st["install"], 0)
+            with mock.patch.object(p, "_can_link", return_value=False):   # exFAT: a copy of the game
+                st = p.games_status(p.POKEMON, base=base, ports=(str(ports),))
+            need = {r["tid"]: r["need"] for r in st["rows"]}["0004000000055E00"]
+            self.assertEqual(need, p.BUILD_ROOM + 3 + (100 << 20))
 
 
 if __name__ == "__main__":
