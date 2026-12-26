@@ -196,15 +196,14 @@ class OneShortcutTest(unittest.TestCase):
             self.assertIn("sync-save.sh", text)
             self.assertIn("pocket-native jogos/run.sh", text)
             self.assertNotIn("engine/run", text)
-            visit = ports / "Animal croising (visitar amigos).sh"   # 0.7.5, to visit friends
+            visit = base / "visitar" / "Animal croising.sh"   # 0.7.5: ScreenBridge's "Visitar ilha dos amigos"
             vtext = visit.read_text()
             self.assertIn("sync-save.sh", vtext)
             self.assertIn("ZAKURO_FRAMESKIP=${ZAKURO_FRAMESKIP:-0}", vtext)
             self.assertNotIn("ZAKURO_SYNC_SHADERS", vtext)
             self.assertTrue((base / "sync-save.sh").is_file())
             self.assertFalse(leftover.exists())
-            self.assertEqual(sorted(x.name for x in ports.glob("*.sh")),
-                             ["Animal croising (visitar amigos).sh", "Animal croising.sh"])
+            self.assertEqual(sorted(x.name for x in ports.glob("*.sh")), ["Animal croising.sh"])
             p.undo(base)
             self.assertEqual(old.read_text(), old_text)
             self.assertFalse(visit.exists())

@@ -132,8 +132,9 @@ POKEMON = ("0004000000055D00", "0004000000055E00", "0004000000164800", "00040000
 NEW_LEAF = ("0004000000086400",)
 # Animal Crossing keeps two copies (26/12/2026): 0.7.5 visits friends but flickers (shadows,
 # bubbles, the clock come and go: a 0.7.x bug, not shaders or a speedup), 0.6.5 has no
-# wireless but draws every frame whole. The port's own shortcut stays on its 0.6.5 and a
-# "(visitar amigos)" one opens 0.7.5; both copy the newer save over the other first.
+# wireless but draws every frame whole. The port's own shortcut stays on its 0.6.5 and
+# ScreenBridge's "Visitar ilha dos amigos" opens 0.7.5 (.pocket-native/visitar/<the shortcut>);
+# both copy the newer save over the other first.
 TWO_COPIES = NEW_LEAF
 VISIT = " (visitar amigos)"
 SYNC_SRC = Path(__file__).resolve().parent / "data" / "melhorias" / "sync-save.sh"
@@ -363,20 +364,18 @@ def prepare(tids, name: str = "", progress=lambda stage, frac: None, base: Path 
                 pair = (f'bash "{sync}" "{sources[tid].parent / "data" / "user"}" '
                         f'"{app / "saves" / tid / "user"}"\n')
                 orig = re.sub(r"^#!.*\n", "", _text(keep))
-                solo = f"#!/bin/bash\n{MARK} (0.6.5 sem piscar, o mesmo save do{VISIT})\n{pair}{orig}"
-                visit = sh.with_name(sh.stem + VISIT + ".sh")
+                solo = f"#!/bin/bash\n{MARK} (0.6.5 sem piscar; o mesmo save do Visitar ilha dos amigos)\n{pair}{orig}"
+                visit = base / "visitar" / sh.name     # ScreenBridge's "Visitar ilha dos amigos"
+                visit.parent.mkdir(parents=True, exist_ok=True)
+                _unlink(sh.with_name(sh.stem + VISIT + ".sh"))   # not a second entry in Ports
                 vbody = f"#!/bin/bash\n{MARK}\n{pair}{extra}exec bash \"{app}/engine/run\" {tid}\n"
                 for path, text in ((sh, solo), (visit, vbody)):
                     if _text(path) != text:
                         path.write_text(text, encoding="utf-8")
                         os.chmod(path, 0o755)
                 launchers.add(str(visit))
-                for ext in (".jpg", ".png"):        # the cover, under the new name
-                    cover = root / "media" / "images" / (sh.stem + ext)
-                    if cover.is_file() and not cover.with_name(visit.stem + ext).exists():
-                        shutil.copyfile(cover, cover.with_name(visit.stem + ext))
             if mine:
-                visits = {str(x.with_name(x.stem + VISIT + ".sh")) for x in mine}
+                visits = {str(base / "visitar" / x.name) for x in mine}
                 for x in list(launchers):   # a "(com amigos)" one from 0.2.50 goes
                     if x not in visits and x not in repointed and tid in _text(Path(x)) \
                             and MARK in _text(Path(x)):

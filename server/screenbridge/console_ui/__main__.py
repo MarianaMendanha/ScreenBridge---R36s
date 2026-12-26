@@ -3682,7 +3682,7 @@ class MenuApp:
     def open_play(self, g) -> bool:
         """A on a game: one player opens it now; more players choose how to play first."""
         top = min(int(g.get("players") or 0), 4)
-        if top < 2:
+        if top < 2 and not gamemenu.visit_path(g):
             return self._play_solo(g)
         self.gp_game, self.screen, self.dirty = g, "gplay", True
         self.gp_sel = 1 if self.online_friends_n() else 0
@@ -3712,6 +3712,8 @@ class MenuApp:
             self.screen = "games"
             if key == "solo":
                 return self._play_solo(g)
+            if key == "visit":
+                return self._play_solo(dict(g, path=gamemenu.visit_path(g)))
             if key == "cable":
                 self._cable(g)
                 return True

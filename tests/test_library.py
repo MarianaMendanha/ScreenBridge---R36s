@@ -717,3 +717,30 @@ def controller():
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VisitFriendsTest(unittest.TestCase):
+    """Animal Crossing: its shortcut opens 0.6.5, "Visitar ilha dos amigos" the 0.7.5 copy."""
+
+    def test_a_asks_solo_or_visit_and_visit_opens_the_other_launcher(self):
+        with tempfile.TemporaryDirectory() as d:
+            sh = Path(d) / "Animal croising.sh"
+            sh.write_text("#!/bin/bash\n")
+            visit = Path(d) / ".pocket-native" / "visitar" / "Animal croising.sh"
+            visit.parent.mkdir(parents=True)
+            visit.write_text("#!/bin/bash\n")
+            g = {"path": str(sh), "system": "ports", "name": "Animal croising", "players": 1}
+            from screenbridge.console_ui import gamemenu
+            self.assertEqual([c["key"] for c in gamemenu.play_cards(g)], ["solo", "visit"])
+            a = menu.MenuApp(controller(), demo=True)
+            a.demo = False
+            a.open_play(g)
+            self.assertEqual(a.screen, "gplay")
+            a.draw(Canvas(menu.W, menu.H))
+            a.gp_sel = 1
+            with mock.patch.object(menu.library, "can_launch", return_value=True):
+                self.assertFalse(a.act("ok"))
+            self.assertEqual(a.launch["path"], str(visit))
+            sh2 = Path(d) / "Cuphead.sh"
+            sh2.write_text("#!/bin/bash\n")
+            self.assertEqual(gamemenu.visit_path({"path": str(sh2)}), "")
