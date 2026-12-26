@@ -1,0 +1,128 @@
+"""Melhorias > 3DS com amigos: the ArchR edits to Pocket Native's run script, settings, games found, undo."""
+import io
+import hashlib
+import os
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
+
+from screenbridge import prepare3ds as p  # noqa: E402
+
+RUN = """#!/bin/bash
+root="$dir/.."
+export ZAKURO_FAST=1 ZAKURO_KMS=1 ZAKURO_ROOT="$root"
+es=$(pgrep -f "^/usr/bin/emulationstation/emulationstation( |$)" || true)
+[ -n "$es" ] && kill -STOP $es
+if systemctl is-active -q sway.service 2>/dev/null && command -v chvt >/dev/null; then
+    chvt 12
+fi
+exec "$dir/pocket-native" "$@"
+"""
+
+
+class RunPatchTest(unittest.TestCase):
+    def test_edits(self):
+        out = p.patch_run(RUN, "/storage/pocket-native/shim/liblowhole.so")
+        self.assertIn('LD_PRELOAD="/storage/pocket-native/shim/liblowhole.so"${LD_PRELOAD:+:$LD_PRELOAD}', out)
+        self.assertIn("archr-launcher", out)
+        self.assertIn('if { [ -n "$PN_VT" ]', out)
+        self.assertIn("pocket-native-nox11", out)
+        self.assertNotIn("{shim}", out)
+        self.assertTrue(out.endswith('exec "$dir/pocket-native" "$@"\n'))
+
+    def test_other_version_refused(self):
+        with self.assertRaises(p.PrepareError):
+            p.patch_run(RUN.replace("ZAKURO_KMS=1", "ZAKURO_KMS=2"), "/x.so")
+
+
+class SettingsTest(unittest.TestCase):
+    def test_set_and_add(self):
+        old = 'name = "Luan"\nlocal_wireless = false\n\n[mapping]\na = 1\n'
+        out = p.set_settings(old, {"local_wireless": True, "wireless_port": 24880, "name": "Mari"})
+        self.assertIn("local_wireless = true", out)
+        self.assertIn('name = "Mari"', out)
+        self.assertLess(out.index("wireless_port = 24880"), out.index("[mapping]"))
+        self.assertIn("a = 1", out)
+
+    def test_empty(self):
+        self.assertEqual(p.set_settings("", {"local_wireless": True}), "local_wireless = true\n")
+
+
+class FindTest(unittest.TestCase):
+    def test_finds_ports_game(self):
+        with tempfile.TemporaryDirectory() as d:
+            g = Path(d, "PokemonX3DS", "games", "0004000000055D00")
+            g.mkdir(parents=True)
+            (g / "game.3ds").write_bytes(b"x")
+            got = p.find_sources(p.POKEMON + p.NEW_LEAF, ports=(d,))
+            self.assertEqual(list(got), ["0004000000055D00"])
+
+    def test_none(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(p.PrepareError):
+                p.prepare(p.NEW_LEAF, base=Path(d, "pn"), ports=(d,))
+
+
+class _Resp(io.BytesIO):
+    headers = {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+class PrepareUndoTest(unittest.TestCase):
+    def test_install_build_undo(self):
+        with tempfile.TemporaryDirectory() as d:
+            ports = Path(d, "ports")
+            g = ports / "PokemonY3DS" / "games" / "0004000000055E00"
+            (g / "data" / "user" / "savedata").mkdir(parents=True)
+            (g / "data" / "user" / "savedata" / "main").write_bytes(b"save")
+            (g / "game.3ds").write_bytes(b"rom")
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as z:
+                z.writestr("Pocket Native/engine/run", RUN)
+                z.writestr("Pocket Native/engine/tools/3dsrecomp", "#!/bin/sh\n")
+            data = buf.getvalue()
+            base = Path(d, "pn")
+
+            def fake_build(cmd, **kw):
+                app, tid = Path(cmd[3]), Path(cmd[4]).stem
+                (app / "games" / tid).mkdir(parents=True)
+                (app / "games" / tid / "built.txt").write_text("0.7.5")
+                (app / "games" / tid / "name.txt").write_text("Pokémon Y\n", encoding="utf-8")
+                return mock.Mock(returncode=0, stdout=b"")
+
+            with mock.patch.object(p, "PN_SIZE", len(data)), \
+                    mock.patch.object(p, "PN_SHA256", hashlib.sha256(data).hexdigest()), \
+                    mock.patch.object(p, "FREE_NEEDED", 0), \
+                    mock.patch.object(p.subprocess, "run", side_effect=fake_build), \
+                    mock.patch.object(p.shutil, "which", return_value=None):
+                res = p.prepare(p.POKEMON, name="Mari", base=base, ports=(str(ports),),
+                                opener=lambda req, timeout: _Resp(data))
+            app = base / "Pocket Native"
+            self.assertEqual(res["built"], ["0004000000055E00"])
+            self.assertIn("liblowhole.so", (app / "engine" / "run").read_text())
+            self.assertTrue((app / "engine" / "run.original").exists())
+            self.assertIn("local_wireless = true", (app / "config" / "settings.toml").read_text())
+            saved = app / "saves" / "0004000000055E00" / "user" / "savedata" / "main"
+            self.assertEqual(saved.read_bytes(), b"save")
+            self.assertEqual((g / "game.3ds").read_bytes(), b"rom")      # the port keeps its game
+            sh = ports / "Pokémon Y (com amigos).sh"
+            self.assertIn("0004000000055E00", sh.read_text(encoding="utf-8"))
+            kept = p.undo(base)
+            self.assertFalse(sh.exists())
+            self.assertFalse(base.exists())
+            self.assertEqual((kept / "0004000000055E00" / "user" / "savedata" / "main").read_bytes(), b"save")
+            self.assertEqual((g / "game.3ds").read_bytes(), b"rom")
+
+
+if __name__ == "__main__":
+    unittest.main()

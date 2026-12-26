@@ -457,3 +457,23 @@ test("over the local link the guest vouches for its friend; the host's invite ne
   clock.t += 601;   // the vouch lasts 10 min
   assert.equal((await call("POST", "/v1/invite", { to: bia.id, via: guest.id }, host.token)).status, 403);
 });
+
+test("a standing link between friends: same session for both, renewed, never for strangers", async () => {
+  const { hub, clock, call } = setup();
+  const mari = await reg(call, "Mari"), luan = await reg(call, "Luan"), eve = await reg(call, "Eve");
+  await call("POST", "/v1/friends/request", { code: luan.code }, mari.token);
+  await call("POST", "/v1/friends/answer", { id: mari.id, accept: true }, luan.token);
+  const a = await call("POST", "/v1/link", { to: luan.id }, mari.token);
+  const b = await call("POST", "/v1/link", { to: mari.id }, luan.token);
+  assert.equal(a.status, 200);
+  assert.equal(a.body.session, b.body.session);
+  assert.equal((await call("POST", "/v1/link", { to: eve.id }, mari.token)).status, 403);
+  assert.equal((await call("POST", "/v1/link", { to: mari.id }, mari.token)).status, 403);
+  const who = await hub.sessionFor(`Bearer ${luan.token}`, a.body.session);
+  assert.equal(who.session, a.body.session);
+  await assert.rejects(hub.sessionFor(`Bearer ${eve.token}`, a.body.session));
+  clock.t += 3600;
+  const c = await call("POST", "/v1/link", { to: luan.id }, mari.token);
+  assert.equal(c.body.session, a.body.session);
+  assert.ok(c.body.expires > a.body.expires);
+});

@@ -251,6 +251,7 @@ export class Hub {
         "POST /v1/friends/answer": () => this.answer(dev, body),
         "POST /v1/friends/remove": () => this.remove(dev, body),
         "POST /v1/invite": () => this.invite(dev, body),
+        "POST /v1/link": () => this.link(dev, body),
         "POST /v1/invite/answer": () => this.answerInvite(dev, body),
         "POST /v1/invite/status": () => this.inviteStatus(dev, body),
         "POST /v1/invite/cancel": () => this.cancelInvite(dev, body),
@@ -560,6 +561,19 @@ export class Hub {
       id, dev.id, to, game ? JSON.stringify(game) : "", body.link ? 1 : 0, now, now + ttl, via);
     const told = body.link ? false : await this.tgInvite(dev, to, id, game);
     return { ok: true, invite: id, expires: now + ttl, telegram: told };
+  }
+
+  /** A standing session between two friends for games that keep talking while they run (the
+   *  3DS local wireless, Stardew): the same id for both, renewed each time either asks. */
+  async link(dev, body) {
+    this.limit("invite_dev", dev.id);
+    const to = String(body.to ?? "");
+    if (!to || to === dev.id || !this.isFriend(dev.id, to)) throw new HttpError(403, "só dá para ligar com amigos");
+    const [a, b] = [dev.id, to].sort();
+    const id = "link" + (await sha256(`link:${a}:${b}`)).slice(0, 28);
+    const now = this.now();
+    this.sql("INSERT OR REPLACE INTO sessions (id, a, b, created, expires) VALUES (?, ?, ?, ?, ?)", id, a, b, now, now + SESSION_S);
+    return { ok: true, session: id, expires: now + SESSION_S };
   }
 
   answerInvite(dev, body) {

@@ -35,6 +35,8 @@ from . import lobby as lobby_mod
 from . import faces as faces_mod
 from . import together
 from . import gamemenu
+from . import melhorias as mel_mod
+from .. import prepare3ds, prepare_more
 from .. import netplay
 
 W, H = 640, 480
@@ -312,7 +314,7 @@ UPD_DEMO = {"state": "available", "msg": "", "stage": "", "frac": 0.0,
 TABS = (("Início", ("power", "msgs", "join", "games", "qr")),
         ("Conexão", ("conn", "pin", "devices", "auto")),
         ("Imagem", ("preset", "theme")),
-        ("Sistema", ("update", "diag", "quit")),
+        ("Sistema", ("update", "melhorias", "diag", "quit")),
         ("Amigos", ()))   # rows from friends.json: see friend_items()
 TAB_ICONS = ("home", "link", "image", "sliders", "people")
 FRIEND_ROWS = 6  # what fits in the sheet
@@ -518,6 +520,7 @@ class MenuApp:
     def __init__(self, ctl: Controller, demo: bool = False):
         self.ctl = ctl
         self.demo = demo
+        self.mel = None
         self.sel = 0
         self.tab = 0
         self.tab_from = 0.0
@@ -650,6 +653,7 @@ class MenuApp:
             ("theme", "Tema", self.theme_label()),
             ("update", "Atualização", self.update_value()),
             ("qr", "QR code e endereço", ""),
+            ("melhorias", "Melhorias", self.mel_value()),
             ("diag", "Diagnóstico", ""),
             ("quit", "Sair", ""),
         ]
@@ -3013,6 +3017,8 @@ class MenuApp:
             return True
         if self.screen == "pick":
             return self._act_pick(action)
+        if self.screen == "melhorias":
+            return self._act_mel(action)
         if self.screen == "diag" and action in ("up", "down"):
             n = len(getattr(self, "diag_log", []))
             self.diag_top = max(0, min(max(0, n - DIAG_LOG_ROWS), getattr(self, "diag_top", 0) + (-3 if action == "up" else 3)))
@@ -3076,6 +3082,8 @@ class MenuApp:
             elif key == "qr" and action == "ok":
                 self.screen, self.room_inv = "qr", None
                 self.check_funnel()
+            elif key == "melhorias" and action == "ok":
+                self.open_melhorias()
             elif key == "diag" and action == "ok":
                 self.screen = "diag"
                 self.diag_lines = ["Verificando…"]
@@ -4797,6 +4805,8 @@ class MenuApp:
             self._draw_devices(c)
         elif self.screen == "games":
             self._draw_games(c)
+        elif self.screen == "melhorias":
+            self._draw_mel(c)
         elif self.screen == "together":
             together.draw(c, self.j_sel, {k: globals()[k] for k in ("BG", "PANEL", "LINE", "TEXT", "MUTED")},
                           draw_button)
@@ -4905,6 +4915,8 @@ class MenuApp:
             hint = "A sim   B não"
         elif self.screen == "fopts":
             hint = "A mudar   B voltar"
+        if self.screen == "melhorias":
+            hint = self._mel_hint()
         if self.screen == "update":
             hint = {"available": "A atualizar agora   B voltar", "running": "Não desligue o console",
                     "done": "Não desligue o console"}.get(self.upd["state"], "A verificar de novo   B voltar")
@@ -4940,6 +4952,9 @@ class MenuApp:
         """A pill or a page slide still has frames left. The main menu and the lobby animate."""
         if self.screen == "games" and self.g_wait is not None:
             return self.g_wait.moving()
+        if self.screen == "melhorias":
+            m = self.mel
+            return m is not None and ((bool(m.slide) and self._ease(m.slide["t0"]) < 1) or m.fading(time.monotonic()))
         if self.screen != "main":
             return False
         if self._ease(self.tab_t0) < 1 or self._ease(self.sel_t0) < 1:
@@ -6063,6 +6078,359 @@ class MenuApp:
             for i, line in enumerate(wrap("Não foi possível: " + (u["msg"] or "erro"), 16, W - 64, 4)):
                 c.text(W // 2, y + 6 + i * 22, line, 16, BAD, BG, align="center")
 
+    # -- Sistema > Melhorias (melhorias.py): one page per improvement, left/right slides ---------
+    MEL_X, MEL_Y, MEL_W, MEL_H = 52, 90, 536, 346
+
+    def mel_value(self) -> str:
+        st = mel_mod.load_state() if not self.demo else {}
+        n = sum(1 for it in mel_mod.ITEMS if mel_mod.status(it, st) != "feito")
+        return f"{n} para fazer" if n else "Tudo feito"
+
+    def open_melhorias(self) -> None:
+        if self.mel is None:
+            self.mel = mel_mod.Melhorias(demo=self.demo)
+            self.mel.on_ready = self._mel_ready
+        self.mel.t_open = time.monotonic()
+        self.mel.slide = None
+        self.screen = "melhorias"
+        self.mel.warm()
+        self.dirty = True
+
+    def _mel_ready(self) -> None:
+        self.dirty = True
+
+    def _act_mel(self, action: str) -> bool:
+        m = self.mel
+        n = len(mel_mod.ITEMS)
+        if action == "back":
+            self.screen = "main"
+        elif action in ("left", "right") and n > 1:
+            d = 1 if action == "right" else -1
+            old = m.page
+            m.page = (old + d) % n
+            m.slide = {"from": old, "to": m.page, "dir": d, "t0": 0.0}
+            self._mel_bake()
+            m.slide["t0"] = time.monotonic()
+        elif action == "ok" and not m.has_game() and m.status() == "baixar":
+            pass   # nothing to prepare: the page says so
+        elif action == "ok":
+            stt = m.status()
+            if stt == "feito":
+                self.notify("Já está feito. Libera de novo quando sair uma versão nova.", MUTED)
+            elif m.item()["id"] in mel_mod.PN_ITEMS:
+                self._mel_confirm("ok", f"Baixa {prepare3ds.PN_URL.rsplit('/', 1)[1]} "
+                                        f"({prepare3ds.PN_SIZE >> 20} MB) do GitHub oficial do Pocket Native. "
+                                        "A de novo para começar", self._mel_prepare)
+            elif m.item()["id"] in self.MEL_MORE:
+                self._mel_confirm("ok", self.MEL_MORE[m.item()["id"]][0] + " A de novo para fazer",
+                                  self._mel_more_prepare)
+            else:
+                self.notify("Preparar ainda não está pronto nesta versão.", MUTED)
+        elif action == "y" and m.status() != "baixar":
+            if m.item()["id"] in mel_mod.PN_ITEMS:
+                self._mel_confirm("y", "Desfaz: tira o Pocket Native 0.7.5; os saves dele ficam guardados. "
+                                       "Y de novo para desfazer", self._mel_undo)
+            elif m.item()["id"] in self.MEL_MORE:
+                self._mel_confirm("y", self.MEL_MORE[m.item()["id"]][1] + " Y de novo para desfazer",
+                                  self._mel_more_undo)
+            else:
+                self.notify("Desfazer ainda não está pronto nesta versão.", MUTED)
+        self.dirty = True
+        return True
+
+    def _mel_confirm(self, key: str, msg: str, fn) -> None:
+        """The first press says what will happen (file, source, size); the same button again does it."""
+        m = self.mel
+        ask = getattr(m, "ask", None)
+        if ask and ask[0] == key and ask[1] == m.page and time.monotonic() - ask[2] < 8:
+            m.ask = None
+            fn()
+        else:
+            m.ask = (key, m.page, time.monotonic())
+            self.notify(msg, ACCENT)
+
+    def _mel_prepare(self) -> None:
+        m = self.mel
+        tids = prepare3ds.NEW_LEAF if m.item()["id"] == "animal-crossing-amigos" else prepare3ds.POKEMON
+        page = m.page
+
+        def work():
+            def prog(stage, frac):
+                self.notify(f"{stage}… {int(frac * 100)}%", MUTED)
+            try:
+                res = prepare3ds.prepare(tids, name=self._mel_nick(),
+                                         progress=prog)
+            except prepare3ds.PrepareError as e:
+                return False, f"Não deu: {e}"
+            for it in mel_mod.ITEMS:     # one install covers both 3DS pages
+                if it["id"] in mel_mod.PN_ITEMS and (it["id"] == m.item(page)["id"] or
+                                                     mel_mod.has_game(it)):
+                    m.st[it["id"]] = {"version": prepare3ds.PN_VERSION, "at": time.time()}
+            mel_mod.save_state(m.st)
+            m._has.clear()
+            n = len(res["games"])
+            miss = f" ({len(res['skipped'])} não deu)" if res["skipped"] else ""
+            return True, f"Pronto: {n} jogo(s) com modo sem fio{miss}. Abra pelo Pocket Native."
+        self.run_bg(work)
+
+    # what A and Y say before doing it, for the improvements without a download
+    MEL_MORE = {
+        "stadium-transfer": ("Copia o cartucho e o save do seu Pokémon de Game Boy para o lado do Stadium "
+                             "e liga o Transfer Pak no RetroArch.",
+                             "Desfaz: desliga o Transfer Pak e tira as cópias; um save que o jogo mudou fica guardado."),
+        "dragons-crown-amigos": ("Põe uma linha no launcher do Dragon's Crown para o jogo em grupo achar o "
+                                 "console do seu amigo.", "Desfaz: tira essa linha do launcher."),
+    }
+
+    def _mel_more_prepare(self) -> None:
+        m = self.mel
+        it = m.item()
+
+        def work():
+            try:
+                if it["id"] == "stadium-transfer":
+                    res = prepare_more.prepare_stadium()
+                    msg = "Pronto: " + "; ".join(f"{a} com {b}" for a, b in res["linked"])
+                else:
+                    prepare_more.prepare_dragons()
+                    msg = "Pronto: o Dragon's Crown vai procurar o console do seu amigo."
+            except prepare_more.PrepareError as e:
+                return False, f"Não deu: {e}"
+            m.st[it["id"]] = {"version": it["version"], "at": time.time()}
+            mel_mod.save_state(m.st)
+            return True, msg
+        self.run_bg(work)
+
+    def _mel_more_undo(self) -> None:
+        m = self.mel
+        it = m.item()
+
+        def work():
+            try:
+                if it["id"] == "stadium-transfer":
+                    kept = prepare_more.undo_stadium()
+                    extra = f" Saves mudados guardados: {', '.join(kept)}" if kept else ""
+                else:
+                    prepare_more.undo_dragons()
+                    extra = ""
+            except prepare_more.PrepareError as e:
+                return False, f"Não deu: {e}"
+            m.st.pop(it["id"], None)
+            mel_mod.save_state(m.st)
+            return True, "Desfeito." + extra
+        self.run_bg(work)
+
+    def _mel_nick(self) -> str:
+        """The name other consoles see in the 3DS games: the nickname from Amigos."""
+        try:
+            fr = self.friends_store()
+            return (fr.me.get("nick", "") if fr else "") or ""
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def _mel_undo(self) -> None:
+        m = self.mel
+
+        def work():
+            kept = prepare3ds.undo()
+            for k in mel_mod.PN_ITEMS:
+                m.st.pop(k, None)
+            mel_mod.save_state(m.st)
+            return True, "Desfeito." + (f" Saves guardados em {kept}" if kept else "")
+        self.run_bg(work)
+
+    def _mel_hint(self) -> str:
+        m = self.mel
+        stt = m.status() if m else "baixar"
+        a = {"baixar": "A baixar   ", "atualizar": "A atualizar   ", "feito": ""}[stt]
+        if stt == "baixar" and m and not m.has_game():
+            a = ""
+        y = "Y desfazer   " if stt != "baixar" else ""
+        return f"Esq/Dir trocar   {a}{y}B voltar"
+
+    def _mel_card(self, cv: Canvas, i: int, wall: Canvas | None) -> None:
+        """One page's card, without the 3DS picture (that one fades: drawn over it each frame)."""
+        m = self.mel
+        it = mel_mod.ITEMS[i]
+        stt = m.status(i)
+        w, h = cv.w, cv.h
+        if wall is not None:   # the wallpaper behind the rounded corners
+            cv.blit_box(0, 0, wall, sx=self.MEL_X, sy=self.MEL_Y, w=w, h=h)
+        cv.round_rect(0, 0, w, h, LINE, 16)
+        cv.round_rect(1, 1, w - 2, h - 2, PANEL, 15)
+        hh = mel_mod.HERO_H
+        banner = it["hero"].startswith("banner:") and (mel_mod.DATA / f"banner-{it['hero'][7:]}.png").is_file()
+        if it["hero"] != "3ds" and not banner:
+            self._mel_icon_hero(cv, 1, 1, w - 2, hh, it["hero"])
+        cv.rect(1, 1 + hh, w - 2, 1, LINE)
+        # text block, left; button and size centred under it; all centred in the box's height
+        x, tw = 26, w - 52
+        lines = wrap(it["text"], 14, tw, 3)
+        block = 28 + len(lines) * 18 + 10 + 30 + 20
+        top = 1 + hh + (h - 1 - hh - 14 - block) // 2
+        cv.text(x, top, it["title"], 20, TEXT, PANEL, max_w=tw)
+        for k, line in enumerate(lines):
+            cv.text(x, top + 28 + k * 18, line, 14, MUTED, PANEL)
+        by = top + 28 + len(lines) * 18 + 10
+        off = stt == "baixar" and not m.has_game(i)
+        if off:
+            label, fg, bg, btn = "Baixar e preparar", mix(PANEL, TEXT, 0.4), mix(PANEL, TEXT, 0.1), "A"
+        elif stt == "feito":
+            label, fg, bg, btn = f"Feito · versão {it['version']}", OK, mix(PANEL, OK, 0.16), None
+        elif stt == "atualizar":
+            label, fg, bg, btn = "Atualizar", (26, 16, 32), (243, 199, 92), "A"
+        else:
+            label, fg, bg, btn = "Baixar e preparar", (26, 16, 32), ACCENT, "A"
+        f = font(16)
+        bw = f.width(label) + (36 if btn else 0) + 32
+        bx = (w - bw) // 2
+        if stt == "feito" or off:
+            cv.round_rect(bx - 1, by - 1, bw + 2, 32, mix(PANEL, OK if not off else TEXT, 0.55 if not off else 0.22), 15)
+        cv.round_rect(bx, by, bw, 30, bg, 14)
+        tx = bx + 16
+        if btn and off:     # a dim A: nothing happens
+            _disc(cv, tx + 12, by + 15, 10, mix(bg, TEXT, 0.18))
+            text_mid(cv, tx + 12, by + 15, "A", 14, bg, mix(bg, TEXT, 0.18), align="center")
+            tx += 32
+        elif btn:
+            draw_button(cv, tx + 12, by + 15, btn, bg)
+            tx += 32
+        text_mid(cv, tx, by + 15, label, 16, fg, bg)
+        under = it["size"] if stt != "feito" else "Libera de novo quando sair uma versão nova"
+        if off:
+            warn = "Você não tem nenhum desses jogos no console"
+            ww = font(14).width(warn) + 22
+            wx = (w - ww) // 2
+            yc = by + 30 + 12
+            gold = (243, 199, 92)
+            for k in range(9):   # a small warning triangle, outline
+                cv.rect(int(wx + 7 - k * 0.8), yc + 4 - (8 - k), 1, 1, gold)
+                cv.rect(int(wx + 7 + k * 0.8), yc + 4 - (8 - k), 1, 1, gold)
+            cv.rect(wx, yc + 4, 15, 1, gold)
+            cv.rect(wx + 7, yc - 2, 1, 3, gold)
+            cv.rect(wx + 7, yc + 2, 1, 1, gold)
+            text_mid(cv, wx + 22, yc, warn, 14, gold, PANEL)
+        else:
+            text_mid(cv, w // 2, by + 30 + 12, under, 14, MUTED, PANEL, align="center")
+        # page dots
+        n = len(mel_mod.ITEMS)
+        dw = sum(18 if k == i else 6 for k in range(n)) + 6 * (n - 1)
+        dx = (w - dw) // 2
+        for k in range(n):
+            ww = 18 if k == i else 6
+            cv.round_rect(dx, h - 14, ww, 6, ACCENT if k == i else mix(PANEL, TEXT, 0.3), 3)
+            dx += ww + 6
+
+    def _mel_icon_hero(self, cv: Canvas, x: int, y: int, w: int, h: int, kind: str) -> None:
+        """A page with no covers: a line drawing on a soft panel (two controllers and a link)."""
+        bg = mix(PANEL, ACCENT, 0.14)
+        cv.rect(x, y + 15, w, h - 15, bg)
+        cv.round_rect(x, y, w, 30, bg, 15)
+        cx, cy = x + w // 2, y + h // 2
+        for side in (-1, 1):
+            px_ = cx + side * 110
+            cv.round_rect(px_ - 52, cy - 30, 104, 60, ACCENT, 30)
+            cv.round_rect(px_ - 49, cy - 27, 98, 54, bg, 27)
+            cv.rect(px_ - 30, cy - 3, 20, 6, ACCENT)
+            cv.rect(px_ - 23, cy - 10, 6, 20, ACCENT)
+            _disc(cv, px_ + 22, cy - 6, 4, ACCENT)
+            _disc(cv, px_ + 32, cy + 4, 4, ACCENT)
+        self._mel_link(cv, cx, cy, bg)
+
+    def _mel_link(self, cv: Canvas, cx: int, cy: int, under) -> None:
+        """The round link badge between two covers or two controllers."""
+        for k in range(-48, 49, 8):    # dashed line under it (not over covers)
+            if abs(k) > 22 and under != PANEL:
+                cv.rect(cx + k - 2, cy, 4, 2, ACCENT)
+        _disc(cv, cx, cy, 22, ACCENT)
+        _disc(cv, cx, cy, 20.5, (28, 10, 16))
+        # two chain links on the diagonal: capsule outlines, 2 px, anti-aliased
+        segs = (((-7.5, 7.5), (-2.0, 2.0)), ((2.0, -2.0), (7.5, -7.5)))
+        for yy in range(-13, 14):
+            for xx in range(-13, 14):
+                px_, py_ = xx + 0.5, yy + 0.5
+                best = 99.0
+                for (ax_, ay_), (bx_, by_) in segs:
+                    vx, vy = bx_ - ax_, by_ - ay_
+                    t = max(0.0, min(1.0, ((px_ - ax_) * vx + (py_ - ay_) * vy) / (vx * vx + vy * vy)))
+                    best = min(best, math.hypot(px_ - ax_ - t * vx, py_ - ay_ - t * vy))
+                a_ = 1.0 - abs(best - 4.2) / 1.1
+                if a_ > 0:
+                    _cov(cv, cx + xx, cy + yy, ACCENT, min(1.0, a_ * 1.4))
+
+    def _mel_bake(self) -> None:
+        sl = self.mel.slide
+        if not sl or "a" in sl:
+            return
+        wall = Canvas(W, H)
+        wall.wallpaper(BG, ACCENT)
+        a, b = Canvas(self.MEL_W, self.MEL_H), Canvas(self.MEL_W, self.MEL_H)
+        self._mel_card(a, sl["from"], wall)
+        self._mel_card(b, sl["to"], wall)
+        now = time.monotonic()
+        for cv, i in ((a, sl["from"]), (b, sl["to"])):
+            hero = self.mel.picture(i, now)
+            if hero is not None:
+                self._mel_put_hero(cv, hero, mel_mod.ITEMS[i]["hero"] == "3ds")
+        sl["a"], sl["b"] = a, b
+
+    def _mel_put_hero(self, cv: Canvas, hero: Canvas, link: bool = True) -> None:
+        """The picture strip at the top of the card, with the card's rounded top corners."""
+        cv.blit_box(1, 1, hero)
+        r = 15
+        for (ox, cxx) in ((1, 1 + r), (1 + hero.w - r, 1 + hero.w - r)):
+            for py in range(1, 1 + r):
+                for px_ in range(ox, ox + r):
+                    d = math.hypot(px_ + 0.5 - cxx, py + 0.5 - (1 + r))
+                    t = (d - (r - 1.0)) / 2.0
+                    if t > 0:
+                        cv._blend_px(px_, py, PANEL, 255 if t >= 1 else int(t * 255))
+        if link:
+            self._mel_link(cv, 1 + hero.w // 2, 1 + hero.h // 2, PANEL)
+
+    def _draw_mel(self, c: Canvas) -> None:
+        m = self.mel
+        n = len(mel_mod.ITEMS)
+        c.text(24, 60, "Melhorias", 20, TEXT, BG)
+        c.text(W - 24, 64, f"{m.page + 1} de {n}", 16, MUTED, BG, align="right")
+        X, Y, Wc, Hc = self.MEL_X, self.MEL_Y, self.MEL_W, self.MEL_H
+        sl = m.slide
+        if sl and self._ease(sl["t0"]) < 1 and "a" in sl:
+            shift = int(round(self._ease(sl["t0"]) * (Wc + 40)))
+            if sl["dir"] > 0:
+                c.blit_box(X - shift, Y, sl["a"], h=Hc)
+                c.blit_box(X + Wc + 40 - shift, Y, sl["b"], h=Hc)
+            else:
+                c.blit_box(X + shift, Y, sl["a"], h=Hc)
+                c.blit_box(X - Wc - 40 + shift, Y, sl["b"], h=Hc)
+        else:
+            m.slide = None
+            key = (m.page, m.status(), m.has_game(), BG, PANEL, ACCENT, TEXT)
+            cache = self.__dict__.setdefault("_mel_cards", {})
+            card = cache.get(key)
+            if card is None:
+                wall = Canvas(W, H)
+                wall.wallpaper(BG, ACCENT)
+                card = Canvas(Wc, Hc)
+                self._mel_card(card, m.page, wall)
+                cache[key] = card
+            live = self._sheet("mel", Wc, Hc)
+            live.blit_box(0, 0, card)
+            hero = m.picture(m.page, time.monotonic())
+            if hero is not None:
+                self._mel_put_hero(live, hero, m.item()["hero"] == "3ds")
+            c.blit_box(X, Y, live)
+        if n > 1:   # the arrows at the sides
+            for ax, d in ((X - 26, 1), (X + Wc + 26, -1)):
+                cy = Y + Hc // 2
+                _disc(c, ax, cy, 15, LINE)
+                _disc(c, ax, cy, 14, PANEL)
+                for k in range(13):   # a chevron, 2 px thick: d=1 points left, -1 right
+                    f = k / 12.0
+                    yy = cy - 6 + 12 * f
+                    xx = ax - d * 3 + d * 6 * abs(f - 0.5) * 2 - d * 0
+                    _disc(c, xx, yy, 1.1, TEXT)
+
     def _draw_diag(self, c: Canvas):
         c.text(24, 66, "Diagnóstico", 20, TEXT, BG)
         for i, line in enumerate(self.diag_lines[:7]):
@@ -6179,7 +6547,7 @@ def build(argv=None):
     ap = argparse.ArgumentParser(prog="screenbridge.console_ui")
     ap.add_argument("--window", action="store_true", help="windowed (development)")
     ap.add_argument("--screenshot", help="render one screen to PNG and exit (docs)")
-    ap.add_argument("--screen", default="main", choices=["main", "qr", "diag", "conn", "update", "pin", "devices", "games", "chat", "creply"])
+    ap.add_argument("--screen", default="main", choices=["main", "qr", "diag", "melhorias", "conn", "update", "pin", "devices", "games", "chat", "creply"])
     ap.add_argument("--open", choices=["games"], help="open on this screen (back from a game started here)")
     ap.add_argument("--select", type=int, default=0)
     ap.add_argument("--demo", action="store_true", help="fake status (docs)")
@@ -6229,6 +6597,20 @@ def main(argv=None, disp=None, prepared=None) -> int:
             app.funnel_st = {"available": True, "state": ts, "on": False, "url": "", "error": "",
                              "login": "https://login.tailscale.com/a/7f3k2m9q" if ts == "login" else ""}
             app.qr_page = len(app.qr_pages()) - 1
+        if args.screen == "melhorias":   # docs: SB_SHOT_MEL="page:baixar|feito|atualizar:sem-x,sem-y"
+            app.open_melhorias()
+            page, _, rest = os.environ.get("SB_SHOT_MEL", "0").partition(":")
+            stt, _, missing = rest.partition(":")
+            app.mel.page = int(page or 0)
+            it = mel_mod.ITEMS[app.mel.page]
+            if stt in ("feito", "atualizar"):
+                app.mel.st = {it["id"]: {"version": it["version"] if stt == "feito" else "0"}}
+            if missing == "nenhum":
+                app.mel.owned = set()
+                app.mel.demo_none = True
+            elif missing:
+                app.mel.owned -= set(missing.split(","))
+            app.mel.freeze = float(os.environ.get("SB_SHOT_MEL_T", "0.5"))
         if args.screen == "diag":
             app.diag_lines = ["✓ Codificador JPEG: turbojpeg", "✓ Toque/mouse virtuais: ok",
                               "✓ Servidor ligado — captura: drm", f"• Sistema: Arch R · ScreenBridge {__version__}",
