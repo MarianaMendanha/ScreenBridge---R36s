@@ -36,6 +36,54 @@ PORTS = ("/storage/roms/ports", "/roms/ports", "/storage/games-external/ports")
 
 
 
+
+# 0.7.5 builds a shader it has not seen while the game goes on and leaves out what
+# uses it meanwhile, so objects flicker until it is built (Animal Crossing, 26/12).
+# Building it first costs a short pause instead.
+SYNC_SHADERS = ("export ZAKURO_SYNC_SHADERS=${ZAKURO_SYNC_SHADERS:-1}"
+                "  # build each shader before drawing with it, nothing missing while it builds")
+_EMPTY_HASH = "cbf29ce484222325"  # 0.7.5's extra key field when it is empty (FNV-1a basis)
+
+
+def carry_shaders(port_data: Path, pn_data: Path) -> int:
+    """The shaders the old port (0.6.x) already met, into Pocket Native 0.7.5's list for that
+    game, so it knows them from the start. 0.6.x keys have one field fewer. Returns how many."""
+    old = port_data / "shaders.txt"
+    if not old.is_file():
+        return 0
+    new = pn_data / "shaders.txt"
+    pn_data.mkdir(parents=True, exist_ok=True)
+    lines = new.read_text(encoding="utf-8").splitlines() if new.is_file() else []
+    if not lines:
+        lines = ["zakuro-gles 5"]
+    if lines[0].split()[:1] != ["zakuro-gles"]:
+        return 0
+
+    def norm(line: str) -> str:
+        key, _, rest = line.partition(" ")
+        return key.rsplit(":", 1)[0] + " " + rest
+
+    have = {norm(x) for x in lines[1:] if x.strip()}
+    added = []
+    old_lines = old.read_text(encoding="utf-8", errors="replace").splitlines()
+    if not old_lines or old_lines[0] != lines[0]:
+        return 0
+    for line in old_lines[1:]:
+        key, _, rest = line.partition(" ")
+        if not rest or len(key.split(":")) != 26 or key + " " + rest in have:
+            continue
+        have.add(key + " " + rest)
+        added.append(f"{key}:{_EMPTY_HASH} {rest}")
+    if added:
+        new.write_text("\n".join(lines + added) + "\n", encoding="utf-8")
+    vsrc, vdst = port_data / "shaders.txt.vertex", pn_data / "shaders.txt.vertex"
+    if vsrc.is_dir():
+        vdst.mkdir(exist_ok=True)
+        for f in vsrc.iterdir():
+            if f.is_file() and not (vdst / f.name).exists():
+                shutil.copyfile(f, vdst / f.name)
+    return len(added)
+
 def _unlink(path) -> None:
     """Path.unlink(missing_ok=True) for Python 3.7 (the console may have it)."""
     try:
@@ -249,6 +297,7 @@ def prepare(tids, name: str = "", progress=lambda stage, frac: None, base: Path 
         pn_user = app / "saves" / tid / "user"
         if port_user.is_dir() and not pn_user.exists():
             shutil.copytree(port_user, pn_user)
+        carry_shaders(sources[tid].parent / "data", app / "saves" / tid)
     root = Path(ports[0]) if ports is not PORTS else _ports_root(ports)
     launchers = set(man.get("launchers", []))
     for tid in set(built) | set(t for t in sources if t not in todo):
@@ -259,7 +308,7 @@ def prepare(tids, name: str = "", progress=lambda stage, frac: None, base: Path 
         nm = re.sub(r'[\\/:*?"<>|]', "", nm)[:60] or tid
         sh = root / f"{nm} (com amigos).sh"
         if not sh.exists() or MARK in sh.read_text(encoding="utf-8", errors="replace"):
-            sh.write_text(f'#!/bin/bash\n{MARK}\nexec bash "{app}/engine/run" {tid}\n', encoding="utf-8")
+            sh.write_text(f'#!/bin/bash\n{MARK}\n{SYNC_SHADERS}\nexec bash "{app}/engine/run" {tid}\n', encoding="utf-8")
             os.chmod(sh, 0o755)
             launchers.add(str(sh))
     man["launchers"] = sorted(launchers)

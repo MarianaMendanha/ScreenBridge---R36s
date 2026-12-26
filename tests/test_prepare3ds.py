@@ -126,3 +126,32 @@ class PrepareUndoTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CarryShadersTest(unittest.TestCase):
+    def test_old_port_shaders_join_the_new_list_once(self):
+        from screenbridge.prepare3ds import carry_shaders, _EMPTY_HASH
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            port, pn = d / "port", d / "pn"
+            (port / "shaders.txt.vertex").mkdir(parents=True)
+            (port / "shaders.txt.vertex" / "aa.pica").write_bytes(b"v")
+            k = ":".join(["1"] * 26)
+            (port / "shaders.txt").write_text(f"zakuro-gles 5\n{k} 2001 c0=1\n{k} 2001 c0=2\n")
+            pn.mkdir()
+            (pn / "shaders.txt").write_text(f"zakuro-gles 5\n{k}:{_EMPTY_HASH} 2001 c0=1\n")
+            self.assertEqual(carry_shaders(port, pn), 1)
+            self.assertEqual(carry_shaders(port, pn), 0)
+            lines = (pn / "shaders.txt").read_text().splitlines()
+            self.assertEqual(lines[-1], f"{k}:{_EMPTY_HASH} 2001 c0=2")
+            self.assertTrue((pn / "shaders.txt.vertex" / "aa.pica").exists())
+
+    def test_other_list_versions_are_left_alone(self):
+        from screenbridge.prepare3ds import carry_shaders
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "p").mkdir()
+            (d / "p" / "shaders.txt").write_text("zakuro-gles 4\nx y\n")
+            self.assertEqual(carry_shaders(d / "p", d / "n"), 0)
