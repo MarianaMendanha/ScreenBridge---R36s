@@ -4,3 +4,5 @@
 - `telas/`: mockups 640x480 (para baixar, feito, atualizar, jogo que a pessoa não tem em cinza).
 - Na página de 3DS, as capas dos pares (X/Y, Sun/Moon, Ultra Sun/Ultra Moon, Omega Ruby/Alpha Sapphire) alternam com fade a cada ~2 s. Sempre essas capas, nunca as do console. Jogo que a pessoa não tem: cinza (grayscale, brilho 0.7, opacidade 0.6).
 - Instalado: botão vira "Feito · versão X" e trava; libera "Atualizar" só quando houver versão nova. Desfazer no Y.
+- Texto e botão centralizados na caixa de baixo.
+- Trocar de melhoria (direcional para os lados) usa o mesmo arraste do menu: a página atual desliza para fora e a próxima entra.

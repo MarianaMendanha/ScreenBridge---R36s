@@ -23,10 +23,10 @@ h1{font-size:20px}
 .hero img{position:relative;height:138px;border-radius:12px;box-shadow:0 8px 22px rgba(0,0,0,.45)}
 .hero .l{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:44px;height:44px;border-radius:50%;background:#1c0a10;border:1.5px solid #f07a90;display:flex;align-items:center;justify-content:center}
 .hero .w{position:absolute;top:50%;height:0;border-top:1.6px dashed #f07a90;opacity:.8}
-.body{padding:12px 18px 0;flex:1}
+.body{padding:6px 26px 22px;flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
 .t{font-size:18px;font-weight:700}
 .d{font-size:11.5px;opacity:.78;line-height:1.45;margin-top:5px}
-.row{display:flex;align-items:center;gap:10px;margin-top:10px}
+.row{display:flex;flex-direction:column;align-items:center;gap:5px;margin-top:12px}
 .btn{display:inline-flex;align-items:center;gap:7px;padding:7px 14px 7px 8px;border-radius:14px;font-size:13px;font-weight:700}
 .btn img{width:20px;height:20px}
 .go{background:#f07a90;color:#1c0a10}
