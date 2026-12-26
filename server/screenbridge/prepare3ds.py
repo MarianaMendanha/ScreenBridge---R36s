@@ -41,6 +41,13 @@ PORTS = ("/storage/roms/ports", "/roms/ports", "/storage/games-external/ports")
 # joined yet is left out and the game flickers (Animal Crossing, 26/12/2026). The shim makes
 # it link whole programs and prepare them all before play (its "Preparing shaders" screen,
 # about 45-60 min the first time), as 0.6.5 did; the old marks that say they are prepared go.
+# With frames skipped (0.7.5's default on small handhelds) the late passes of a frame (object
+# shadows, doors, speech bubbles, the clock) come and go. Animal Crossing runs at 94-99% with none
+# skipped once its shaders are whole, so its launcher turns skipping off.
+NO_FRAMESKIP = ("export ZAKURO_FRAMESKIP=${ZAKURO_FRAMESKIP:-0}"
+                "  # no skipped frames: shadows, doors, bubbles and the clock flickered")
+
+
 def _cache_dir() -> Path:
     return Path(os.environ.get("XDG_CACHE_HOME") or Path(os.environ.get("HOME") or "/storage") / ".cache")
 
@@ -323,7 +330,8 @@ def prepare(tids, name: str = "", progress=lambda stage, frac: None, base: Path 
         if tid not in whole:
             forget_prepared(app, tid)
             whole.add(tid)
-        body = f'#!/bin/bash\n{MARK}\nexec bash "{app}/engine/run" {tid}\n'
+        extra = NO_FRAMESKIP + "\n" if tid in NEW_LEAF else ""
+        body = f'#!/bin/bash\n{MARK}\n{extra}exec bash "{app}/engine/run" {tid}\n'
         # one entry per game: the port's own shortcut (its name) now opens 0.7.5; the old
         # one is kept beside the app and comes back on undo
         olds = [sh for sh in sorted(root.glob("*.sh"))
@@ -342,6 +350,8 @@ def prepare(tids, name: str = "", progress=lambda stage, frac: None, base: Path 
                 if str(x) not in repointed and MARK in _text(x):
                     _unlink(x)
                     launchers.discard(str(x))
+                elif str(x) in repointed and MARK in _text(x) and _text(x) != body:
+                    x.write_text(body, encoding="utf-8")    # an update brings the current launcher
             continue
         try:
             nm = (app / "games" / tid / "name.txt").read_text(encoding="utf-8").strip().splitlines()[0]

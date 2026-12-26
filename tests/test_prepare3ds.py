@@ -194,6 +194,7 @@ class OneShortcutTest(unittest.TestCase):
             text = old.read_text()
             self.assertIn(p.MARK, text)
             self.assertNotIn("ZAKURO_SYNC_SHADERS", text)
+            self.assertIn("ZAKURO_FRAMESKIP=${ZAKURO_FRAMESKIP:-0}", text)
             self.assertFalse(leftover.exists())
             self.assertEqual(sorted(x.name for x in ports.glob("*.sh")), ["Animal croising.sh"])
             p.undo(base)
