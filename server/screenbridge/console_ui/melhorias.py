@@ -41,6 +41,21 @@ ITEMS = (
              "(Pocket Native 0.7.5), liga o modo sem fio e prepara os jogos que você já tem. Seus "
              "saves ficam guardados.",
      "size": "35 MB · uns 10 min"},
+    {"id": "stardew-amigos", "title": "Stardew Valley com amigos", "version": "1", "hero": "banner:stardew",
+     "text": "Cuidem da mesma fazenda, cada um no seu console. Instala o que falta para o Stardew rodar "
+             "(o Mono do PortMaster) e, ao entrar na fazenda de um amigo, o ScreenBridge já preenche o "
+             "endereço dele.",
+     "size": "Download do PortMaster · uns 5 min"},
+    {"id": "dragons-crown-amigos", "title": "Dragon's Crown com amigos", "version": "1",
+     "hero": "banner:dragons-crown",
+     "text": "Joguem em grupo, cada um no seu console: aponta o multijogador local do jogo para o "
+             "console do amigo. O multijogador precisa já estar liberado na sua partida.",
+     "size": "Sem download · menos de 1 min"},
+    {"id": "stadium-transfer", "title": "Pokémon Stadium com seus Pokémon", "version": "1",
+     "hero": "banner:pokemon-stadium",
+     "text": "Use no Stadium os Pokémon dos seus jogos de Game Boy. Liga o Transfer Pak e liga cada "
+             "Stadium ao save certo: Red, Blue e Yellow no 1; Gold e Silver no 2. Só os seus arquivos.",
+     "size": "Sem download · menos de 1 min"},
     {"id": "retroarch-amigos", "title": "RetroArch com amigos", "version": "1", "hero": "retro",
      "text": "Ajusta o RetroArch para jogar de 2 em consoles diferentes: liga o netplay nos núcleos "
              "que aceitam e acerta os controles do segundo jogador. Desfazer volta tudo como era.",
@@ -150,6 +165,28 @@ class Melhorias:
                         c.buf[o:o + COVER_W * 4] = _grey(seg, back.rows[y][x0:x0 + COVER_W * 4])
         return c
 
+    def banner(self, name: str):
+        key = "banner:" + name
+        h = self._heroes.get(key)
+        if h is None:
+            t = thumbs.load(str(DATA / f"banner-{name}.png"), HERO_W, HERO_H, (0, 0, 0))
+            if t is None:
+                return None
+            h = Canvas(HERO_W, HERO_H)
+            for y, row in enumerate(t.rows):
+                h.buf[y * h.pitch:(y + 1) * h.pitch] = row
+            self._heroes[key] = h
+        return h
+
+    def picture(self, i: int, now: float):
+        """The strip at the top of page i: the 3DS fade, a banner, or None (drawn with lines)."""
+        hero = ITEMS[i]["hero"]
+        if hero == "3ds":
+            return self.fade_frame(now)
+        if hero.startswith("banner:"):
+            return self.banner(hero[7:])
+        return None
+
     def fade_frame(self, now: float):
         """The 3DS picture right now: a pair, or a cross-fade step to the next one."""
         if self.freeze is not None:   # docs screenshots: decoding must not move the clock
@@ -186,6 +223,9 @@ class Melhorias:
                 for p in range(len(PAIRS)):
                     for s in range(FADE_STEPS):
                         self.fade_frame(self.t_open + p * FADE_EVERY + FADE_EVERY - FADE_S + (s + 0.5) * FADE_S / FADE_STEPS)
+                for it in ITEMS:
+                    if it["hero"].startswith("banner:"):
+                        self.banner(it["hero"][7:])
             finally:
                 self._busy = False
                 if self.on_ready:

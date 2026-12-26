@@ -6139,7 +6139,7 @@ class MenuApp:
         cv.round_rect(0, 0, w, h, LINE, 16)
         cv.round_rect(1, 1, w - 2, h - 2, PANEL, 15)
         hh = mel_mod.HERO_H
-        if it["hero"] != "3ds":
+        if it["hero"] not in ("3ds",) and not it["hero"].startswith("banner:"):
             self._mel_icon_hero(cv, 1, 1, w - 2, hh, it["hero"])
         cv.rect(1, 1 + hh, w - 2, 1, LINE)
         # text block, left; button and size centred under it; all centred in the box's height
@@ -6227,13 +6227,12 @@ class MenuApp:
         self._mel_card(b, sl["to"], wall)
         now = time.monotonic()
         for cv, i in ((a, sl["from"]), (b, sl["to"])):
-            if mel_mod.ITEMS[i]["hero"] == "3ds":
-                hero = self.mel.fade_frame(now)
-                if hero is not None:
-                    self._mel_put_hero(cv, hero)
+            hero = self.mel.picture(i, now)
+            if hero is not None:
+                self._mel_put_hero(cv, hero, mel_mod.ITEMS[i]["hero"] == "3ds")
         sl["a"], sl["b"] = a, b
 
-    def _mel_put_hero(self, cv: Canvas, hero: Canvas) -> None:
+    def _mel_put_hero(self, cv: Canvas, hero: Canvas, link: bool = True) -> None:
         """The picture strip at the top of the card, with the card's rounded top corners."""
         cv.blit_box(1, 1, hero)
         r = 15
@@ -6244,7 +6243,8 @@ class MenuApp:
                     t = (d - (r - 1.0)) / 2.0
                     if t > 0:
                         cv._blend_px(px_, py, PANEL, 255 if t >= 1 else int(t * 255))
-        self._mel_link(cv, 1 + hero.w // 2, 1 + hero.h // 2, PANEL)
+        if link:
+            self._mel_link(cv, 1 + hero.w // 2, 1 + hero.h // 2, PANEL)
 
     def _draw_mel(self, c: Canvas) -> None:
         m = self.mel
@@ -6274,10 +6274,9 @@ class MenuApp:
                 cache[key] = card
             live = self._sheet("mel", Wc, Hc)
             live.blit_box(0, 0, card)
-            if m.item()["hero"] == "3ds":
-                hero = m.fade_frame(time.monotonic())
-                if hero is not None:
-                    self._mel_put_hero(live, hero)
+            hero = m.picture(m.page, time.monotonic())
+            if hero is not None:
+                self._mel_put_hero(live, hero, m.item()["hero"] == "3ds")
             c.blit_box(X, Y, live)
         if n > 1:   # the arrows at the sides
             for ax, d in ((X - 26, 1), (X + Wc + 26, -1)):

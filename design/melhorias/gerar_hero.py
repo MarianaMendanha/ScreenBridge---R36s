@@ -3,6 +3,7 @@
 For each pair of 3DS Pokémon it writes, into server/screenbridge/data/melhorias/:
   <pair>-fundo.png   the blurred, darkened scene behind the covers (with the covers' shadows)
   <pair>-capas.png   the same with the two covers on it
+  banner-<name>.png  the wide pictures (Stardew, Dragon's Crown, Stadium), cut to the strip
 The menu draws the link circle itself and greys out a cover the person doesn't have, using
 both files (so the console never needs Pillow). Only the original covers in capas/ are used.
 
@@ -55,6 +56,13 @@ def main() -> None:
             full.alpha_composite(im, (x, y0))
         full.convert("RGB").save(OUT / f"{left}-{right}-capas.png", optimize=True)
         print(left, right, "x", spots[0][1], spots[1][1], "w", a.width, b.width)
+    for f in sorted((HERE / "capas").glob("banner-*.png")):   # one wide picture instead of two covers
+        im = Image.open(f).convert("RGB")
+        s = max(W / im.width, H / im.height)
+        im = im.resize((round(im.width * s), round(im.height * s)), Image.LANCZOS)
+        x, y = (im.width - W) // 2, (im.height - H) // 2
+        im.crop((x, y, x + W, y + H)).save(OUT / f.name, optimize=True)
+        print(f.name)
 
 
 if __name__ == "__main__":
