@@ -275,6 +275,10 @@ def games_status(tids=POKEMON, base: Path = BASE, ports=PORTS) -> dict:
             except OSError:
                 pass
         rows.append({"tid": tid, "done": done, "need": need})
+    for tid in tids:                   # ready in 0.7.5 with no port of its own left (its ROM moved)
+        if tid not in sources and ((app / "games" / tid / "title.so").exists()
+                                   or (app / "games" / tid / "built.txt").exists()):
+            rows.append({"tid": tid, "done": True, "need": 0})
     return {"rows": rows, "free": free, "install": install}
 
 
