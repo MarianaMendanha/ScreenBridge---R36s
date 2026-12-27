@@ -744,3 +744,18 @@ class VisitFriendsTest(unittest.TestCase):
             sh2 = Path(d) / "Cuphead.sh"
             sh2.write_text("#!/bin/bash\n")
             self.assertEqual(gamemenu.visit_path({"path": str(sh2)}), "")
+
+
+class WirelessPortsTest(unittest.TestCase):
+    def test_a_3ds_port_with_wireless_is_listed_for_two(self):
+        with tempfile.TemporaryDirectory() as d:
+            ports = Path(d) / "ports"
+            ports.mkdir()
+            (ports / "Pokemon Y.sh").write_text("#!/bin/bash\n# ScreenBridge Melhorias: Pocket Native 0.7.5 com modo sem fio\nexec x\n")
+            (ports / "Solo.sh").write_text("#!/bin/bash\nexec y\n")
+            games = L.scan(roots=(d,), db={}, extra={}, overrides={}, extensions={})
+            by = {g["name"]: g for g in games}
+            self.assertEqual(by["Pokemon Y"]["players"], 2)
+            self.assertTrue(by["Pokemon Y"]["link"])
+            self.assertEqual(by["Solo"]["players"], 0)
+            self.assertEqual([g["name"] for g in L.multiplayer(games)], ["Pokemon Y"])

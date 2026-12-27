@@ -121,7 +121,22 @@ def _ports_root(ports=PORTS) -> Path:
 
 # beside the ports, hidden from the menu: on the same partition as the games, so they are
 # hard-linked, not copied (on ArchR /storage/roms is its own partition)
-BASE = Path(os.environ.get("SB_PN_DIR") or (_ports_root() / ".pocket-native"))
+def _base() -> Path:
+    """Where Pocket Native 0.7.5 lives: SB_PN_DIR, or the folder named in ports/.pocket-native-dir
+    (a console whose games card has no room keeps it on /storage), or ports/.pocket-native."""
+    if os.environ.get("SB_PN_DIR"):
+        return Path(os.environ["SB_PN_DIR"])
+    default = _ports_root() / ".pocket-native"
+    try:
+        named = (_ports_root() / ".pocket-native-dir").read_text(encoding="utf-8").strip()
+        if named and (Path(named) / "Pocket Native").is_dir():
+            return Path(named)
+    except OSError:
+        pass
+    return default
+
+
+BASE = _base()
 MARK = "# ScreenBridge Melhorias: Pocket Native 0.7.5 com modo sem fio"
 SHIM_SRC = Path(__file__).resolve().parent / "data" / "melhorias" / "shim" / "liblowhole.so"
 PORT_GLOB = "*/games/{tid}/game.3ds"
