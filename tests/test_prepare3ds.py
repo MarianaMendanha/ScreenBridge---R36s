@@ -256,6 +256,11 @@ class GamesStatusTest(unittest.TestCase):
             self.assertFalse(rows["0004000000055E00"]["done"])
             self.assertEqual(rows["0004000000055E00"]["need"], p.BUILD_ROOM)   # same card: a link
             self.assertEqual(st["install"], 0)
+            moon = base / "Pocket Native" / "games" / "0004000000175E00"   # no port left: still listed
+            moon.mkdir(parents=True)
+            (moon / "title.so").write_bytes(b"")
+            st2 = p.games_status(p.POKEMON, base=base, ports=(str(ports),))
+            self.assertIn({"tid": "0004000000175E00", "done": True, "need": 0}, st2["rows"])
             with mock.patch.object(p, "_can_link", return_value=False):   # exFAT: a copy of the game
                 st = p.games_status(p.POKEMON, base=base, ports=(str(ports),))
             need = {r["tid"]: r["need"] for r in st["rows"]}["0004000000055E00"]

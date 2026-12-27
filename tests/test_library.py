@@ -753,9 +753,12 @@ class WirelessPortsTest(unittest.TestCase):
             ports.mkdir()
             (ports / "Pokemon Y.sh").write_text("#!/bin/bash\n# ScreenBridge Melhorias: Pocket Native 0.7.5 com modo sem fio\nexec x\n")
             (ports / "Solo.sh").write_text("#!/bin/bash\nexec y\n")
+            (ports / "Animal.sh").write_text("#!/bin/bash\nexec z\n")
+            (ports / ".pocket-native" / "visitar").mkdir(parents=True)
+            (ports / ".pocket-native" / "visitar" / "Animal.sh").write_text("#!/bin/bash\n")
             games = L.scan(roots=(d,), db={}, extra={}, overrides={}, extensions={})
             by = {g["name"]: g for g in games}
             self.assertEqual(by["Pokemon Y"]["players"], 2)
             self.assertTrue(by["Pokemon Y"]["link"])
             self.assertEqual(by["Solo"]["players"], 0)
-            self.assertEqual([g["name"] for g in L.multiplayer(games)], ["Pokemon Y"])
+            self.assertEqual([g["name"] for g in L.multiplayer(games)], ["Animal", "Pokemon Y"])

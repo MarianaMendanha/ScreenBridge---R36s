@@ -396,6 +396,9 @@ def scan(roots=ROOTS, db: dict | None = None, extra: dict | None = None, overrid
 
 def _melhorias_3ds(path: str) -> bool:
     """A port shortcut ScreenBridge's Melhorias pointed at Pocket Native 0.7.5 (local wireless)."""
+    visit = os.path.join(os.path.dirname(path), ".pocket-native", "visitar", os.path.basename(path))
+    if os.path.isfile(visit):          # Animal Crossing: "Visitar ilha dos amigos"
+        return True
     try:
         with open(path, "rb") as f:
             return b"ScreenBridge Melhorias" in f.read(400)
