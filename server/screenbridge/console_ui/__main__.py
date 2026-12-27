@@ -3687,6 +3687,8 @@ class MenuApp:
         top = min(int(g.get("players") or 0), 4)
         if top < 2 and not gamemenu.visit_path(g):
             return self._play_solo(g)
+        if g.get("source") == "melhorias" and not gamemenu.visit_path(g):
+            return self._play_solo(g)   # 3DS wireless: each one opens it on their own console
         self.gp_game, self.screen, self.dirty = g, "gplay", True
         self.gp_sel = 1 if self.online_friends_n() else 0
         return True

@@ -38,7 +38,7 @@ OVERRIDES_FILE = CONFIG_DIR / "games.json"
 # Rebuilt at will, so outside the install folder (updates replace config/ except the user's files).
 CACHE_DIR = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "screenbridge"
 CACHE_FILE = CACHE_DIR / "games.json"
-CACHE_VERSION = 1
+CACHE_VERSION = 2   # 2: 3DS ports with local wireless count as 2 players
 
 # Card roots, as ArchR's runemu.sh knows them (second card: /storage/games-external).
 ROOTS = ("/storage/roms", "/storage/games-external/roms", "/storage/games-external")
@@ -375,6 +375,9 @@ def scan(roots=ROOTS, db: dict | None = None, extra: dict | None = None, overrid
                 if not players:
                     players, source = next(((t[k], src) for t, src in ((sys_db, "libretro"), (sys_extra, "lista"))
                                             for k in keys if t.get(k)), (0, ""))
+                wireless = system == "ports" and _melhorias_3ds(path)
+                if wireless and not players:   # 3DS with local wireless: each one on their console
+                    players, source = 2, "melhorias"
                 ov = overrides.get(path) or {}
                 if ov.get("players"):
                     players, source = int(ov["players"]), "voce"
@@ -385,10 +388,19 @@ def scan(roots=ROOTS, db: dict | None = None, extra: dict | None = None, overrid
                               "min_players": _int(ov.get("min_players")),
                               "source": source, "image": image, "hidden": bool(ov.get("hidden")),
                               "pause": bool(ov.get("pause")),
-                              "link": system in LINK})
+                              "link": system in LINK or wireless})
                 if len(games) >= MAX_GAMES:
                     return games
     return games
+
+
+def _melhorias_3ds(path: str) -> bool:
+    """A port shortcut ScreenBridge's Melhorias pointed at Pocket Native 0.7.5 (local wireless)."""
+    try:
+        with open(path, "rb") as f:
+            return b"ScreenBridge Melhorias" in f.read(400)
+    except OSError:
+        return False
 
 
 def multiplayer(games: list[dict], show_all: bool = False) -> list[dict]:
